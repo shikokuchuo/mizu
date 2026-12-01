@@ -15,9 +15,6 @@
    symbols round-trip through installTrChar exactly as R's reader
    produces them.
 
-   Streams are self-describing: the first byte is MIZU_CODEC_MAGIC where
-   an R binary stream carries 'B', so the read paths dispatch on the
-   payload's first byte and the mizu_slot_hdr wire form is untouched.
    Both ends are the same mizu build on one machine (the ABI version gate
    rejects mixed builds), so the format needs no R compatibility and no
    byte-order discipline.
@@ -59,22 +56,19 @@
    Fallback, not failure: anything outside the subset (environments,
    ALTREP, external pointers, promises, bytecode, language nodes
    carrying non-srcref attributes, over-deep nesting)
-   declines to write and the caller re-frames through R_Serialize,
-   exactly as before.
+   declines to write and the caller re-frames through R_Serialize.
 
    The additions to the subset above ride the mizu_frame_tier entry rather
    than the plain pass. One past-gate ArrowTabular can cross as SC_FRAME
    (0x28 = SC_HASTAG | SC_VEC), a u8 name length and the staged region name.
    A stream carrying it is not self-contained: aux = 0 replaces the
-   keeperless claim and the checkout rides the retain table. At most one such
-   leaf exists per payload (the core's single-checkout rule). Every other
+   keeperless claim and the checkout rides the retain table. Every other
    frameable table crosses as SC_IX (0x29 = SC_HASTAG | SC_EXPR), a u64 byte
    length and one complete 'I' stream written straight off the Arrow buffers.
-   Both tags are bytes the plain writer cannot emit and a stale reader rejects
-   through flag validation. SC_FRAME resolves through mizu_view_resolve_id;
-   SC_IX reads through mizu_interop_read, so every codec consumer covers both
-   through scr_body. Tables the core cannot open keep the nanoarrow conversion
-   and ride the ordinary nodes.
+   SC_FRAME resolves through mizu_view_resolve_id; SC_IX reads through
+   mizu_interop_read, so every codec consumer covers both through scr_body.
+   Tables the core cannot open keep the nanoarrow conversion and ride the
+   ordinary nodes.
 
    Faithfulness: values, types, attributes (order included), and the
    object bit (via the class attribute, as R's own setAttrib maintains
@@ -85,16 +79,12 @@
    alike), never carried. Attributes travel as (name, value) pairs
    read out through R_getAttributes and applied with Rf_setAttrib (class
    last, through Rf_classgets) — the post-4.5 C API discipline the
-   vendored core already follows. */
+   view layer already follows. */
 
 #include "mizu.h"
 #include "arrow.h"
 #include <string.h>
 #include <stdint.h>
-
-/* The R-version backports (ANY_ATTRIB, R_getAttributes, the closure
-   accessors, R_mkClosure) are mizu.h's; scw_attrs() handles both
-   R_getAttributes forms. */
 
 /* Node types (low nibble of the tag byte). */
 enum {
@@ -299,12 +289,9 @@ static void scw_header(mizu_scw *w, uint32_t type, SEXP x, unsigned depth) {
 
 /* A closure node: tag byte, environment reference, formals, body, then
    attributes — last, so the reader constructs with R_mkClosure before
-   they apply (the closure slots have no public setters). Formals are a
-   tagged pairlist and the body a call tree, both already in the subset;
-   the environment is the one piece that cannot cross by value, so it
-   crosses by reference: global / base / empty by kind byte, a namespace
-   by name. A local environment declines here; a bytecode body or an
-   attributed language node declines in the recursive writes. */
+   they apply (the closure slots have no public setters). A local
+   environment declines here; a bytecode body or an attributed language
+   node declines in the recursive writes. */
 static void scw_closure(mizu_scw *w, SEXP x, unsigned depth) {
   SEXP env = R_ClosureEnv(x);
   uint32_t envkind;
@@ -349,8 +336,8 @@ static void scw_node(mizu_scw *w, SEXP x, unsigned depth) {
        path: record mode appends a detected ArrowTabular (deduped — one
        pull per distinct table) and counts the reserve; write mode emits
        the frame leaf or walks the anchored value. An unmatched table
-       cannot occur (the record walk found them all) and declines below
-       as today. */
+       cannot occur (the record walk found them all) and declines
+       below. */
     mizu_frameplan *fp = w->fp;
     if (fp->mode == 0) {
       if (mizu_arrow_check(x)) {
@@ -523,13 +510,11 @@ static void scw_node(mizu_scw *w, SEXP x, unsigned depth) {
     return;
   }
   case BUILTINSXP: case SPECIALSXP: {
-    /* A primitive crosses as its name: the symbol framing with the
-       resolve flag. The name has no public accessor from the object
-       (PRIMNAME stays internal), so it is reverse-looked up against
-       base — every reachable primitive is a base binding, and the scan
-       runs only when a primitive actually crosses. Anything unlisted
-       declines. Primitives can carry no attributes, so the framing is
-       complete. */
+    /* The name has no public accessor from the object (PRIMNAME stays
+       internal), so it is reverse-looked up against base — every
+       reachable primitive is a base binding, and the scan runs only when
+       a primitive actually crosses. Primitives can carry no attributes,
+       so the framing is complete. */
     SEXP names = PROTECT(R_lsInternal3(R_BaseEnv, TRUE, FALSE));
     w->fail = 1;
     for (R_xlen_t i = 0; i < XLENGTH(names); i++) {
@@ -552,8 +537,6 @@ static void scw_node(mizu_scw *w, SEXP x, unsigned depth) {
     return;
   }
   default:
-    /* environments, ALTREP, external pointers, promises, bytecode,
-       ...: the R_Serialize path */
     w->fail = 1;
     return;
   }
@@ -587,15 +570,10 @@ static size_t frame_walk(unsigned char *dst, size_t limit, SEXP x,
   return w.fail ? 0 : w.total;
 }
 
-/* The frame-aware codec tier, owning the codec-tier decision for its call
-   sites once the plain pass declined (the hot path never pays for it). Proof
-   before any R call: the record walk proves the whole tree in-subset ahead of
-   any consuming stream pull. The first past-gate frame is the one region
-   candidate; every other frameable table is pre-encoded once as a complete
-   'I' value. A later table the core cannot open keeps the nanoarrow
-   conversion. The region stages ahead of the final stream write; a decline
-   takes the same pre-encoded form, never a partial stream or a second
-   checkout. */
+/* Proof before any R call: the record walk proves the whole tree in-subset
+   ahead of any consuming stream pull. The region stages ahead of the final
+   stream write; a decline takes the same pre-encoded form, never a partial
+   stream or a second checkout. */
 typedef struct {
   SEXP x;
   mizu_frameplan *plan;
@@ -991,9 +969,8 @@ static SEXP scr_node(mizu_scr *r, unsigned depth) {
   return scr_body(r, scr_u8(r), depth);
 }
 
-/* Read a codec stream of len bytes at buf (magic byte included). Raises
-   on any malformation; the transport never produces one, the checks are
-   the corrupt-payload discipline of the other tiers. */
+/* Raises on any malformation; the transport never produces one, the checks
+   are the corrupt-payload discipline of the other tiers. */
 SEXP mizu_codec_read(const unsigned char *buf, size_t len) {
   mizu_scr r = { buf, buf + len };
   if (len == 0 || scr_u8(&r) != MIZU_CODEC_MAGIC)
@@ -1044,8 +1021,6 @@ int mizu_codec_read_task(const unsigned char *buf, size_t len, SEXP *expr,
 
 // .Call test surface -------------------------------------------------------------
 
-/* Codec-write object into a fresh raw vector (NULL when outside the
-   subset); mizu_codec_read_call reads one back. */
 SEXP mizu_codec_write_call(SEXP object) {
   size_t n = mizu_codec_write(NULL, 0, object);
   if (n == 0) return R_NilValue;

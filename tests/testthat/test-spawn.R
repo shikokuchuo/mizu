@@ -16,7 +16,7 @@ test_that("mizu_spawn propagates the host library paths via argv", {
     deparse(f)
   ))
 
-  expect_identical(Sys.getenv("R_LIBS", unset = NA), old) # never touched
+  expect_identical(Sys.getenv("R_LIBS", unset = NA), old)
   expect_true(wait_for_file(f))
   child_libs <- normalizePath(readLines(f), mustWork = FALSE)
   host_libs <- normalizePath(.libPaths(), mustWork = FALSE)

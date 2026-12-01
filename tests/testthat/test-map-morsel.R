@@ -119,7 +119,6 @@ test_that("the cancel word stops issue before any claim and arms the trim", {
   .Call(mizu:::mizu_map_cancel_set, h)
   expect_true(.Call(mizu:::mizu_map_cancel_get, h))
   cur <- minfo(h)[["cursor"]]
-  # a cancelled region issues nothing more, even with morsels left
   expect_null(nxt(h, k = 2))
   expect_identical(minfo(h)[["cursor"]], cur) # NULL landed before any issue
   # the cancel arm lets teardown trim queued never-started runners
@@ -183,7 +182,6 @@ test_that("reset re-arms every CLAIM word under a bumped generation", {
   expect_null(nxt(h, 0L, gen = 0, k = 2))
   expect_identical(minfo(h)[["cursor"]], 0)
   expect_identical(claim(h, 0L)[["state"]], "idle")
-  # the new run's payload claims and issues normally
   b <- nxt(h, 0L, gen = 1, k = 2)
   expect_identical(b[[1L]], 0)
   expect_identical(claim(h, 0L)[["state"]], "running")
@@ -219,7 +217,7 @@ test_that("cheap morsels ramp to the batch cap; overshoot shrinks at once", {
   expect_identical(b[[2L]], 64)
   t <- t + b[[2L]] * 100e-3 # abrupt cost jump
   b <- anxt(h, t)
-  expect_identical(b[[2L]], 1) # immediate shrink on overshoot
+  expect_identical(b[[2L]], 1)
 })
 
 test_that("the sizing ramp resets to k = 1 at a run boundary", {
@@ -263,7 +261,7 @@ test_that("mizu_map_next consumes pool signals: help flag, skip rule, shutdown",
   expect_false(b[[6L]]) # quiet pool: no help flag
   mizu_submit(p[["ctrl"]], quote(1L)) # all busy: bell rings
   b <- .Call(mizu:::mizu_map_next, h, 0L, 0, sig, NULL, 1e-6)
-  expect_true(b[[6L]]) # help flag rides the return
+  expect_true(b[[6L]])
   expect_identical(b[[2L]], 2) # this interval still updated
   # the two intervals below contain (nominal) foreign-task time: the cost
   # estimate must not absorb them — growth continues off the old estimate

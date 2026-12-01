@@ -1,19 +1,6 @@
-# mizu_map: parallel map over a pool. One call stages f / `...` / x once
-# (a single descriptor stream in one fresh map region — or entirely inline
-# in chunk tasks when it fits the entry budget), then submits one *runner*
-# task per live worker: runners self-schedule element ranges off a shared
-# cursor in the map region (morsel-driven scheduling), one adaptive-sized
-# batch per mizu_map_next transition, and publish their batch histories as
-# their single ordinary result. Multi-morsel contexts are cached on the
-# worker handle (prot[5]); single-morsel runner contexts are private and
-# close at runner exit. A RAWVEC-eligible x is read straight from the
-# mapping, never deserialized; the template path writes results into a
-# shared output area so n results move cross-process unserialized. The
-# region-less blob path keeps fixed chunks: the morsel state needs the
-# region, and at those sizes chunk
-# overhead is already negligible. The stages below are composable so the
-# deterministic harness can interleave pool_step() between submit and
-# collect — mizu_map merely composes them.
+# The stages below are composable so the deterministic harness can
+# interleave pool_step() between submit and collect — mizu_map merely
+# composes them.
 
 # Worker-side function references, built once at install time. String form
 # keeps the own-namespace ::: out of the code tree (both are internal, and
@@ -382,14 +369,6 @@ map_empty_result <- function(st) {
   map_empty(structure(list(), names = st[["nms"]]), st[["template"]])
 }
 
-# The one submit path shared by mizu_map (stage + submit on an anonymous
-# state) and mizu_map_run (a prepared state, re-armed by the caller):
-# submit the tasks against the submission deadline — the backstop cancels
-# the tasks already in when submission raises or the deadline expires —
-# then return the handle. The handle owns the map from here: blocking
-# collection through mizu_collect(), event-driven through as.promise(),
-# mizu_cancel() to stop it, and a GC finalizer cancels a dropped
-# uncollected map, so no run of .f is wasted.
 map_submit_handle <- function(pool, st, timeout, collect = "copy") {
   check_timeout(timeout, ".timeout")
   deadline <- if (is.finite(timeout)) mono_time() + timeout else Inf
@@ -458,11 +437,6 @@ map_collect_clean <- function(m, st) {
   invisible()
 }
 
-# The blocking collect of a map handle (mizu_collect's map case): the
-# existing map_collect machinery one verb deeper — the gather (or the
-# "view" wrap), element-indexed errors, the lost-set scan — against the
-# collect deadline, with the sync backstop armed for interrupts. One
-# collection per handle, as for tasks.
 map_collect_handle <- function(m, timeout) {
   if (isTRUE(m[["done"]])) {
     stop("mizu: map handle is already collected", call. = FALSE)
@@ -847,8 +821,6 @@ map_seed_state <- function(seed) {
   if (pair[[2L]] == 0) {
     return(base)
   }
-  # mizu_map_rng_seek truncates k to uint64_t: Inf and huge offsets error
-  # on the C side ("invalid stream index")
   .Call(mizu_map_rng_seek, base, pair[[2L]])
 }
 
@@ -859,8 +831,6 @@ map_runner_count <- function(caps, nm = Inf) {
   as.integer(min(nm, max(1L, caps[[1L]]), caps[[2L]], caps[[3L]]))
 }
 
-# The slots-exhausted failure, raised at stage and rearm alike: before
-# any region exists, so the map leaves nothing behind.
 stop_slots_exhausted <- function() {
   stop_mizu(
     "mizu_error_slots_exhausted",
@@ -882,9 +852,6 @@ map_caps <- function(pool) {
   caps
 }
 
-# The worker-death failure, raised from either collect path with the lost
-# element ranges attached (blob path: the chunk range; region path: the
-# lost-set scan's arithmetic).
 stop_worker_died <- function(slot, pid, elts) {
   stop_mizu(
     "mizu_error_worker_died",
@@ -962,9 +929,6 @@ map_check_native <- function(pool, f) {
   )
 }
 
-# The '.f' gate shared by the map entry points: a mizu_call() spec crosses
-# as-is (its constants ride the spec, so '...' must be empty), anything
-# else resolves as an ordinary function.
 map_check_f <- function(f, dots) {
   if (inherits(f, "mizu_call")) {
     if (length(dots)) {
@@ -1036,7 +1000,6 @@ map_empty <- function(x, template) {
 
 strip_srcref <- function(f) .Call(mizu_strip_srcref, f)
 
-# The .n_chunks gate, identical at every stage entry.
 map_check_chunks <- function(chunks) {
   if (is.null(chunks)) {
     return(NULL)
@@ -1067,8 +1030,7 @@ map_set_ranges <- function(st, n) {
 # Stage one map call: the RAWVEC gate, the region-less probe, morsel
 # geometry, and the region create — in that order, so slot exhaustion
 # errors before anything exists. Returns the mutable map state the other
-# stages share; mizu_map's frame holds it (and with it the region's
-# producer wrap) for the map's duration.
+# stages share.
 map_stage <- function(
   pool,
   x,
@@ -1142,7 +1104,7 @@ map_stage <- function(
   }
 
   if (!is.null(st[["blob"]])) {
-    # region-less blob path: today's fixed chunks — the morsel state needs
+    # region-less blob path: fixed chunks — the morsel state needs
     # the region, and at these sizes chunk overhead is already negligible
     C <- min(
       n,
@@ -1185,7 +1147,7 @@ map_stage <- function(
         if (st[["xraw"]]) {
           NULL
         } else if (.Call(mizu_zc_view_check, x)) {
-          # a view x crosses as one ref leaf (F1's D6): the workers read
+          # a view x crosses as one ref leaf: the workers read
           # the resolved view off the shared pages, never an element walk
           x
         } else {
@@ -1246,8 +1208,7 @@ map_stream_window <- function(st, caps) {
 # Streaming chunk geometry: C fixed chunks over n — min(n, 32 x live
 # workers) by default, .n_chunks overriding outright, bounded only by n (the
 # window paces outstanding work, so no slot/ring clamp, unlike the blob
-# path; .n_chunks = n is the mirai extreme of one element per task). lo/hi
-# via map_set_ranges, shared with the blob path.
+# path; .n_chunks = n is the mirai extreme of one element per task).
 map_stream_geometry <- function(st, caps) {
   n <- st[["n"]]
   C <- min(n, if (is.null(st[["chunks"]])) 32 * caps[[1L]] else st[["chunks"]])
@@ -1283,8 +1244,6 @@ map_stage_stream <- function(
   if (typeof(f) == "closure") {
     f <- strip_srcref(f)
   }
-  # lapply's coercion rule, as map_stage (the class-only integer64
-  # exception included: it stays a vector, its slices re-classed)
   x <- map_coerce_x(x)
   n <- length(x)
   map_template_check(template)
@@ -1391,8 +1350,7 @@ map_stream_payload <- function(st, k) {
 # stages: prime submits up to W chunk tasks (unflagged, like blob chunks),
 # each turn collects one completion and refills one chunk, and
 # map_submit_stream / map_collect_stream compose them against the map's
-# one deadline. Expiry marks the state timed out and surfaces as the
-# sentinel; the callers' on.exit backstop cancels the outstanding window.
+# one deadline.
 
 # Refill the window up to W (or C). FALSE marks the state timed out — the
 # deadline expired before or inside a ring-space wait. The pre-check ahead
@@ -1588,12 +1546,7 @@ map_stream_fail <- function(st, v, k, spec) {
 # One streaming turn: collect the next completed chunk (parking on
 # collect_any against the remaining deadline), splice generic results into
 # place (template results are already in the region's output area; the
-# chunk's NULL result is drained and dropped), and refill. Errors take
-# the fail path above; deadline expiry marks the state timed out. The spec
-# turn splices by worker language (foreign element ranges through
-# mizu_map_splice_ix, R morsel pairs through mizu_map_splice chunk-locally),
-# gathers the template path's per-chunk output area into the flat
-# accumulator, and closes the chunk's region at its own turn.
+# chunk's NULL result is drained and dropped), and refill.
 map_stream_turn <- function(pool, st, deadline) {
   oi <- st[["oi"]]
   remaining <- deadline - mono_time()
@@ -1660,10 +1613,6 @@ map_stream_turn <- function(pool, st, deadline) {
   invisible()
 }
 
-# The handle-first split of the streaming run: map_submit_stream primes
-# the window at mizu_map() / mizu_map_run() (work starts at the call),
-# map_collect_stream drives the turns at mizu_collect(). The on.exit
-# backstop of each caller cancels the outstanding window on unwind.
 map_submit_stream <- function(pool, st, deadline) {
   st[["pool"]] <- pool
   map_stream_prime(pool, st, deadline)
@@ -1680,15 +1629,11 @@ map_collect_stream <- function(st, deadline, collect = "copy") {
   map_assemble(st, st[["out"]], collect)
 }
 
-# Submit the map's tasks — R runner tasks on the region path, C chunk
-# tasks on the blob path — through the ordinary submit path, against the
-# map's one deadline. A deadline expiring mid-submit (before a task, or
-# inside a ring-space wait) cancels the tasks already in and marks the
-# state timed out — the caller returns the sentinel. Runners are ordinary
-# tasks — stolen, balanced, reaped like any other work — except flagged
-# MIZU_ENTRY_RUNNER on the wire, so a doorbell help beat re-homes one onto
-# the helper's own deque instead of executing a join ticket nested. Chunk
-# tasks stay unflagged: bounded work, no cursor to drain.
+# Runners are ordinary tasks — stolen, balanced, reaped like any other
+# work — except flagged MIZU_ENTRY_RUNNER on the wire, so a doorbell help
+# beat re-homes one onto the helper's own deque instead of executing a
+# join ticket nested. Chunk tasks stay unflagged: bounded work, no cursor
+# to drain.
 map_submit <- function(pool, st, deadline = Inf) {
   blob <- !is.null(st[["blob"]])
   spec <- isTRUE(st[["spec"]])
@@ -1799,14 +1744,11 @@ map_workers_gone <- function(pool) {
   !pst[["shutdown"]] && !any(pst[["workers"]] %in% c("live", "claiming"))
 }
 
-# Collect the map's tasks, then assemble: value lists spliced into place
-# by element position with names(x) reapplied, or one gather from the
-# region's output area on the template path. Splicing by position and
-# minimum-element-index error selection are both collection-order
-# independent, so the region path's deferred order changes no semantics.
-# doomed0 seeds the doomed flag for the promise settle: its watchdog
-# reads the registry verdict off-loop (the drain never reaches the
-# park-slice branch that would set it here).
+# Splicing by position and minimum-element-index error selection are both
+# collection-order independent, so the region path's deferred order
+# changes no semantics. doomed0 seeds the doomed flag for the promise
+# settle: its watchdog reads the registry verdict off-loop (the drain
+# never reaches the park-slice branch that would set it here).
 map_collect <- function(
   st,
   deadline = Inf,
@@ -1842,8 +1784,6 @@ map_collect <- function(
         }
       }
       st[["handles"]][k] <- list(NULL)
-      # the splice is one C pass, as the streaming path's (an R-level
-      # `[<-` would dispatch per element, per chunk)
       .Call(mizu_map_vsplice, out, st[["lo"]][[k]], v, 1)
     }
   } else {
@@ -1872,7 +1812,6 @@ map_collect <- function(
     # deadline) expired with the slot still pending
     consume <- function(k, deadline) {
       v <- .Call(mizu_pool_collect_try, st[["handles"]][[k]], deadline)
-      # terminal outcomes are all classed; a bare value skips every check
       if (is.object(v)) {
         if (inherits(v, "mizu_timeout")) {
           return(FALSE)
@@ -2012,8 +1951,6 @@ map_collect <- function(
     }
     if (!st[["direct"]]) {
       if (st[["pymap"]]) {
-        # generic assembly off the foreign runners' element-range shape —
-        # the same C pass over the other history shape
         .Call(mizu_map_splice_ix, out, runs, 0)
       } else {
         # one C pass splices every runner's batch values into out by element
@@ -2184,8 +2121,6 @@ map_stream_chunk <- function(n, r, x, s = NULL) {
     on.exit(restore_rng())
     sr <- .Call(mizu_map_rng_seek, s, lo)
   }
-  # one tryCatch per chunk, as map_chunk's: eic is the loop's in-flight
-  # element index, annotating an escaping error with the failing element
   eic <- numeric(1L)
   tryCatch(
     .Call(
@@ -2376,7 +2311,7 @@ map_ctx <- function(pool, name, private_single = FALSE) {
     }
     d <- .Call(mizu_map_desc, xp)
     if (inherits(d, "mizu_map_ix")) {
-      # the cross-language form (Phase 5): the f spec decoded once per
+      # the cross-language form: the f spec decoded once per
       # worker — name kind: the resolved function and its constant
       # arguments, the element prepended per call; source kind: a closure
       # over the argument namespace, the element its formal x and the

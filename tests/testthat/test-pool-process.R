@@ -7,10 +7,10 @@ test_that("a spawned worker round-trips every payload kind", {
   skip_if_no_child_mizu()
   p <- mizu_pool()
   tasks <- list(
-    mizu_submit(p, x * 2L, x = 21L), # RAWVEC in and out
+    mizu_submit(p, x * 2L, x = 21L),
     mizu_submit(p, c(l, list(b = 2)), l = list(a = 1)), # INLINE
-    mizu_submit(p, sum(v), v = runif(100000)), # SHM_RAW task
-    mizu_submit(p, seq_len(n) + 0, n = 100000L) # SHM_RAW result
+    mizu_submit(p, sum(v), v = runif(100000)),
+    mizu_submit(p, seq_len(n) + 0, n = 100000L)
   )
   expect_identical(mizu_collect(tasks[[1L]], timeout = 30), 42L)
   expect_identical(mizu_collect(tasks[[2L]], timeout = 30), list(a = 1, b = 2))
@@ -39,7 +39,6 @@ test_that("an untransportable task error flattens instead of killing the worker"
   expect_s3_class(err, "mizu_test_error")
   expect_identical(conditionMessage(err), "typed")
   expect_identical(err[["dropped_fields"]], "payload")
-  # the publish cannot fail: the worker runs on
   expect_identical(mizu_collect(mizu_submit(p, 42L), timeout = 30), 42L)
   expect_true(mizu_pool_stop(p, timeout = 10))
 })
@@ -304,7 +303,6 @@ test_that("a trace-hook error takes the worker down as infrastructure", {
     any(grepl("mizu worker error: hook boom", read_err())),
     timeout = 30
   ))
-  # the dying worker released its slot on the way out
   expect_true(wait_until(
     mizu_pool_info(p)[["workers"]] == "free",
     timeout = 30

@@ -1,7 +1,6 @@
 # The 'I' interchange codec: the R writer and builder (through the hooks
 # and a foreign-hinted channel_pair) — the relay exactness the crosslang
-# suite then pins over real peers. helper-interop.R has the notation
-# parser; the corpus rows live in test-interop-corpus.R.
+# suite then pins over real peers.
 
 ix_rt <- function(p, x, timeout = 5) {
   mizu_send(p$host, x)
@@ -127,15 +126,12 @@ test_that("the temporal shapes round-trip", {
   expect_identical(ix_rt(p, pt), pt)
   ptn <- as.POSIXct(1700000000.25, tz = "")
   expect_identical(ix_rt(p, ptn), ptn)
-  # a named zone survives in a frame column
   df <- data.frame(t = as.POSIXct(1700000000, tz = "America/New_York") + 0:1)
   expect_identical(ix_rt(p, df), df)
-  # difftime: the value crosses in its declared units, NA kept
   td <- as.difftime(c(1.5, 2.25, NA), units = "mins")
   expect_identical(ix_rt(p, td), td)
   td0 <- as.difftime(numeric(0), units = "days")
   expect_identical(ix_rt(p, td0), td0)
-  # a difftime frame column: same relay rule as the vector
   tdf <- data.frame(
     a = c(1.5, 2.5, 3.5),
     d = as.difftime(c(1, 2, NA), units = "hours")
@@ -171,7 +167,6 @@ test_that("NA mappings and the integer boundaries", {
   x <- ix_read("49010200000080ffffffff")
   expect_true(bit64::is.integer64(x))
   expect_identical(x, bit64::as.integer64(-2147483648))
-  # integer64 of length 1 and an integer64 NA nested in a list
   expect_identical(ix_rt(p, bit64::as.integer64(5)), bit64::as.integer64(5))
   expect_identical(
     ix_rt(p, list(bit64::as.integer64(NA), 1L)),
@@ -208,7 +203,6 @@ test_that("same-language handles bypass the interop writer entirely", {
   f <- function(x) x + 1
   mizu_send(p$host, f)
   expect_identical(mizu_recv(p$peer, timeout = 5)(1), 2)
-  # named vectors, S4, ordered factors: all fine on the same-language path
   mizu_send(p$host, c(a = 1, b = 2))
   expect_identical(mizu_recv(p$peer, timeout = 5), c(a = 1, b = 2))
   of <- ordered(c("a", "b"))
@@ -281,7 +275,6 @@ test_that("the decline set raises mizu_error_not_portable on a foreign handle", 
   names(dfd) <- c("a", "a")
   expect_error(mizu_send(p$host, dfd), class = "mizu_error_not_portable")
 
-  # the condition's fields: path, reason, and the named-character remedy
   e <- tryCatch(mizu_send(p$host, c(a = "x")), error = function(e) e)
   expect_s3_class(e, "mizu_error_not_portable")
   expect_identical(e$reason, "a named atomic vector has no portable home")
@@ -311,7 +304,6 @@ test_that("the decline diagnoses a frame's failing column", {
   p <- foreign_pair()
   on.exit(channel_end(p))
 
-  # freeny-shaped: a ts column names its attributes at the column
   expect_snapshot(
     mizu_send(
       p$host,
@@ -323,7 +315,6 @@ test_that("the decline diagnoses a frame's failing column", {
     ),
     error = TRUE
   )
-  # POSIXlt, list and S4 columns name the column and the type
   expect_snapshot(
     mizu_send(
       p$host,
@@ -368,7 +359,6 @@ test_that("the decline diagnoses a frame's failing column", {
     ),
     error = TRUE
   )
-  # the named-atomic column keeps the reason but drops the remedy
   bad <- structure(
     list(a = 1:2, v = c(x = 1, y = 2)),
     class = "data.frame",
@@ -378,7 +368,6 @@ test_that("the decline diagnoses a frame's failing column", {
   e <- tryCatch(mizu_send(p$host, bad), error = function(e) e)
   expect_identical(e$reason, "a named atomic vector has no portable home")
   expect_identical(e$remedy, character(0))
-  # an S4 column over a non-atomic data part takes the same decline
   expect_snapshot(
     mizu_send(
       p$host,
@@ -413,7 +402,6 @@ test_that("the decline diagnoses the frame's own shape and keeps prior text", {
   attr(df, "row.names") <- c("a", NA, "c")
   expect_snapshot(mizu_send(p$host, df), error = TRUE)
 
-  # unchanged text: the pre-existing specific and attr-naming declines
   expect_snapshot(mizu_send(p$host, c(a = "x")), error = TRUE)
   expect_snapshot(mizu_send(p$host, ordered(c("a", "b"))), error = TRUE)
   gd <- data.frame(x = 1:3)
@@ -421,7 +409,6 @@ test_that("the decline diagnoses the frame's own shape and keeps prior text", {
   expect_snapshot(mizu_send(p$host, gd), error = TRUE)
   expect_snapshot(mizu_send(p$host, methods::new("ixS4top", 1:3)), error = TRUE)
 
-  # a top-level POSIXlt names its POSIXct rewrite
   lt <- as.POSIXlt(.POSIXct(c(0, 86400), tz = "UTC"))
   expect_snapshot(mizu_send(p$host, lt), error = TRUE)
   e <- tryCatch(mizu_send(p$host, lt), error = function(e) e)
@@ -463,13 +450,11 @@ test_that("ordered factors round-trip on an ordered-capable peer", {
   expect_identical(ix_rt(p, of), of)
   ofna <- ordered(c("x", NA, "y"), levels = c("x", "y"))
   expect_identical(ix_rt(p, ofna), ofna)
-  # an ordered factor column inside a frame (esoph-shaped)
   df <- data.frame(
     agegp = ordered(rep(c("25-34", "35-44"), 3)),
     ncases = 1:6
   )
   expect_identical(ix_rt(p, df), df)
-  # an extended frame with an ordered column: the prefix classes ride along
   ext <- structure(
     data.frame(grp = ordered(c("a", "b"))),
     class = c("tbl_df", "tbl", "data.frame")
@@ -564,7 +549,6 @@ test_that("the writer's path tracking cannot overflow its buffer", {
 })
 
 test_that("an attribute set outside the whitelist and a mismatched frame decline", {
-  # builder-level: attribute set outside the whitelist
   bad <- paste0(
     "49010f",
     ix_write(1L) |> substring(5),
@@ -583,7 +567,6 @@ test_that("corrupt dim and row.names shapes decline at the writer", {
     ix_write(structure(integer(0), dim = c(2L, 0L))),
     error = TRUE
   )
-  # a compact row.names whose count is not the frame's
   df <- data.frame(x = 1:3)
   attr(df, "row.names") <- c(NA_integer_, 7L)
   expect_error(ix_write(df), "not portable")
@@ -628,7 +611,7 @@ test_that("foreign sends build the validity section; same-language writes {0, 0}
   peek <- view_peek(got)
   hdr <- i64v(peek(40, 16))
   expect_gt(hdr[1], 0)
-  expect_equal(hdr[1] %% 64, 0) # a 64-aligned bitmap
+  expect_equal(hdr[1] %% 64, 0)
   expect_equal(hdr[2], 20000) # every third element NA
   # a, NA, b, a, NA, b, a, NA -> bits 1011 0110 (LSB first)
   expect_identical(peek(hdr[1], 1), as.raw(0x6d))
@@ -725,7 +708,6 @@ test_that("sign-flipped NAs build the foreign validity section (C1)", {
   expect_identical(got[], y)
   channel_end(p)
 
-  # complex: a sign-flipped NA in either part counts
   z <- complex(10000, runif(10000), runif(10000))
   z[c(2L, 4L)] <- NA_complex_
   z <- -z
@@ -767,7 +749,6 @@ test_that("the foreign zero-copy filter gates the layouts by capability", {
   expect_identical(got[], big[])
   channel_end(p)
 
-  # a dim array past the floor: same ATTRS gate
   m <- matrix(rnorm(10000), 100)
   p <- foreign_pair(caps = 2L)
   got <- ix_rt(p, m)
@@ -775,7 +756,6 @@ test_that("the foreign zero-copy filter gates the layouts by capability", {
   expect_identical(got[], m[])
   channel_end(p)
 
-  # a plain frame: the ATTRS + MIZL conjunction
   df <- data.frame(x = rnorm(10000), y = rnorm(10000))
   p <- foreign_pair(caps = 2L) # ATTRS, no MIZL: an attr copy
   got <- ix_rt(p, df)
@@ -787,7 +767,6 @@ test_that("the foreign zero-copy filter gates the layouts by capability", {
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(as.data.frame(got[]), df)
   channel_end(p)
-  # a string-columned frame adds MIZS to the conjunction
   dfs <- data.frame(x = rnorm(10000), s = rep("a", 10000))
   p <- foreign_pair(caps = 6L) # ATTRS + MIZL, no MIZS: an attr copy
   got <- ix_rt(p, dfs)
@@ -795,7 +774,6 @@ test_that("the foreign zero-copy filter gates the layouts by capability", {
   expect_identical(got, dfs)
   channel_end(p)
 
-  # a MIZS-eligible string vector: only with the MIZS bit
   sv <- rep(c("alpha", "beta"), 20000)
   p <- foreign_pair(caps = 0L)
   got <- ix_rt(p, sv)
@@ -840,7 +818,6 @@ test_that("the foreign zero-copy filter gates the layouts by capability", {
   expect_error(mizu_send(p$host, bdf), class = "mizu_error_not_portable")
   channel_end(p)
 
-  # a named vector past the floor has no shape: it raises at send
   nv <- setNames(rnorm(40000), paste0("n", seq_len(40000)))
   p <- foreign_pair(caps = 7L)
   expect_error(mizu_send(p$host, nv), class = "mizu_error_not_portable")
@@ -980,9 +957,8 @@ test_that("a seq-columned data.frame crosses foreign", {
 test_that("a nested mizu view crosses by value", {
   x <- 1:1e6
   p <- foreign_pair()
-  got <- ix_rt(p, x) # a view on the peer side
+  got <- ix_rt(p, x)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
-  # send the received view back nested in a list: by value
   mizu_send(p$host, list(got, 1L))
   back <- mizu_recv(p$peer, timeout = 10)
   expect_identical(back, list(x, 1L))
@@ -1088,7 +1064,6 @@ test_that("an err send crosses as a value on foreign and R channels alike", {
   e2 <- mizu_recv(p2$host, timeout = 5)
   expect_s3_class(e2, "mizu_error_remote")
   expect_identical(e2[["remote_type"]], "custom_error")
-  # a second send of the same condition stages as an ordinary value again
   mizu_send(p2$peer, 1L)
   expect_identical(mizu_recv(p2$host, timeout = 5), 1L)
 })
@@ -1127,7 +1102,7 @@ test_that("the writer declines non-portable frames and S4 objects", {
     class = "mizu_error_not_portable"
   )
   df <- data.frame(x = 1:3)
-  attr(df, "row.names") <- c("a", "b") # length mismatch
+  attr(df, "row.names") <- c("a", "b")
   expect_error(mizu_send(p$host, df), class = "mizu_error_not_portable")
   expect_error(
     mizu_send(p$host, methods::new("ixS4", 1:3)),
@@ -1228,7 +1203,6 @@ test_that("the err writer degrades and annotates", {
   Encoding(k) <- "bytes"
   b <- ix_write_err_raw(structure(list(message = "odd"), class = k))
   expect_true(grepRaw("error", b, fixed = TRUE) > 0)
-  # call text frames verbatim; a non-language call homes as empty detail
   cl <- ix_err_rt(errorCondition("boom", call = quote(worker_fn(1:3))))
   expect_identical(cl[["detail"]], "worker_fn(1:3)")
   nl <- ix_err_rt(structure(
@@ -1264,7 +1238,6 @@ test_that("the runner stream writes and rejects as a plain task", {
   expect_identical(w[[3L]], as.raw(0x12)) # the task tag
   expect_identical(w[[5L]], as.raw(0x02)) # kind 2: a map runner
   expect_error(ix_read_task(ix_raw_to_hex(w)), "mizu:")
-  # a valid (seed, offset) pair writes
   w2 <- .Call(mizu:::mizu_interop_runner_call, "/mizu_1_2", 1, c(7, 3), 2L, 1)
   expect_identical(w2[[1L]], as.raw(0x49))
   # the hook mirrors the submit veneer's validation (the writer cannot
@@ -1379,7 +1352,6 @@ test_that("temporal qualification declines unknown or missing units", {
 test_that("frame row.names qualify per shape", {
   p <- foreign_pair()
   on.exit(channel_end(p))
-  # the compact form
   old <- structure(
     list(x = 1:3),
     class = "data.frame",
@@ -1387,7 +1359,6 @@ test_that("frame row.names qualify per shape", {
   )
   mizu_send(p$host, old)
   expect_identical(mizu_recv(p$peer, 5), old)
-  # explicit integer row.names, sequence and not
   seqdf <- structure(list(x = 1:3), class = "data.frame", row.names = 1:3)
   mizu_send(p$host, seqdf)
   expect_identical(mizu_recv(p$peer, 5), seqdf)
@@ -1398,10 +1369,8 @@ test_that("frame row.names qualify per shape", {
   )
   mizu_send(p$host, shuf)
   expect_identical(mizu_recv(p$peer, 5), shuf)
-  # a short row.names vector declines
   bad <- structure(list(x = 1:3), class = "data.frame", row.names = 1:2)
   expect_error(mizu_send(p$host, bad), class = "mizu_error_not_portable")
-  # character row.names with an NA decline
   nadf <- structure(
     list(x = 1:3),
     class = "data.frame",
@@ -1597,17 +1566,14 @@ test_that("the attr shape builder rejects malformed attribute sets", {
     )
   }
   rd <- function(bytes) .Call(mizu:::mizu_interop_read_call, c(magic, bytes))
-  # duplicated column names
   expect_error(
     rd(df_shape(list(intv(1:2)), c("x", "x"), intv(c(NA, -2)))),
     "no portable home"
   )
-  # a list column
   expect_error(
     rd(df_shape(list(i_list(intv(1L))), "x", intv(c(NA, -1)))),
     "no portable home"
   )
-  # a column carrying an out-of-shape attribute
   expect_error(
     rd(df_shape(
       list(attr_of(intv(1:2), i_dict(foo = c(as.raw(0x02), i64(1))))),
@@ -1616,22 +1582,18 @@ test_that("the attr shape builder rejects malformed attribute sets", {
     )),
     "no portable home"
   )
-  # column lengths disagreeing
   expect_error(
     rd(df_shape(list(intv(1:2), intv(1L)), c("a", "b"), intv(c(NA, -2)))),
     "no portable home"
   )
-  # a compact row.names naming the wrong count
   expect_error(
     rd(df_shape(list(intv(1:2)), "x", intv(c(NA, -5)))),
     "no portable home"
   )
-  # an NA in character row.names
   expect_error(
     rd(df_shape(list(intv(1:2)), "x", strv(c("a", NA)))),
     "no portable home"
   )
-  # a dim product disagreeing with the length
   expect_error(
     rd(attr_of(
       intv(1:3),
@@ -1639,7 +1601,6 @@ test_that("the attr shape builder rejects malformed attribute sets", {
     )),
     "no portable home"
   )
-  # an NA dim entry
   expect_error(
     rd(attr_of(
       intv(1:2),
@@ -1647,7 +1608,6 @@ test_that("the attr shape builder rejects malformed attribute sets", {
     )),
     "no portable home"
   )
-  # a tzone that is not length-1
   expect_error(
     rd(attr_of(
       realv(1),
@@ -1658,7 +1618,6 @@ test_that("the attr shape builder rejects malformed attribute sets", {
     )),
     "no portable home"
   )
-  # a factor's non-integer value
   expect_error(
     rd(attr_of(
       realv(1),
@@ -1675,17 +1634,14 @@ test_that("the attr shape builder rejects malformed attribute sets", {
     )),
     "no portable home"
   )
-  # row.names of an unexpected type
   expect_error(
     rd(df_shape(list(intv(1:2)), "x", realv(c(1, 2)))),
     "no portable home"
   )
-  # short character row.names
   expect_error(
     rd(df_shape(list(intv(1:2)), "x", strv("a"))),
     "no portable home"
   )
-  # a dim array over a character value
   expect_error(
     rd(attr_of(strv(c("a", "b")), i_dict(dim = intv(2L)))),
     "no portable home"
@@ -1719,9 +1675,7 @@ test_that("malformed streams reject at the reader's own checks", {
   rd <- function(bytes) {
     .Call(mizu:::mizu_interop_read_call, c(as.raw(c(0x49, 0x01)), bytes))
   }
-  # a tag the cursor predates
   expect_error(rd(as.raw(0x7f)), "unsupported interop tag")
-  # a names attribute on a character vector
   expect_error(
     rd(attr_of(strv("a"), i_dict(names = strv("x")))),
     "no portable home"
@@ -1738,7 +1692,6 @@ test_that("malformed streams reject at the reader's own checks", {
     )),
     "no portable home"
   )
-  # a dim+dimnames array over a list value
   expect_error(
     rd(attr_of(
       i_list(intv(1L)),
@@ -1771,7 +1724,6 @@ test_that("malformed streams reject at the reader's own checks", {
     )),
     "no portable home"
   )
-  # an extended frame with a non-character comment
   expect_error(
     rd(attr_of(
       i_list(intv(1:2)),
@@ -1818,14 +1770,12 @@ test_that("malformed streams reject at the reader's own checks", {
 test_that("a malformed frame declines at the writer", {
   p <- foreign_pair()
   on.exit(channel_end(p))
-  # column lengths disagreeing
   bad <- structure(
     list(a = 1:3, b = 1:4),
     class = "data.frame",
     row.names = 1:3
   )
   expect_error(mizu_send(p[["host"]], bad), "not portable to the peer")
-  # a compact row.names naming the wrong count
   bad <- structure(
     list(a = 1:3),
     class = "data.frame",
@@ -1851,7 +1801,7 @@ test_that("an S4 frame column declines naming the column", {
 })
 
 test_that("a frame extra with a reserved name declines", {
-  p <- foreign_pair(caps = 131L) # ATTRS | LABELED
+  p <- foreign_pair(caps = 131L)
   on.exit(channel_end(p))
   df <- data.frame(x = 1:3)
   attr(df, "units") <- "secs"
@@ -1862,7 +1812,7 @@ test_that("a frame extra with a reserved name declines", {
 })
 
 test_that("an extended frame's attributed extras round-trip", {
-  p <- foreign_pair(caps = 131L) # ATTRS | LABELED
+  p <- foreign_pair(caps = 131L)
   on.exit(channel_end(p))
   df <- data.frame(x = 1:3)
   attr(df, "comment") <- c(note = "hello")
@@ -1889,7 +1839,6 @@ test_that("a malformed foreign factor declines", {
   expect_snapshot(ix_read(ix_factor(1:2, c("a", NA))), error = TRUE)
   expect_snapshot(ix_read(ix_factor(1:2, c("a", "a"))), error = TRUE)
   expect_snapshot(ix_read(ix_factor(c(1L, 5L), c("a", "b"))), error = TRUE)
-  # a clean factor still homes
   expect_identical(
     ix_read(ix_factor(c(1L, 2L, NA), c("a", "b"))),
     factor(c("a", "b", NA), levels = c("a", "b"))

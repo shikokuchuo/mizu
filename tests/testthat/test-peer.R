@@ -13,7 +13,6 @@ test_that("a spawned echo peer round-trips every payload kind", {
     as.list(1:200), # ARENA
     runif(100000)
   )) {
-    # SHM_RAW
     mizu_send(ch, x)
     expect_identical(mizu_recv(ch, 30), x)
   }
@@ -93,7 +92,7 @@ test_that("peer death surfaces as a sticky mizu_peer_gone after draining", {
   expect_s3_class(r, "mizu_peer_gone")
   expect_snapshot(print(r))
   expect_false(mizu_alive(ch))
-  expect_s3_class(mizu_send(ch, 1), "mizu_peer_gone") # sticky
+  expect_s3_class(mizu_send(ch, 1), "mizu_peer_gone")
   expect_s3_class(mizu_recv(ch, 0), "mizu_peer_gone")
 
   # the survivor unlinked the region name
@@ -119,7 +118,7 @@ test_that("a peer that exits mid-stream loses nothing already published", {
     }
     got <- c(got, list(r))
   }
-  expect_identical(got, as.list(1:5)) # drained before the verdict
+  expect_identical(got, as.list(1:5))
   expect_s3_class(r, "mizu_closed")
   mizu_close(ch, timeout = 10)
 })
@@ -138,7 +137,7 @@ test_that("a peer hard-killed mid-stream drains, then reports gone", {
   }
   kill_hard(.Call(mizu:::mizu_channel_stat, ch)[["peer_pid"]])
   r <- mizu_recv(ch, timeout = 30)
-  expect_identical(got, as.list(1:5)) # drained before the verdict
+  expect_identical(got, as.list(1:5))
   expect_s3_class(r, "mizu_peer_gone")
   mizu_close(ch, timeout = 10)
 })

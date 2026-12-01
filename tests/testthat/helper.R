@@ -83,7 +83,6 @@ pid_zombie <- function(pid) {
   any(startsWith(trimws(stat), "Z"))
 }
 
-# Re-evaluate `expr` in the caller's frame until truthy or the deadline passes
 wait_until <- function(expr, timeout = 10) {
   q <- substitute(expr)
   env <- parent.frame()
@@ -124,8 +123,6 @@ expect_corrupt_recv <- function(p, msg = "corrupt payload slot") {
   invisible(NULL)
 }
 
-# Poke each (off, bytes) pair of a mapped region, evaluate `expr`, then
-# restore the original bytes (even on failure)
 with_corruption <- function(rw, pokes, expr) {
   olds <- lapply(
     pokes,
@@ -215,7 +212,7 @@ skip_if_no_reaper <- function() {
 }
 
 # Fork is unavailable on Windows and blocked in Positron/RStudio sessions
-# (their mcfork hook raises). Probe once with a trivial collected child.
+# (their mcfork hook raises).
 fork_ok <- function() {
   ok <- tryCatch(
     parallel::mccollect(parallel::mcparallel(TRUE, silent = TRUE)),
@@ -417,7 +414,7 @@ pool_step <- function(p, timeout = 0, wk = p[["wk"]]) {
 }
 
 # Test-only: move up to n queued injection entries onto the worker's own
-# deque (the stand-in for Phase 3's nested submit)
+# deque (the stand-in for a nested submit)
 pool_pull <- function(p, n, wk = p[["wk"]]) {
   .Call(mizu:::mizu_pool_deque_pull, wk, n)
 }

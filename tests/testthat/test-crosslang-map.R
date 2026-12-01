@@ -1,5 +1,5 @@
-# Cross-language maps (Phase 5): an R submitter mapping mizu_call() specs
-# over a Python worker pool. Same-language spec maps are test-map.R's.
+# Cross-language maps: an R submitter mapping mizu_call() specs
+# over a Python worker pool.
 
 test_that("name and source kinds return elements in order", {
   py <- skip_if_no_pymizu()
@@ -65,7 +65,6 @@ test_that("template and view collect work across languages", {
     .collect = "view"
   ))
   expect_equal(as.numeric(v), log(x))
-  # an integer template across languages
   expect_identical(
     mizu_collect(mizu_map(
       p,
@@ -342,7 +341,6 @@ test_that("a streaming spec map gathers per-chunk output areas", {
   expect_identical(dim(m), c(2L, 6L))
   expect_identical(m[1L, ], as.double(1:6))
   expect_identical(m[2L, ], as.double(1:6) * 2)
-  # .collect = "view" stays a narrowed entry error
   expect_error(
     mizu_collect(mizu_map(
       p,
@@ -354,7 +352,6 @@ test_that("a streaming spec map gathers per-chunk output areas", {
     )),
     "cannot compose"
   )
-  # as does a prepared streaming spec map
   expect_error(
     mizu_map_prepare(p, 1:4, f, .stream = TRUE),
     "cannot stream"

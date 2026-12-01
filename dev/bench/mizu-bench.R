@@ -7,6 +7,11 @@
 #   2. pipelined throughput   evaluate 1L, 1 worker: fire n, collect n;
 #                             channel and pool each carry a batched row —
 #                             one crossing per burst instead of per op
+#  2b. event-driven consumers the same traffic under later / promises: an
+#                             armed recv promise pending the whole run, a
+#                             batch handler draining bursts under
+#                             run_now(), and one collect_all_async
+#                             promise per collection
 #   3. payload round-trip     identity task on numeric vectors of 8 KB /
 #                             800 KB / 8 MB, 1 worker: data both ways.
 #                             8 KB rides in-slot on sized slots (the
@@ -34,6 +39,10 @@
 #                             per-result keeper machinery — the stage pin,
 #                             its retain entry, and the collect-time
 #                             keeper-sweep wake on the parked worker
+#   8. submit-plan cost       a call spec's submit + collect with k
+#                             zero-copy candidate arguments (k = 0, 1, 4,
+#                             16): the plan's walk count is the measured
+#                             term
 #
 # Timings are bench::mark medians over its auto-calibrated iteration
 # counts, after warm-up, with GC time kept in (filter_gc = FALSE) — the
@@ -122,7 +131,6 @@ warmup <- function(f, n = 200L) {
   }
 }
 
-# fire n, then reap n
 pipeline <- function(fire, reap, n) {
   ts <- vector("list", n)
   for (i in seq_len(n)) {
@@ -133,8 +141,7 @@ pipeline <- function(fire, reap, n) {
   }
 }
 
-# pool up, f(pool), pool down. args reaches mizu_pool, for the rows that size
-# slots to the payload
+# args reaches mizu_pool, for the rows that size slots to the payload
 with_pool <- function(workers, f, args = list()) {
   p <- do.call(mizu_pool, c(list(workers, max_submitters = 2L), args))
   on.exit(mizu_pool_stop(p))
@@ -530,8 +537,8 @@ with_channel(echo_expr, function(ch) {
 
 # the attr-qualification regime: the dict-key uniqueness walk is O(levels)
 # and each node qualifies once per stage, so the factor column must track
-# its character-column neighbour — pre-fix the 5000-level row read ~0.4 s/rt
-# (four quadratic walks over the levels per round trip)
+# its character-column neighbour — four quadratic walks over the levels
+# per round trip put the 5000-level row at ~0.4 s/rt
 n <- 1e5
 nlev <- 5000L
 lab <- sprintf("lvl%06d", seq_len(nlev))
@@ -879,13 +886,13 @@ with_pool(1L, function(p) {
   })
 })
 
-# 8. submit-plan cost vs candidate count (W2) ---------------------------------
+# 8. submit-plan cost vs candidate count ---------------------------------------
 
 cat("\n== 8. submit-plan cost vs candidate count (W2: flat in k) ==\n")
 
-# a spec's k zc candidates (40 KB vectors, each past the floor): the folded
-# plan walks once where the pre-fold loop ran a size pass per candidate
-# (k+2 walks). The by-value filler keeps the whole argument tree on the
+# a spec's k zc candidates (40 KB vectors, each past the floor): the
+# plan walks once where a size pass per candidate would be k+2 walks.
+# The by-value filler keeps the whole argument tree on the
 # walk, so the plan's walk count is the measured term (k = 0 is the
 # no-candidate baseline)
 with_pool(2L, function(p) {

@@ -1,5 +1,5 @@
 /* Shared payload framing over the mizu_slot_hdr wire form — the staging and
-   materializing code common to Part I channel slots and Part II pool entries
+   materializing code common to channel slots and pool entries
    / result slots. The channel adds its arena tier around these; the pool has
    no arena (its payloads release at collect or slot reuse — unordered — so a
    producer-local FIFO allocator does not apply) and stages through
@@ -7,7 +7,7 @@
 
 #include "mizu.h"
 
-/* The vendored view layer owns the macro spellings (mori renames them); pin
+/* The view layer owns the macro spellings (mori renames them); pin
    them to the core's wire-format numbers here, where both are visible. */
 _Static_assert(MIZU_VIEW_TYPE_INT64 == MIZU_TYPE_INT64,
                "view/core int64 tag drift");
@@ -35,10 +35,9 @@ void *mizu_vec_ptr(SEXP x) {
   return NULL;
 }
 
-/* The single raw gate of a stage: the wire type code (0 = ineligible) with
-   the byte length; each caller applies its own size gate. Ordering keeps the
-   hot path free — only an attributed REALSXP pays the mizu_view_is_int64
-   probe: a class-only integer64's class is consumed by the wire tag. */
+/* Ordering keeps the hot path free — only an attributed REALSXP pays the
+   mizu_view_is_int64 probe: a class-only integer64's class is consumed by
+   the wire tag. */
 int mizu_raw_type(SEXP x, size_t *out_len) {
   switch (TYPEOF(x)) {
   case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP: case RAWSXP:
@@ -121,8 +120,6 @@ void mizu_payload_fini(void) {
 
 // Spill staging ------------------------------------------------------------
 
-/* The service-form checkout: mizu_stage_spill_get, raising mizu_error_shm on
-   create failure (the stager's raise-on-failure discipline). */
 mizu_shm *mizu_spill_get_raise(mizu_handle *h, size_t n) {
   mizu_shm *shm;
   if (mizu_stage_spill_get(h, n, &shm) != MIZU_OK) {
@@ -158,10 +155,8 @@ void mizu_payload_spill_shm(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
   mizu_stage_retain(h, shm);
 }
 
-/* A self-contained stream over the three copy tiers. The codec/interop
-   sizing pass has already written a fitting inline payload; the other
-   callers use the writer for inline too. Out of line, the arena precedes a
-   retained SHM_RAW region, whose checkout is reaped first on a miss. */
+/* The codec/interop sizing pass has already written a fitting inline
+   payload; the other callers use the writer for inline too. */
 static void payload_stage_bytes(mizu_slot_hdr *hdr, unsigned char *payload,
                                 uint32_t inline_max, size_t n, mizu_handle *h,
                                 mizu_payload_write_fn write, void *ctx,
@@ -234,7 +229,7 @@ void mizu_payload_stage_interop(mizu_slot_hdr *hdr, unsigned char *payload,
 
 /* The SHM_RAW spill of a task stream past the inline budget (n from the
    counting first pass): the ordinary SHM_RAW retain, no keeperless claim
-   — a task entry pins nothing the collect-side gate would read (§4.0).
+   — a task entry pins nothing the collect-side gate would read.
    Refs stay on with no_zc forced (a REF leaf needs no checkout, and the
    single-checkout rule keeps a spilled stream free of SHM_VEC checkouts). */
 void mizu_payload_spill_task(mizu_slot_hdr *hdr, unsigned char *payload,
@@ -258,13 +253,13 @@ void mizu_payload_spill_task(mizu_slot_hdr *hdr, unsigned char *payload,
    self-contained (RAWVEC and STR1 exclude ALTREP, attributes, and S4, so
    no hook-emitted identifier can ride along), unlike the serialize tiers,
    where a stream may carry view identifiers whose views the pin keeps
-   alive until consumer-done. ctx is the stage hook's binding ctx. */
+   alive until consumer-done. */
 void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
                         uint32_t inline_max, SEXP x, mizu_handle *h,
                         void *ctx) {
   mizu_r_handle *rh = (mizu_r_handle *) ctx;
   /* the reader-language state (one predicted branch per stage): a foreign
-     pool handle is the §4.2 foreign result, its zero-copy admission the
+     pool handle is the foreign result, its zero-copy admission the
      submitter's capability mask; same-language handles run unchanged */
   const int foreign = mizu_r_peer_foreign(rh);
   size_t rawlen, total;
@@ -304,7 +299,6 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
       return;
     }
   } else if (foreign) {
-    /* the foreign STR1: a length-1 string crosses normalized to UTF-8 */
     mizu_ix_decline rec = { 0, "", "", "" };
     int s1 = mizu_interop_str1_foreign(hdr, payload, inline_max, x, &rec);
     if (s1 > 0) return;
@@ -325,7 +319,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
   }
   /* the reader-language branch: a foreign result writes interop only, the
      zero-copy admission gated on the submitter's capability mask — a
-     decline raises at publish, preflighted by the exec's gate (§4.2) */
+     decline raises at publish, preflighted by the exec's gate */
   if (foreign) {
     if (rawtype == 0 &&
         mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps) &&
@@ -378,16 +372,6 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
 
 // Read -----------------------------------------------------------------------
 
-/* Materialize an INLINE / RAWVEC / SHM_RAW payload, or wrap a SHM_VEC / REF
-   payload as an ALTREP view. Region opens ride the handle's open cache
-   through mizu_read_region (which sets ctx->gone on a vanished region — the
-   read_fn then propagates by returning NULL); the view tiers open their own
-   split mappings through the R-side cache zoc (ctx->binding_ctx). A foreign
-   (Python) stream on a serialize tier: with consume_foreign (the channel)
-   stash the interned decline condition on the handle and fail the read with
-   MIZU_READ_CONSUME, so the slot is consumed before the veneer signals it;
-   without it (the pool) raise in place — a pool is R-only, so a foreign
-   stream there is corruption. */
 SEXP mizu_payload_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
                        uint32_t inline_max, mizu_read_ctx *ctx,
                        int consume_foreign) {
@@ -487,13 +471,6 @@ SEXP mizu_payload_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
 
 // The stream dispatch ---------------------------------------------------------------
 
-/* The one first-byte dispatch of the serialize tiers (DESIGN.md's codec
-   registry): 'I' the interchange stream ahead of 'R' the compact codec,
-   then 'B'/'X'/'A' the R native streams. Anything else — 'P', pickle, or
-   an unlisted byte — is the informative decline: consumed with the
-   interned condition on the channel (a plain failure would wedge the
-   ring behind the slot), raised in place on the pool (a pool is R-only,
-   so a foreign stream there is corruption). */
 SEXP mizu_stream_read(const unsigned char *buf, size_t len,
                       mizu_read_ctx *ctx, int consume_foreign) {
   if (len == 0) Rf_error("mizu: corrupt payload stream");

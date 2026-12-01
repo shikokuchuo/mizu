@@ -385,7 +385,6 @@ test_that("task arguments cross by reference: the SHM_VEC stage and the REF re-s
   pool_step(p)
   expect_equal(mizu_collect(t1), mean(big))
 
-  # a received view re-sent as an argument: REFHELD set, the loan balanced
   ch <- channel_pair(capacity = 128L, slot_size = 512L, arena_size = 8192)
   mizu_send(ch$host, big)
   xv <- mizu_recv(ch$peer, Inf)
@@ -414,7 +413,6 @@ test_that("multiple ref args and a nested view cross, loans balanced", {
   vb <- mizu_recv(ch$peer, Inf)
   rc0a <- .Call(mizu:::mizu_zc_refcount, va)[1L]
   rc0b <- .Call(mizu:::mizu_zc_refcount, vb)[1L]
-  # two positional, a named, and views nested inside list args
   t <- mizu_submit_call(
     p$ctrl,
     mizu_call(
@@ -428,7 +426,7 @@ test_that("multiple ref args and a nested view cross, loans balanced", {
   )
   pool_step(p)
   expect_equal(mizu_collect(t), sum(a) + sum(b) + sum(a) + sum(b))
-  gc() # the workers' argument loans ride the views' release records
+  gc()
   expect_identical(.Call(mizu:::mizu_zc_refcount, va)[1L], rc0a)
   expect_identical(.Call(mizu:::mizu_zc_refcount, vb)[1L], rc0b)
   channel_end(ch)
@@ -492,7 +490,7 @@ test_that("the emitted set keeps loans: attribute and condition-field probes", {
   )
   pool_step(p)
   r1 <- mizu_collect(t1)
-  pool_step(p) # the empty step drives the idle sweep
+  pool_step(p)
   gc()
   expect_identical(.Call(mizu:::mizu_zc_refcount, xv)[1L], rc0[1L] + 1L)
   expect_identical(attr(r1, "payload"), big)
@@ -516,7 +514,7 @@ test_that("the emitted set keeps loans: attribute and condition-field probes", {
   c2 <- tryCatch(mizu_collect(t2), error = function(e) e)
   expect_match(conditionMessage(c2), "boom")
   expect_true("payload" %in% c2[["dropped_fields"]])
-  pool_step(p) # the empty step drives the idle sweep
+  pool_step(p)
   gc()
   expect_identical(.Call(mizu:::mizu_zc_refcount, xv)[1L], rc0[1L])
   channel_end(ch)
@@ -564,7 +562,6 @@ test_that("a ref candidate to a pool without TASKREF declines locally", {
     mizu_submit_call(p$ctrl, mizu_call("base::mean", big)),
     error = TRUE
   )
-  # an ordinary argument submits unchanged
   t <- mizu_submit_call(p$ctrl, mizu_call("base::mean", 1:10))
   pool_step(p)
   expect_equal(mizu_collect(t), 5.5)
@@ -663,7 +660,6 @@ test_that("the zc-selection fold matches the legacy loop: candidate matrix", {
   p <- pool_pair(ident = ident)
   inline_max <- ix_inline_max(p)
   pool_end(p)
-  # the model's selection, the live view flags, and the values all agree
   run <- function(positional, named, paths, want_sel) {
     p <- pool_pair(ident = ident)
     on.exit(pool_end(p))
@@ -715,7 +711,6 @@ test_that("the zc-selection fold matches the legacy loop: candidate matrix", {
 
 test_that("the zc-selection fold matches the legacy loop: randomized specs", {
   skip_on_cran() # 24 randomized specs, tens of MB: minutes under valgrind
-  # one fresh pool_pair per spec — the first-submit guarantee (above)
   ident <- c(2L, 8L) # TASKREF only: the exact-model caps
   p <- pool_pair(ident = ident)
   inline_max <- ix_inline_max(p)
@@ -744,7 +739,6 @@ test_that("the zc-selection fold matches the legacy loop: randomized specs", {
 })
 
 test_that("the fold with full caps selects list trees and string vectors", {
-  # one fresh pool_pair per pair — the first-submit guarantee (above)
   lst <- list(runif(3L), runif(5120L))
   p <- pool_pair()
   t <- mizu_submit_call(

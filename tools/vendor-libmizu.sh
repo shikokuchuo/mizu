@@ -3,8 +3,7 @@
 # binding-author header (mizu_ext.h — the package's own TUs compile against
 # it, never internal.h), the internal header (the vendored core TUs still
 # include it), and all core TUs, flattened. No substitutions — the
-# package's namespace is mizu's own, so the core vendors natively (see the
-# ipc plan, Phase 1 step 5).
+# package's namespace is mizu's own, so the core vendors natively.
 #
 # Usage: tools/vendor-libmizu.sh [ref]
 #   ref         tag, branch, or full commit SHA to vendor (default: the pin)
@@ -13,8 +12,6 @@
 #
 # Vendored files are never edited by hand (see AGENTS.md): changes go
 # upstream to libmizu and are pulled by re-running this script. Idempotent.
-# The script greps its own output for stray sora/mori/rei remnants and fails
-# non-zero on any hit.
 
 set -euo pipefail
 

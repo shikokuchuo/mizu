@@ -50,8 +50,8 @@ int mizu_arrow_nonstruct(SEXP xp);
 /* The open + size over a pulled candidate at caps: the core handle and the
    batch-pointer array it borrows join the extptr's held struct. *fsize =
    the frame span (mizu_arrow_size, memoized in the core). An open failure
-   raises not-portable with the core's decline text, as the channel does
-   today. */
+   raises not-portable with the core's decline text, as the channel
+   does. */
 void mizu_arrow_open_r(SEXP xp, uint32_t caps, size_t *fsize);
 /* The non-raising form for a nested non-selected candidate: 0 opened,
    -1 the core's decline (the caller can still convert by value). Allocation

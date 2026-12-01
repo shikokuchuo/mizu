@@ -1,8 +1,5 @@
-# Zero-copy payload tiers (SHM_VEC / REF): a mori-layout object past the
-# inline budget and the zc floor crosses as an ALTREP view over the spill
-# region's own pages — no receive-side copy — with the refcount + ledger
-# release protocol behind it (zc.c). The in-process harnesses make the
-# refcount transitions deterministic; the death backstop is cross-process.
+# The in-process harnesses make the refcount transitions deterministic; the
+# death backstop is cross-process.
 
 is_view <- function(x) .Call(mizu:::mizu_zc_view_check, x)
 chan_ledger <- function(ch) {
@@ -51,7 +48,6 @@ test_that("S4 objects cross as views with the bit intact", {
   expect_true(isS4(y))
   expect_identical(y, x)
   # held views pin their spill regions: release each before the next send
-  # or the churn signal (Linux only) drops staging to the copy tiers
   rm(y)
   invisible(gc())
 
@@ -183,10 +179,9 @@ test_that("views are copy-on-write: mutation never disturbs the region", {
   x <- runif(100000)
   mizu_send(p[["host"]], x)
   y <- mizu_recv(p[["peer"]], 5)
-  y[1] <- -1 # COW: materializes a private copy
+  y[1] <- -1
   expect_identical(y[1], -1)
   expect_identical(as.numeric(y)[-1], x[-1])
-  # the region's next payload is undisturbed
   mizu_send(p[["host"]], x)
   expect_identical(as.numeric(mizu_recv(p[["peer"]], 5)), x)
   channel_end(p)
@@ -218,10 +213,10 @@ test_that("integer, logical, raw and complex views are copy-on-write too", {
     mizu_send(p[["host"]], x)
     y <- mizu_recv(p[["peer"]], 5)
     expect_true(is_view(y))
-    y[1] <- case[["mut"]] # COW: materializes a private copy
+    y[1] <- case[["mut"]]
     expect_identical(y[1], case[["mut"]])
     expect_identical(y[2], x[2])
-    mizu_send(p[["host"]], x) # the region's next payload is undisturbed
+    mizu_send(p[["host"]], x)
     expect_identical(mizu_recv(p[["peer"]], 5), x)
     rm(y)
     invisible(gc())
@@ -238,7 +233,7 @@ test_that("view summaries read off the region without materializing", {
   expect_equal(sum(y), sum(x))
   expect_equal(min(y), min(x))
   expect_equal(max(y), max(x))
-  expect_identical(rc_of(y), rc) # region reads keep the loan
+  expect_identical(rc_of(y), rc)
 
   xi <- as.integer(runif(100000) * 100)
   mizu_send(p[["host"]], xi)
@@ -315,7 +310,6 @@ test_that("element and range reads keep the view's loan (R-07)", {
       invisible(gc())
     }
   }
-  # and the values read straight off the shared pages
   x <- runif(2e5)
   v <- fresh(x)
   expect_identical(v[1L], x[1L])
@@ -338,7 +332,7 @@ test_that("a REF-sent view is not retained across later stages (R-09)", {
   expect_identical(mizu_recv(p[["peer"]], 5), 42L)
   rm(v2)
   invisible(gc())
-  expect_identical(rc_of(v)[1L], 1L) # v alone — the stale mark held v2 pre-fix
+  expect_identical(rc_of(v)[1L], 1L) # v alone — a stale mark would hold v2
   channel_end(p)
 })
 
@@ -367,7 +361,7 @@ test_that("a REF re-wrap validates the region's layout header", {
     TRUE
   )
   reflow <- function() {
-    mizu_send(p[["host"]], v) # REF: the wrap re-validates the layout header
+    mizu_send(p[["host"]], v)
     expect_corrupt_recv(p)
   }
   # the length outruns the region
@@ -756,7 +750,7 @@ test_that(".onLoad validates and applies the mizu.gc_boundary option", {
 
 test_that("channel zc churn falls back to the copy tiers past the lent budget and recovers", {
   skip_on_cran()
-  skip_on_os(c("mac", "windows")) # the churn signal is Linux-only (spill_fl_pop)
+  skip_on_os(c("mac", "windows"))
   p <- channel_pair(arena_size = 0)
   x <- runif(1e6) # 8 MB: 34 held views cross the 256 MB lent budget
   held <- vector("list", 40L)
@@ -785,7 +779,7 @@ test_that("REF round-trips at any viewed size", {
     mizu_send(p[["host"]], x)
     y <- mizu_recv(p[["peer"]], 30)
     expect_true(is_view(y))
-    mizu_send(p[["peer"]], y) # REF back
+    mizu_send(p[["peer"]], y)
     z <- mizu_recv(p[["host"]], 30)
     expect_true(is_view(z))
     expect_identical(as.numeric(z), x)
@@ -805,7 +799,7 @@ test_that("a uint64 frame column lands as the converting view and REFs", {
   df <- mizu_recv(p[["peer"]], 5)
   expect_true(is_view(df[["u"]]))
   expect_identical(rc_of(df[["u"]]), c(2L, 0L))
-  mizu_send(p[["peer"]], df[["u"]]) # REF back to the host
+  mizu_send(p[["peer"]], df[["u"]])
   z <- mizu_recv(p[["host"]], 5)
   expect_true(is_view(z))
   expect_identical(rc_of(z), c(2L, 1L)) # resolved counted; escape marked REFHELD
@@ -930,7 +924,7 @@ test_that("in-place element assignment on a string view errors", {
   mizu_send(p[["host"]], x)
   y <- mizu_recv(p[["peer"]], 5)
   expect_error(y[1] <- "mutated", "Set_elt") # ALTSTRING provides no Set_elt
-  expect_identical(y[1], x[1]) # the view is untouched
+  expect_identical(y[1], x[1])
   channel_end(p)
 })
 
@@ -977,7 +971,7 @@ test_that("the capped tree probe keeps decisions and values exact", {
 })
 
 test_that("a remote leaf (tag 33) resolves to a view over its region", {
-  skip_on_cran() # a refcount drop rides a finalizer at gc()
+  skip_on_cran()
   x <- runif(50000)
   fx <- remote_leaf_pair(x)
   poke_remote(fx, len = length(x))
@@ -1321,7 +1315,7 @@ test_that("the wrap-time remote-leaf walk rejects corrupt entries", {
     TRUE
   )
   reflow <- function(msg) {
-    mizu_send(p[["host"]], w) # REF: the wrap re-walks the tree
+    mizu_send(p[["host"]], w)
     expect_corrupt_recv(p, msg)
   }
 
@@ -1653,7 +1647,7 @@ test_that("list views duplicate on mutation; in-place assignment errors", {
   expect_identical(y2[["a"]], 0)
   expect_true(is_view(y))
   expect_identical(as.numeric(y[["a"]]), x[["a"]])
-  mizu_send(p[["host"]], x) # the region's next payload is undisturbed
+  mizu_send(p[["host"]], x)
   z <- mizu_recv(p[["peer"]], 5)
   expect_identical(as.numeric(z[["a"]]), x[["a"]])
   channel_end(p)
@@ -1664,8 +1658,8 @@ test_that("a view nested in a big list tree keeps the tree on the serialize tier
   x <- runif(100000)
   mizu_send(p[["host"]], x)
   v <- mizu_recv(p[["peer"]], 5)
-  # the tree's eligible leaf (400 KB) stages MORL; the nested REF-able view
-  # rides as a remote leaf (F2.5) — by reference, never copied in
+  # the tree's eligible leaf (400 KB) stages MIZL; the nested REF-able view
+  # rides as a remote leaf — by reference, never copied in
   mizu_send(p[["peer"]], list(runif(50000), v))
   w <- mizu_recv(p[["host"]], 30)
   expect_true(is_view(w))
@@ -2087,7 +2081,7 @@ test_that("pool string and list results cross as views", {
 })
 
 test_that("a big vector task argument round-trips", {
-  # the payload list(expr, args) stages as MORL past the floor: the worker's
+  # the payload list(expr, args) stages as MIZL past the floor: the worker's
   # arg is a view over the payload region, not an unserialized copy
   p <- pool_pair()
   v <- runif(200000)
@@ -2164,7 +2158,7 @@ test_that("a pairlist inside a list tree rides the layout as a list", {
   mizu_send(p[["host"]], x)
   y <- mizu_recv(p[["peer"]], 5)
   expect_true(is_view(y))
-  expect_identical(y[["pl"]], list(1, 2)) # MORL coerces LISTSXP to VECSXP
+  expect_identical(y[["pl"]], list(1, 2)) # MIZL coerces LISTSXP to VECSXP
   expect_identical(as.numeric(y[["nums"]]), x[["nums"]])
   channel_end(p)
 })
@@ -2225,7 +2219,7 @@ test_that("vec views serve element, region, and serialize reads off the mapping"
 })
 
 test_that("a verbatim uint64 frame column serves view reads", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("nanoarrow")
   p <- channel_pair(ident = c(2L, 71L)) # MIZS + ATTRS + MIZL + U64V
@@ -2451,7 +2445,7 @@ test_that("the pin chain splices its tombstoned cells", {
 })
 
 test_that("a uint64 frame column serves summary, serialize, and COW reads", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("nanoarrow")
   p <- channel_pair(ident = c(2L, 71L)) # MIZS + ATTRS + MIZL + U64V
@@ -2631,7 +2625,7 @@ test_that("a remote leaf records its claim in the frame's validity table", {
 })
 
 test_that("a view name is NULL for a non-view and a foreign-class view", {
-  skip_on_cran() # mori's vendored view layer may lag this layout
+  skip_on_cran()
   skip_if_not_installed("mori")
   expect_null(.Call(mizu:::mizu_zc_view_name, 1:10)) # a compact sequence
   expect_null(.Call(mizu:::mizu_zc_view_name, mori::share(runif(100))))
@@ -2780,7 +2774,7 @@ test_that("an identifier past the readers' span cap falls back, values cross", {
 })
 
 test_that("verbatim ns temporal columns land as POSIXct and difftime", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("nanoarrow")
   p <- foreign_pair(caps = 127L) # the full set incl. MIZL_TSN
@@ -2822,7 +2816,7 @@ test_that("a named tree declines the foreign layout short of ATTRS", {
 })
 
 test_that("a foreign-class string view takes the foreign copy path", {
-  skip_on_cran() # mori's vendored view layer may lag this layout
+  skip_on_cran()
   skip_if_not_installed("mori")
   p <- foreign_pair(caps = 1L) # MIZS
   on.exit(channel_end(p))

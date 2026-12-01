@@ -23,9 +23,10 @@
 #define MIZU_VIEW_TAG_OWNED "mizu_view_owned"
 
 /* Region header flags word at byte offset 32 of the 64-byte header —
-   bytes [24-31] remain embedder cross-process state, [36-63] reserved.
-   Bit 0 records the S4 object bit, which the layouts otherwise cannot
-   carry. */
+   bytes [24-31] remain embedder cross-process state, [40-55] are the
+   MIZH / MIZL validity pair (a foreign write sets it), the rest of
+   [36-63] reserved. Bit 0 records the S4 object bit, which the layouts
+   otherwise cannot carry. */
 #define MIZU_VIEW_FLAGS_OFF 32
 #define MIZU_VIEW_FLAG_S4 0x1u
 
@@ -142,7 +143,7 @@ static inline int mizu_view_flags_known(const unsigned char *base) {
   return (flags & ~MIZU_VIEW_FLAG_S4) == 0;
 }
 
-// altrep.c --------------------------------------------------------------------
+// view.c ----------------------------------------------------------------------
 
 /* The embedder roots a fresh NIL-filled VECSXP(MIZU_VIEW_CACHE_MAX) for the
    session and hands it over; the layer borrows it (no preserve). fini

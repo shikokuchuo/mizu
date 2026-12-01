@@ -117,7 +117,6 @@ warmup <- function(f, n = 200L) {
   }
 }
 
-# fire n, then reap n
 pipeline <- function(fire, reap, n) {
   ts <- vector("list", n)
   for (i in seq_len(n)) {
@@ -128,8 +127,7 @@ pipeline <- function(fire, reap, n) {
   }
 }
 
-# pool up, f(pool), pool down. args reaches mizu_pool, for the rows that size
-# slots to the payload
+# args reaches mizu_pool, for the rows that size slots to the payload
 with_pool <- function(workers, f, args = list()) {
   p <- do.call(mizu_pool, c(list(workers, max_submitters = 2L), args))
   on.exit(mizu_pool_stop(p))

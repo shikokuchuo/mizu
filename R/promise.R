@@ -1,17 +1,3 @@
-# Event-driven promises and handlers: the notify endpoints of the vendored
-# core, surfaced through later and promises. A channel side or a pool
-# submitter arms its endpoint; a producer signals it at the same fenced
-# checkpoint where it tests the parked announce, so a pending consumer is
-# woken without polling. The core's watch fires a pure-C callback on its
-# listener thread, which schedules the drain on the main thread through
-# later's execLaterNative2 (src/notify_r.c). Every drain is bounded per
-# callback (notify_quantum_n items or ~1 ms, whichever first) and
-# re-scheduled with later(secs = 0) while more remains — a saturated ring
-# cannot starve the event loop. Resolution is per-burst / per-collection,
-# never per-item beyond the small-count forms: the handler's batch form
-# delivers one list per drain pass, and the collective verbs resolve
-# exactly one promise per collection.
-
 # The drain quantum: at most this many messages delivered / waiters
 # settled, or this many seconds of resolution work, per later callback.
 # The seconds bound is the real guard for promise resolution (tens of
@@ -53,8 +39,8 @@ notify_requires_later <- function() {
   )
 }
 
-# Cancel a waiter's later() timer, if one is armed. later() returns its
-# own cancel function; cancelling a spent registration is a no-op.
+# later() returns its own cancel function; cancelling a spent registration
+# is a no-op.
 cancel_timer <- function(w) {
   timer <- w[["timer"]]
   if (!is.null(timer)) {
@@ -96,7 +82,6 @@ chan_disarm <- function(state) {
   invisible()
 }
 
-# Push one waiter (envs carry their resolve/reject; w[["next"]] links).
 chan_fifo_push <- function(state, w) {
   w[["next"]] <- NULL
   if (is.null(state[["fifo_head"]])) {
@@ -108,8 +93,6 @@ chan_fifo_push <- function(state, w) {
   invisible()
 }
 
-# Remove a waiter from the FIFO by identity (its timer fired, or it
-# settled); disarm when the FIFO runs empty.
 chan_fifo_remove <- function(state, w) {
   prev <- NULL
   cur <- state[["fifo_head"]]
@@ -136,9 +119,6 @@ chan_fifo_remove <- function(state, w) {
   invisible()
 }
 
-# The terminal delivery shared by the drain and the mizu_close flush: the
-# handler gets the condition as its final call; every pending promise
-# rejects with it. Then the consumer disarms.
 chan_terminal <- function(state, cond) {
   if (identical(state[["mode"]], "handler")) {
     fn <- state[["fn"]]
@@ -276,7 +256,6 @@ chan_drain_handler <- function(state) {
       )
       if (mizu_is_sentinel(x)) {
         if (inherits(x, "mizu_timeout")) {
-          # ring empty: re-arm and re-check
           avail <- .Call(mizu_chan_notify_arm, ch, state)
           if (!avail) {
             return(invisible())
@@ -301,7 +280,6 @@ chan_drain_handler <- function(state) {
             1L
           }
       }
-      # as in the promise drain: the strided clock read
       if (
         items >= notify_quantum_n ||
           (items %% 64L == 0L && mono_time() - t0 >= notify_quantum_secs)
@@ -464,8 +442,6 @@ mizu_recv_batch_async <- function(ch, n = 256L, timeout = Inf) {
       call. = FALSE
     )
   }
-  # as in mizu_recv_async: the arm (and its spin refusal) runs ahead of the
-  # promise action; the mode is set only once the arm stands
   avail <- .Call(mizu_chan_notify_arm, ch, state)
   state[["mode"]] <- "promise"
   promises::promise(function(resolve, reject) {
@@ -511,8 +487,6 @@ mizu_recv_handler <- function(ch, fn, batch = FALSE) {
       call. = FALSE
     )
   }
-  # as in mizu_recv_async: a failed arm (a spin channel) leaves no
-  # consumer behind — the mode, fn and batch ride a successful arm only
   avail <- .Call(mizu_chan_notify_arm, ch, state)
   state[["mode"]] <- "handler"
   state[["fn"]] <- fn
@@ -565,17 +539,7 @@ notify_pool_flush_stopped <- function(pool) {
 # Pool state ------------------------------------------------------------------
 
 # The per-pool-submitter notify state env (prot slot [6]): the pool
-# handle and the .drain closure the C bridge calls. The waiter registry
-# itself lives in C (src/notify_r.c, hung off the handle's notify
-# record): enrollment is one .Call that fuses the conflict check, the
-# per-slot NOTIFY announces, the endpoint arm, and the terminal probe —
-# probing terminal FIRST, so a task that already published settles from
-# the call site without ever arming — and the per-wake scan is one .Call
-# returning the settled waiters in registry order, unlinked with their
-# announces withdrawn. One coalescing notify word serves every
-# outstanding waiter of the submitter: each enrolled task carries the
-# announce on its own result slot, and a publish to any of them signals
-# the endpoint once per burst.
+# handle and the .drain closure the C bridge calls.
 notify_pool_state <- function(pool) {
   st <- .Call(mizu_pool_notify_peek, pool)
   if (is.null(st)) {
@@ -814,8 +778,6 @@ mizu_collect_any_async <- function(tasks, timeout = Inf) {
     if (ready) {
       settle_waiter(w)
     } else if (is.finite(timeout)) {
-      # as on collect-all: the removal withdraws the announces, so the
-      # loser returns to blocking-collectible
       w[["timer"]] <- later::later(
         function() {
           if (.Call(mizu_pool_notify_remove, pool, w)) {
@@ -855,9 +817,6 @@ mizu_collect_async <- function(task, timeout = Inf) {
     if (ready) {
       settle_waiter(w)
     } else if (is.finite(timeout)) {
-      # as on the collections: the removal withdraws the announce, so
-      # the task returns to blocking-collectible; FALSE means the drain
-      # settled it first
       w[["timer"]] <- later::later(
         function() {
           if (.Call(mizu_pool_notify_remove, pool, w)) {

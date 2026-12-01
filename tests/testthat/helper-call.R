@@ -1,4 +1,4 @@
-# W2 fold test helpers: the legacy (pre-fold) selection modeled exactly in
+# Zc-selection fold test helpers: the legacy selection modeled exactly in
 # R — the probe's candidate set, then a size pass per candidate — against
 # the live selection read off the worker (a selected candidate arrives as
 # a view). Exact under TASKREF-only caps: attribute-free atomic vectors
@@ -188,8 +188,6 @@ ix_probe_src <- function(paths) {
   )
 }
 
-# One spec through the pool: the model's selection, the live view flags,
-# and the checksum verdict.
 ix_run_probe <- function(p, positional, named, paths, inline_max) {
   src <- ix_probe_src(paths)
   expected <- ix_legacy_select(positional, named, inline_max, src)

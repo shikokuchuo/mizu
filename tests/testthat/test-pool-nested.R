@@ -169,8 +169,6 @@ test_that("classed conditions survive help-mode containment", {
     list(message = "typed sub", call = NULL),
     class = c("mizu_test_error", "error", "condition")
   )
-  # the outer tryCatch keys on the custom class: it must survive the
-  # containment, the wire crossing, and the re-signal
   t <- mizu_submit(
     p[["ctrl"]],
     {

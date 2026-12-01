@@ -1,7 +1,3 @@
-# Child-spawn helper: the single setup path for v1 channels. The host spawns
-# the peer through a static Rscript runner — no control channel or descriptor
-# passing.
-
 # The scalar-string gate of the constructor surface (each caller keeps its
 # own contextual error message).
 is_scalar_string <- function(x) {
@@ -17,15 +13,8 @@ rscript_path <- function() {
 
 to_hex <- function(x) paste(charToRaw(enc2utf8(x)), collapse = "")
 
-# Launch a detached child R process evaluating `expr` (a length-1 character
-# vector of R code). The expression and the host's .libPaths() ride argv
-# hex-encoded, one entry per element so a path containing the platform
-# separator survives: argv is copied into the child at creation, so
-# concurrent launches share no state and the host environment is never
-# touched, and pure [0-9a-f] has no quoting hazard on any platform. A
-# static runner avoids Rscript -e, whose implementation writes a per-spawn
-# command file. The runner lives at scripts/ once installed, inst/scripts/
-# in a source tree (a bare load_all)
+# The runner lives at scripts/ once installed, inst/scripts/ in a source
+# tree (a bare load_all)
 mizu_child_script <- function(root) {
   script <- file.path(root, "scripts", "mizu-child.R")
   if (!file.exists(script)) {
@@ -34,6 +23,14 @@ mizu_child_script <- function(root) {
   script
 }
 
+# Launch a detached child R process evaluating `expr` (a length-1 character
+# vector of R code). The expression and the host's .libPaths() ride argv
+# hex-encoded, one entry per element so a path containing the platform
+# separator survives: argv is copied into the child at creation, so
+# concurrent launches share no state and the host environment is never
+# touched, and pure [0-9a-f] has no quoting hazard on any platform. A
+# static runner avoids Rscript -e, whose implementation writes a per-spawn
+# command file.
 mizu_spawn <- function(expr, stdout = FALSE, stderr = FALSE) {
   if (!is_scalar_string(expr) || !nzchar(expr)) {
     stop("mizu: expr must be a non-empty string", call. = FALSE)
@@ -71,9 +68,6 @@ valid_token <- function(token) {
   grepl("^[0-9a-f]+_[0-9a-f]+$", token)
 }
 
-# Spawn the peer for a channel region. The join token — the region name's
-# <pid hex>_<counter hex> tail after the platform prefix — is carried in the
-# entry expression; the child prepends its own compiled-in prefix.
 spawn_peer <- function(token, stdout = "", stderr = "") {
   if (!valid_token(token)) {
     stop("mizu: malformed join token", call. = FALSE)
@@ -85,8 +79,6 @@ spawn_peer <- function(token, stdout = "", stderr = "") {
   )
 }
 
-# Spawn a pool worker: the join token and the host-assigned slot index
-# travel as argv, under the same rules as spawn_peer.
 spawn_worker <- function(token, slot, stdout = "", stderr = "") {
   if (!valid_token(token) || slot < 0) {
     stop("mizu: malformed join token or slot", call. = FALSE)

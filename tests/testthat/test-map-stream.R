@@ -71,7 +71,6 @@ test_that("streaming stages a descriptor-only region and balanced chunks", {
     chunks = 10
   )
   expect_identical(st3[["C"]], 5L)
-  # n = 1 floors the geometry at a single one-element chunk
   st4 <- mizu:::map_stage_stream(p[["ctrl"]], 1, identity, list())
   expect_identical(c(st4[["C"]], st4[["W"]]), c(1L, 1L))
   pool_end(p)
@@ -97,7 +96,6 @@ test_that("a spec .f streams over R workers (the same-language shape)", {
   )
   expect_true(st2[["xraw"]])
   expect_identical(run_stream(p, st2), as.list(abs(x)))
-  # the template path gathers each chunk at its flat output offset
   st3 <- mizu:::map_stage_stream(
     p[["ctrl"]],
     x,
@@ -242,7 +240,6 @@ test_that("mizu_map_xslice slices every supported shape, names dropped", {
     .Call(mizu:::mizu_map_xslice, c(1 + 2i, 3 - 1i, 0i), 2, 3),
     c(3 - 1i, 0i)
   )
-  # STRSXP per element, NAs intact
   cx <- c("a", NA, "c", "d")
   expect_identical(.Call(mizu:::mizu_map_xslice, cx, 2, 4), c(NA, "c", "d"))
   # VECSXP shallow: the slice aliases the same element objects
@@ -260,7 +257,6 @@ test_that("mizu_map_xslice slices every supported shape, names dropped", {
     .Call(mizu:::mizu_map_xslice, seq(1, 10, by = 0.5), 2, 4),
     c(1.5, 2, 2.5)
   )
-  # range validation and unsupported types
   expect_error(.Call(mizu:::mizu_map_xslice, 1:10, 0, 2), "slice range")
   expect_error(.Call(mizu:::mizu_map_xslice, 1:10, 2, 11), "slice range")
   expect_error(.Call(mizu:::mizu_map_xslice, 1:10, 5, 4), "slice range")
@@ -329,7 +325,6 @@ test_that("window refill splices by position with names reapplied", {
   x <- setNames(1:40, paste0("e", 1:40))
   st <- mizu:::map_stage_stream(p[["ctrl"]], x, function(i) i * 2L, list())
   expect_identical(run_stream(p, st), as.list(setNames(1:40 * 2L, names(x))))
-  # identical to the non-streaming map on the same inputs
   st2 <- mizu:::map_stage(
     p[["ctrl"]],
     x,
@@ -359,7 +354,6 @@ test_that("template results land in the output area; value and view collect", {
   )
   expect_true(st[["direct"]])
   expect_identical(run_stream(p, st), (1:50 + 0.5) * 2)
-  # view collect wraps the same output area, COW intact
   st2 <- mizu:::map_stage_stream(
     p[["ctrl"]],
     1:50 + 0.5,
@@ -462,7 +456,6 @@ test_that("seed invariance holds across chunk counts and window sizes", {
     )
     expect_identical(s, s1)
   }
-  # and identical to the non-streaming map at the same seed
   st <- mizu:::map_stage(p2[["ctrl"]], 1:30, f, list(), seed = 42L)
   mizu:::map_submit(p2[["ctrl"]], st)
   while (pool_step(p2) == 1L) {
@@ -660,7 +653,6 @@ test_that("class-only integer64 streams with classed slices and elements", {
   expect_identical(st[["x"]], x) # not list-coerced
   r <- run_stream(p, st)
   expect_identical(r, as.list(x))
-  # the slice itself carries the class (the wire-tag discipline)
   s <- .Call(mizu:::mizu_map_xslice, x, 2, 5)
   expect_identical(s, x[2:5])
   pool_end(p)
@@ -774,7 +766,6 @@ test_that("mizu_map(.stream) end-to-end and out-of-order completion", {
   }
   r <- mizu_collect(mizu_map(p, 1:32, f, .stream = TRUE, .n_chunks = 8L))
   expect_identical(r, as.list((1:32) * 2L))
-  # identical to the non-streaming map on the same inputs
   expect_identical(r, mizu_collect(mizu_map(p, 1:32, f, .n_chunks = 8L)))
   v <- mizu_collect(mizu_map(
     p,
@@ -795,7 +786,6 @@ test_that("mizu_map(.stream) end-to-end and out-of-order completion", {
     s,
     mizu_collect(mizu_map(p, 1:32, function(i) rnorm(1), .seed = 7L))
   )
-  # timeout surfaces the sentinel, never raises
   t <- mizu_collect(
     mizu_map(
       p,
@@ -964,7 +954,7 @@ test_that("a drained worker death wins over the observed error", {
   ))
   if (!(victim > 0)) {
     stop("no victim pid")
-  } # a failed gate must never reach kill(-1)
+  }
   kill_hard(victim)
   # the drain sweeps non-blockingly: the death verdict must have landed
   expect_true(wait_until(
@@ -1013,7 +1003,7 @@ test_that("deaths on both workers accumulate every lost range", {
   ))
   if (any(!(victims > 0))) {
     stop("no victim pid")
-  } # a failed gate must never reach kill(-1)
+  }
   kill_hard(victims[[1L]])
   kill_hard(victims[[2L]])
   expect_true(wait_until(
@@ -1040,8 +1030,8 @@ test_that("prepared streaming re-arms and matches mizu_map exactly", {
   name1 <- pm[["st"]][["name"]]
   r1 <- mizu_collect(mizu_map_run(pm, .seed = 7L))
   r2 <- mizu_collect(mizu_map_run(pm, .seed = 7L))
-  expect_identical(r1, r2) # invariance across re-runs
-  expect_identical(pm[["st"]][["name"]], name1) # one region throughout
+  expect_identical(r1, r2)
+  expect_identical(pm[["st"]][["name"]], name1)
   expect_identical(
     r1,
     mizu_collect(mizu_map(
@@ -1105,7 +1095,6 @@ test_that("a prepared streaming x replacement re-slices; template lengths restag
   expect_identical(pm[["st"]][["n"]], 4L)
   expect_identical(sum(pm[["st"]][["hi"]] - pm[["st"]][["lo"]] + 1), 4)
   expect_identical(run_stream(p, pm[["st"]]), as.list(1:4 * 2L))
-  # even a list replacement needs no restage
   mizu:::map_swap_x_stream(pm, list(1, 2, 3))
   expect_identical(pm[["st"]][["name"]], name1)
   expect_identical(run_stream(p, pm[["st"]]), list(2, 4, 6))
@@ -1166,8 +1155,8 @@ test_that("a streaming turn surfaces an infrastructure error, not a subscript er
   pool_step(p)
   expect_identical(mizu_collect(t, 5), 2)
   # a stale handle makes collect_any raise pool-side ("already collected"),
-  # which carries no window-position stamp: pre-fix the turn indexed with
-  # NULL and the map abort masked the cause as a subscript error
+  # which carries no window-position stamp — the regression: the turn
+  # indexed with NULL and the map abort masked the cause as a subscript error
   st <- list(oi = 1L, handles = list(t))
   expect_error(
     mizu:::map_stream_turn(p[["ctrl"]], st, mizu:::mono_time() + 5),
@@ -1309,7 +1298,6 @@ test_that("a death drained beside an error takes the death verdict", {
     stop("no victim pid")
   }
   kill_hard(victim)
-  # the turn's drain is non-blocking: the death verdict must have landed
   expect_true(wait_until(
     "died" %in% mizu_pool_dump(p)[["tasks"]][["status"]],
     timeout = 10
@@ -1334,13 +1322,10 @@ test_that("the map descriptor reader validates the 'I' shape", {
   desc_stage <- function(bytes) {
     .Call(mizu:::mizu_map_stage, bytes, NULL, NULL, 10, NULL, 1)[[2L]]
   }
-  # not a two-element list
   h <- desc_stage(c(magic, as.raw(0x0c), u64(1), as.raw(0)))
   expect_error(.Call(mizu:::mizu_map_desc, h), "two-element list")
-  # no task tag in the first slot
   h2 <- desc_stage(c(magic, as.raw(0x0c), u64(2), as.raw(0), as.raw(0)))
   expect_error(.Call(mizu:::mizu_map_desc, h2), "no task tag")
-  # a kind-2 (runner) task is not a call spec
   runner <- .Call(mizu:::mizu_interop_runner_call, "nm", 1, NULL, 2L, 1)
   h3 <- desc_stage(c(magic, as.raw(0x0c), u64(2), runner[-c(1, 2)], as.raw(0)))
   expect_error(.Call(mizu:::mizu_map_desc, h3), "not a call spec")
@@ -1377,9 +1362,6 @@ test_that("an infrastructure error on a drained spec sibling stays fatal", {
     chunks = 2
   )
   mizu:::map_stream_prime(p[["ctrl"]], st, Inf)
-  # a sibling whose chunk names a region that does not resolve: the
-  # worker's ctx attach fails outside f — not f's error, not a death, and
-  # it must re-raise rather than drain silently
   h <- .Call(
     mizu:::mizu_pool_submit_try,
     p[["ctrl"]],

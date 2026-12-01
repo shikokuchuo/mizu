@@ -1,4 +1,4 @@
-# SORC magic + version preamble and its validator: the peer's first read of a
+# Magic + version preamble and its validator: the peer's first read of a
 # channel region, checked before any shared atomic is touched.
 
 new_channel_region <- function() {

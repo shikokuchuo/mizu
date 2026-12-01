@@ -1,31 +1,8 @@
-/* Zero-copy payload tiers (zc.c): SHM_VEC — a view-layout object (atomic
-   vector, string vector, or list tree) in a spill region, wrapped ALTREP
-   at receive (no allocVector, no memcpy, no parse) — and REF — the /mizu_
-   identifier of an object already in shared memory, resolved to a view of
-   the same pages. The receive machinery is the view layer (view.c);
-   what zc.c adds is the cross-process release protocol: a
-   refcount in the region header's reserved bytes (mizu.h), a per-handle
-   lent-region ledger on the producer, and a once-only release callback
-   per view (the layer's embedder release hook — fired at COW materialization or at the
-   view finalizer, whichever comes first; list views fire at the finalizer
-   only, since extracted element views keep referencing the region).
-
-   Ordering invariant: the consumer's refcount add happens at wrap, before
+/* Ordering invariant: the consumer's refcount add happens at wrap, before
    its consumer-done signal (head publish / result-slot release), which
    happens-before the producer's loan drop at the keeper release points —
    so refcount 0 means no live views and reuse can't disturb a consumer.
-   An add any later (e.g. lazily at first access) would race the sweep.
-
-   Views nested inside a larger payload (a pool task's argument list, a
-   list crossing a channel) never reach the top-level tier selection: R's
-   serializer emits their identifiers via the vendored Serialized_state
-   hooks and the far side resolves them inside R_Unserialize. Mori's wire
-   hooks (mizu_view_set_wire_hooks, set at load) keep that path inside the
-   protocol: emit marks the region REFHELD (the holder set widens beyond
-   the direct peer), resolve does the counted add and arms the release
-   callback before the read returns — which happens-before the
-   consumer-done signal, the sender's keeper pinning the payload (and
-   with it the view) until then. */
+   An add any later (e.g. lazily at first access) would race the sweep. */
 
 #include <stdlib.h>
 #include <R_ext/Utils.h>
@@ -34,7 +11,7 @@
 static SEXP mizu_rel_tag;      /* the release-record extptr */
 static SEXP mizu_shm_tag_sym;  /* installed MIZU_VIEW_TAG_SHM: the chain terminus */
 
-/* The by-reference traffic record (F1's retain protocol). One small
+/* The by-reference traffic record. One small
    process-global list, a preserved container refilled per pass — safe
    because R staging is single-threaded per process (pool workers are
    separate processes):
@@ -101,9 +78,8 @@ void mizu_zc_ref_reset(void) {
 }
 int mizu_zc_ref_fired(void) { return mizu_zc_nmarks > 0; }
 
-/* Append to the mark list on the precious root, doubling on growth. The
-   pushed view is always anchored elsewhere already (the staged object), so
-   the list is a record, never the last reference. */
+/* The pushed view is always anchored elsewhere already (the staged
+   object), so the list is a record, never the last reference. */
 static void zc_list_push(int *pn, SEXP x) {
   const int n = *pn;
   SEXP list = mizu_priv(MIZU_PRIV_ZC_MARKS);
@@ -139,8 +115,8 @@ void mizu_zc_init(void) {
   mizu_priv_set(MIZU_PRIV_GC_MINOR, gc);
   UNPROTECT(4);
   mizu_view_set_wire_hooks(mizu_zc_ref_mark, mizu_zc_wire_resolve);
-  /* the vendored resolve cache opens through mizu's split open, so every
-     consumer mapping — cached or prep-path — has a writable page 0 */
+  /* the view layer's resolve cache opens through mizu's split open, so
+     every consumer mapping — cached or prep-path — has a writable page 0 */
   mizu_view_set_open_hook(mizu_zc_open);
 }
 
@@ -161,7 +137,7 @@ void mizu_zc_fini(void) {
    pid is the fork guard (the view layer's host-finalizer pattern): views are
    ordinary R objects that cross mclapply forks, and a child-side GC must
    not sub a count it never added. shm is the view's mapping handle —
-   the prep path's own, or the vendored resolve cache's shared one (pinned
+   the prep path's own, or the view layer's resolve cache's shared one (pinned
    by the view's keeper chain there, never by the record). loans holds the
    counted adds an MIZL wrap took on its remote leaves' regions (the lazy
    element reader would count them only at first access — after the
@@ -255,15 +231,13 @@ void mizu_zc_gc_boundary(void) {
 // Consumer open: split mapping ---------------------------------------------------
 
 /* The core's flags-form view open: page 0 read-write (the refcount word
-   needs it), remaining pages read-only, lazy everywhere — a view is touched
+   needs it), remaining pages read-only, lazy except on Linux past the
+   core's 1 MiB gate (it prefaults the read-only tail) — a view is touched
    on demand, so eager PTE install would prefault never-read pages on the
    recv hot path (the SHM_RAW cache's populated open exists because a
    stream is unserialized in full immediately; a view is not). NOCOUNT:
    an ALTREP wrap can longjmp between map and count, so the counted add
-   lands at the wrap (before the consumer-done signal), not here.
-   Two call paths: registered as the view layer's embedder open hook
-   (mizu_zc_init) — the wire-resolve cache's misses — and called directly by
-   the prep path below (the per-handle cache). */
+   lands at the wrap (before the consumer-done signal), not here. */
 mizu_shm *mizu_zc_open(const char *name) {
   mizu_shm *shm;
   if (mizu_shm_open_view_flags(&shm, name, MIZU_OPEN_VIEW_NOCOUNT) != MIZU_OK)
@@ -320,13 +294,9 @@ static void mizu_zc_sums_record(mizu_zc_sums *sums, size_t body) {
 
 /* Lower bound on the MIZL layout size: layout-eligible leaf bytes only
    (headers, directory, attrs, and serialized leaves all excluded), so the
-   exact mizu_view_layout_size always exceeds it. A mizu view anywhere in the
-   tree rejects it outright: nested views must cross by reference on the
-   serialize-hook path (the wire hooks keep them counted) — the layout
-   writer would copy their bytes, and a copied view can never be REF'd
-   back. Foreign ALTREP leaves failing mizu_view_altrep_readable cost 0 here;
-   the oracle rejects the tree later. Serialized leaves cost 0 too,
-   so a tree whose bulk is
+   exact mizu_view_layout_size always exceeds it. Foreign ALTREP leaves
+   failing mizu_view_altrep_readable cost 0 here; the oracle rejects the
+   tree later. Serialized leaves cost 0 too, so a tree whose bulk is
    non-eligible (a big environment, a call) stays on the serialize tiers —
    MIZL's win is the eligible leaves.
    The return feeds only a `<= gate` comparison, so the budget (seeded
@@ -340,10 +310,10 @@ static size_t mizu_zc_tree_probe(SEXP x, size_t budget, int *reject) {
   if (*reject) return 0;
   if (ALTREP(x)) {
     if (mizu_view_check(x)) {
-      /* a REF-able view element crosses as a remote leaf (F2.5): the
+      /* a REF-able view element crosses as a remote leaf: the
          identifier span. A materialized, locally attributed or broken-
          identifier view keeps rejecting — the serialize path's wire
-         hooks carry those, by reference or by value as before. */
+         hooks carry those, by reference or by value. */
       if (mizu_view_refable(x)) {
         SEXP id = PROTECT(mizu_view_remote_id(x));
         if (id != R_NilValue) {
@@ -353,7 +323,7 @@ static size_t mizu_zc_tree_probe(SEXP x, size_t budget, int *reject) {
         }
         /* a broken identifier or one past the readers' span cap: the tree
            falls back to the serialize tiers, the wire hooks carrying the
-           view by reference as before */
+           view by reference */
         UNPROTECT(1);
       }
       *reject = 1;
@@ -463,7 +433,7 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
    lazy ALTREP string leaf's true bytes included. */
 static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
                                    mizu_zc_sums *sums) {
-  R_CheckStack();   /* deep trees must raise here, not segfault below */
+  R_CheckStack();
   if (*reject) return 0;
   switch (TYPEOF(x)) {
   case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP: case RAWSXP:
@@ -486,7 +456,7 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
     return (size_t) XLENGTH(x) * mizu_view_sizeof_elt(TYPEOF(x));
   case STRSXP: {
     /* a view leaf keeps rejecting on generic trees (remote leaves are the
-       frame gate's, F2.5) */
+       frame gate's) */
     if (ANY_ATTRIB(x) || mizu_view_check(x) || !(caps & MIZU_CAP_MIZS)) {
       *reject = 1;
       return 0;
@@ -534,10 +504,7 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
 /* The foreign-handle SHM_VEC filter: a reader is never sent a layout it
    cannot wrap (its identity word's capability mask is the sender's
    contract), so a value past the floor outside the peer's set takes the
-   interop writer as a copy instead of failing one hop late at receive.
-   The baseline needs no bit: an attribute-free MIZH atomic — ALTREP
-   admitted here, unlike the same-language gate, the layout write copying
-   through *_GET_REGION — or a class-only integer64. */
+   interop writer as a copy instead of failing one hop late at receive. */
 int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
                              uint32_t caps) {
   const int type = TYPEOF(x);
@@ -611,7 +578,7 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
         need |= MIZU_CAP_ORDERED;
       if (!has_ref && mizu_view_refable(col)) has_ref = 1;
     }
-    /* a view column crosses as a remote leaf (F2.5): the conditional
+    /* a view column crosses as a remote leaf: the conditional
        conjunction — a peer short of the bit keeps the rejection (the
        whole frame takes the 'I' copy) */
     if (has_ref) need |= MIZU_CAP_MIZL_REF;
@@ -709,11 +676,7 @@ int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps) {
    store 1 (the producer's loan — both the field's only initialization and
    its own reference; a recycled region carries a stale count), and the
    name as the payload. Fills the retain entry: the region, the pin of x,
-   and the consumer key cell (-1) the release point may re-stamp. ctx is
-   the stage hook's binding ctx. foreign is the peer-language signal: the
-   layout write builds the validity-bitmap section (mizu.h's [40-55]
-   header words) and aux carries the write's actual total — the size
-   pass's reservation counts clean leaves' unspent bitmap bytes. */
+   and the consumer key cell (-1) the release point may re-stamp. */
 void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                   size_t total, mizu_handle *h, void *ctx, int foreign) {
   mizu_shm *shm = mizu_spill_get_raise(h, (size_t) total);
@@ -737,9 +700,7 @@ void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
 // The view cache (name -> split mapping, wrap-pinned) -------------------------
 
 /* The name-keyed lookup: the wrap SEXP on a hit (stamp bumped), R_NilValue
-   on a miss or a finalized entry (the caller re-opens and re-stores).
-   Eviction only ever drops the reference — a live view keeps its mapping
-   through its own chain. */
+   on a miss or a finalized entry (the caller re-opens and re-stores). */
 SEXP mizu_zc_lookup_wrap(mizu_zc_cache *oc, const unsigned char *name,
                         uint32_t len) {
   for (int i = 0; i < MIZU_OPEN_CACHE_MAX; i++)
@@ -773,7 +734,7 @@ void mizu_zc_cache_store(mizu_zc_cache *oc, const unsigned char *name,
 
 /* Open the named region's split mapping (cache first) and build the view
    chain anchor: rel_xp (the release record, unarmed) pinned through
-   name_xp (the vendored chain-terminus tag) pinned on the mapping wrap.
+   name_xp (the view layer's chain-terminus tag) pinned on the mapping wrap.
    Returns name_xp UNPROTECTED — the caller PROTECTs before any allocation
    (nothing allocates between); rel_xp and the mapping wrap ride its prot
    chain. R_NilValue with *gone set when the region vanished and the
@@ -814,7 +775,7 @@ static SEXP mizu_zc_prep(const char *name, uint32_t name_len, int *gone,
   rel->loans_cap = 0;
   SEXP rel_xp = PROTECT(R_MakeExternalPtr(rel, mizu_rel_tag, map_wrap));
   R_RegisterCFinalizerEx(rel_xp, mizu_rel_finalizer, TRUE);
-  /* the vendored chain walk (identifier formatting) ends at the first
+  /* the view layer's chain walk (identifier formatting) ends at the first
      shm-tag hop reading it as a mizu_shm — name_xp borrows the mapping's */
   SEXP name_xp = PROTECT(R_MakeExternalPtr(shm, mizu_shm_tag_sym, rel_xp));
   *shm_out = shm;
@@ -948,8 +909,8 @@ SEXP mizu_zc_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
 // REF -----------------------------------------------------------------------------
 
 /* The region behind a view: walk data1's protected chain to the shm-tag
-   terminus and read its mizu_shm (mizu's name_xp and the vendored wraps
-   both terminate there). R_NilValue for anything else. */
+   terminus and read its mizu_shm (mizu's name_xp and the view layer's
+   wraps both terminate there). R_NilValue for anything else. */
 static SEXP mizu_view_terminus(SEXP x) {
   SEXP hop = R_ExternalPtrProtected(R_altrep_data1(x));
   while (TYPEOF(hop) == EXTPTRSXP) {
@@ -965,7 +926,7 @@ static SEXP mizu_view_terminus(SEXP x) {
    by-reference emission (the REF tier's claim below, the serialize
    fallback's wire hooks, the 'I' ref gate) goes through. Every mizu
    consumer mapping has a writable page 0 — the prep path's split open
-   and the vendored cache's hook open alike — so the flag store goes
+   and the view layer cache's hook open alike — so the flag store goes
    straight through the chain terminus. */
 void mizu_zc_ref_mark(SEXP x) {
   zc_list_push(&mizu_zc_nmarks, x);
@@ -1011,8 +972,6 @@ int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
 
 SEXP mizu_zc_ref_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
                      int *gone, mizu_zc_cache *oc) {
-  /* one read: the slot is peer-writable, so the bound and the stack
-     copy must be one snapshot */
   const uint32_t len = hdr->len;
   if (len == 0 || len >= MIZU_VIEW_IDENTIFIER_MAX)
     Rf_error("mizu: corrupt payload slot");
@@ -1049,7 +1008,6 @@ SEXP mizu_zc_ref_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
         mizu_zc_ref(shm);
         mizu_zc_rel_arm((mizu_zc_rel *) R_ExternalPtrAddr(rel_xp), shm);
         if (TYPEOF(view) == VECSXP) {
-          /* a list view: loan its remote leaves' regions with its record */
           mizu_view_list *lv =
             (mizu_view_list *) R_ExternalPtrAddr(R_altrep_data1(view));
           mizu_zc_mizl_loans(lv->base, lv->region_size,
@@ -1065,8 +1023,8 @@ SEXP mizu_zc_ref_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
 /* The wire-resolve release: the same sub as the prep-path finalizer, the
    record riding the view's mizu_view_owned release slot (the layer's once-only
    discipline fires it at materialize or finalizer — no extptr of our own
-   to anchor). The sub goes through the vendored cache's shared mapping, so
-   it relies on same-cycle GC order: if a dead view and an evicted cached
+   to anchor). The sub goes through the view layer cache's shared mapping,
+   so it relies on same-cycle GC order: if a dead view and an evicted cached
    mapping die in one GC cycle, the view's release must run before the
    mapping's munmap. It does by registration order — the mapping wrap is
    registered before every view over it, and same-cycle finalizers run in
@@ -1082,10 +1040,10 @@ static void mizu_zc_wire_rel(void *arg) {
    lands at the wrap — before the consumer-done signal — where the lazy
    element reader's first-access add would come after it, letting the
    producer recycle a referenced region whose claims then resolve onto new
-   data. A fresh split mapping per region (never the vendored resolve
+   data. A fresh split mapping per region (never the view layer's resolve
    cache: a loan holds no view, so the cache's same-cycle GC order
    guarantee does not cover it). A gone or unparseable region is skipped:
-   the lazy reader raises there exactly as before. */
+   the lazy reader raises there. */
 struct mizl_loan_ctx {
   mizu_zc_rel *rel;
   char (*names)[MIZU_NAME_MAX];
@@ -1161,14 +1119,14 @@ static void mizu_zc_mizl_loans(unsigned char *base, int64_t region_size,
   free(c.names);
 }
 
-/* Mori's resolve hook: a view arriving via the serialize-hook path (nested
-   in a larger payload) gets the same counted protocol as the SHM_VEC / REF
-   tiers. The add lands inside R_Unserialize — before the read returns,
-   hence before the consumer-done signal, while the sender's keeper still
-   pins the payload and with it the view's own count. shm is the layer's
-   cached mapping — page 0 writable because mizu registered mizu_zc_open as
-   the open hook — so the record pins no mapping of its own; the view's
-   keeper chain holds it. */
+/* The view layer's resolve hook: a view arriving via the serialize-hook
+   path (nested in a larger payload) gets the same counted protocol as the
+   SHM_VEC / REF tiers. The add lands inside R_Unserialize — before the read
+   returns, hence before the consumer-done signal, while the sender's keeper
+   still pins the payload and with it the view's own count. shm is the
+   layer's cached mapping — page 0 writable because mizu registered
+   mizu_zc_open as the open hook — so the record pins no mapping of its own;
+   the view's keeper chain holds it. */
 static void mizu_zc_wire_resolve(SEXP view, mizu_shm *shm) {
   if (!mizu_view_check(view)) return;  /* a serialized leaf references nothing */
   mizu_view_owned *o = (mizu_view_owned *) R_ExternalPtrAddr(R_altrep_data1(view));
@@ -1187,7 +1145,6 @@ static void mizu_zc_wire_resolve(SEXP view, mizu_shm *shm) {
   mizu_zc_ref(shm);
   mizu_zc_rel_arm(rel, shm);
   if (TYPEOF(view) == VECSXP) {
-    /* a list view's remote leaves count at the wrap, not at lazy access */
     mizu_view_list *lv =
       (mizu_view_list *) R_ExternalPtrAddr(R_altrep_data1(view));
     mizu_zc_mizl_loans(lv->base, lv->region_size, rel);
@@ -1225,8 +1182,6 @@ SEXP mizu_zc_view_name_call(SEXP x) {
   return mizu_view_shm_name(x);
 }
 
-/* Test surface: the boundary counter — region bytes armed since the last
-   boundary collection (mizu_zc_gc_boundary resets it on firing). */
 SEXP mizu_zc_armed_bytes_call(void) {
   return Rf_ScalarReal((double) mizu_zc_armed);
 }

@@ -210,7 +210,6 @@ test_that("attach after the host died fails and unlinks the channel", {
 
 test_that("the close protocol rendezvouses and releases both ends", {
   p <- channel_pair()
-  # the peer signals close (the epilogue primitive: flush + bit + wake)
   mizu_send(p[["peer"]], "parting")
   .Call(mizu:::mizu_channel_close_signal, p[["peer"]])
   # drain-before-verdict: published messages come out before mizu_closed
@@ -220,7 +219,6 @@ test_that("the close protocol rendezvouses and releases both ends", {
   # host's close finds the peer bit already set, and vice versa
   expect_true(mizu_close(p[["host"]], timeout = 5))
   expect_true(mizu_close(p[["peer"]], timeout = 5))
-  # released handles: verbs error, close is idempotent, alive is FALSE
   expect_error(mizu_recv(p[["host"]], 0), "channel handle is closed")
   expect_error(mizu_send(p[["host"]], 1), "channel handle is closed")
   expect_true(mizu_close(p[["host"]]))
@@ -233,7 +231,6 @@ test_that("a non-blocking batch receive reports close instead of timeout", {
   expect_s3_class(mizu_recv_batch(p[["host"]], 10L, 0), "mizu_timeout")
   mizu_send(p[["peer"]], "parting")
   .Call(mizu:::mizu_channel_close_signal, p[["peer"]])
-  # drain-before-verdict, then the terminal sentinel rather than timeout
   expect_identical(mizu_recv_batch(p[["host"]], 10L, 0), list("parting"))
   expect_s3_class(mizu_recv_batch(p[["host"]], 10L, 0), "mizu_closed")
 })

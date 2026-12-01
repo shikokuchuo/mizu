@@ -62,7 +62,6 @@ static void mat_mat_mod(const unsigned long long *A,
     }
 }
 
-/* A^k mod m by square-and-multiply: the seek's O(log k). */
 static void mat_pow_mod(const unsigned long long *A, uint64_t k,
                         unsigned long long out[3][3], unsigned long long m) {
   unsigned long long base[3][3], tmp[3][3];

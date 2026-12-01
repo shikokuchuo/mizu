@@ -2,8 +2,7 @@
 # round trips against a Python echo peer (pymizu), per payload shape. One
 # round trip exercises all four halves of the transport: R stage, Python
 # read, Python stage, R read. Prints each number as it lands and a summary
-# table at the end; asserts nothing. Exits with a message when python3 with
-# pymizu and NumPy is not on PATH.
+# table at the end; asserts nothing.
 #
 #   1. round-trip latency   NULL, scalars, and double vectors from the
 #                           inline RAWVEC tier (8 KB) through the zero-copy
@@ -69,8 +68,6 @@ mark_ms <- function(f) {
   as.numeric(bm[["median"]]) * 1000
 }
 
-# the echo peers: a received view echoes by reference (the REF path); the
-# copy peer materializes first, so both directions pay the layout write
 py_echo <- "
 import pymizu
 while True:

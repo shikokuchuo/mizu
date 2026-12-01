@@ -1,15 +1,7 @@
-/* The R binding's half of the language seam (mizu.h's mizu_binding). For the
-   channel: the SEXP <-> framed-bytes tier dispatch for sends
-   (mizu_r_stage_channel) and the materialize for receives
-   (mizu_r_read_channel). For the pool: the stage_fn every handle registers
-   (mizu_r_stage_pool), the collect read_fn (mizu_r_read_pool), the exec_fn a
-   worker handle registers (mizu_r_exec_pool — task frame decode, the eval,
-   and the result publish through the sink), the ERR envelope framing shared
-   by exec and the unwind path (mizu_r_publish_err), and the trace thunk
-   (mizu_r_trace). The core owns the ring/deque mechanics, the wakes, and the
-   retain-table commits; this file owns the payload framing policy and the
-   task evaluation. The check/drop/sweep hooks bridge R's interrupt, GC, and
-   per-worker cache lifecycle. */
+/* The R binding's half of the language seam (mizu.h's mizu_binding). The
+   core owns the ring/deque mechanics, the wakes, and the retain-table
+   commits; this file owns the payload framing policy and the task
+   evaluation. */
 
 #include <stdio.h>
 #include <string.h>
@@ -22,9 +14,9 @@
 /* Wraps each stage hook: arms the attr-qualification verdict cache's
    fresh generation at entry (interop.c) and voids it at exit — the
    eager arm replaces a raise-orphaned generation before the next
-   consultation, so no unwind cleanup rides this per-element path (the
-   2026-10-22 bisection: one R_ExecWithCleanup per staged element cost
-   the batch verbs ~28%; the plain arm is three stores). Re-entrant by
+   consultation, so no unwind cleanup rides this per-element path (one
+   R_ExecWithCleanup per staged element cost the batch verbs ~28%; the
+   plain arm is three stores). Re-entrant by
    construction — the non-struct Arrow path re-enters the stage hook, whose
    arm simply starts another generation (the outer stage resumes
    disarmed, computing fresh, as it always has). Also resets the
@@ -36,12 +28,8 @@
 typedef int (*mizu_stage_impl_fn)(void *, mizu_slot_hdr *, unsigned char *,
                                   uint32_t, mizu_handle *, void *);
 
-/* The batch verbs' wide scope (verbs_channel.c / verbs_pool.c): one
-   armed generation across the element loop — the elements stay anchored
-   by the veneer's argument throughout — the veneer's unwind boundary
-   voiding it on raise. Opt-in: any stage outside a batch verb self-arms
-   per invocation below, so a forgotten verb degrades, never goes
-   unsafe. */
+/* Opt-in: any stage outside a batch verb self-arms per invocation below,
+   so a forgotten verb degrades, never goes unsafe. */
 static int stage_batch_mode;
 
 void mizu_stage_batch_begin(void) {
@@ -59,10 +47,8 @@ void mizu_stage_batch_clean(void *ignored) {
   mizu_stage_batch_end();
 }
 
-/* The converted-temporary scope inside a batch stage (arrow.c's non-struct
-   re-entries): the temporary's verdict keys must die with it, not ride
-   the batch's generation. Outside batch mode the guard's per-stage arm
-   already scopes the re-entry. */
+/* Outside batch mode the guard's per-stage arm already scopes the
+   re-entry. */
 void mizu_stage_temp_begin(mizu_qc_scope *s) {
   if (stage_batch_mode) {
     mizu_interop_stage_push(s);
@@ -90,10 +76,7 @@ static int mizu_stage_guard(mizu_stage_impl_fn fn, void *obj,
 
 /* The channel's tier dispatch: frame x as (hdr, payload) — payload capacity
    inline_max — retaining through the handle's services (the core commits the
-   staging entry on success). Arena chunks come from mizu_stage_arena_alloc,
-   the arena base staying core-private; region checkouts ride the spill
-   helpers on the handle's free list. Raises on failure, never returns
-   nonzero. */
+   staging entry on success). Raises on failure, never returns nonzero. */
 static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
                                      unsigned char *payload,
                                      uint32_t inline_max,
@@ -105,7 +88,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
        condition as an 'I' err stream INLINE, whatever the peer's language
        — the pointer match (one compare, cleared as it matches) bypasses
        the value codec choice below. Bounded by construction; pins
-       nothing. §4.1's spec submit reuses this pattern for task streams. */
+       nothing. */
     rh->err_cond = NULL;
     size_t en = mizu_interop_write_err_scoped(payload, inline_max, x);
     hdr->kind = MIZU_KIND_INLINE;
@@ -116,7 +99,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
   /* the reader-language state (one predicted branch per stage): foreign
      handles write interop only, filter the zero-copy tiers by the peer's
      capability mask, and stage top-level length-1 atomics as the 'I'
-     scalar tags; same-language handles run today's path unchanged */
+     scalar tags; same-language handles run the private tiers */
   const int foreign = mizu_r_peer_foreign(rh);
   size_t total;
   uint64_t off;
@@ -332,9 +315,8 @@ static void mizu_read_toplevel_run(void *d) {
   (void) mizu_read_catch_body(d);
 }
 
-/* consume is the channel's answer (a ring slot cannot be retried — leaving
-   it wedges the head); the pool passes 0. The stash is a SET_VECTOR_ELT
-   only: nothing allocates between the catch and the store. */
+/* The stash is a SET_VECTOR_ELT only: nothing allocates between the catch
+   and the store. */
 static void *mizu_read_guard(mizu_read_impl_fn fn,
                              const mizu_slot_hdr *hdr,
                              const unsigned char *payload, size_t limit,
@@ -360,14 +342,7 @@ static void *mizu_read_guard(mizu_read_impl_fn fn,
 
 /* The transport has already resolved an arena-referencing frame to its byte
    range (payload, limit), so the ARENA / channel RAWSPILL kinds below read
-   resolved bytes — the arena base never leaves the transport. Everything
-   else defers to the shared payload reader (ctx carries the handle's open
-   cache and the R-side view cache). Returns the object, or NULL with
-   ctx->gone set on a vanished out-of-line region. A foreign (Python) stream
-   stashes the interned decline condition on the handle and fails the read
-   with MIZU_READ_CONSUME, so the core consumes the slot before the recv
-   veneer signals the record — a plain failure here would leave the slot in
-   place and wedge the ring behind it. */
+   resolved bytes — the arena base never leaves the transport. */
 static void *mizu_r_read_channel_impl(const mizu_slot_hdr *hdr,
                                       const unsigned char *payload,
                                       size_t limit,
@@ -417,7 +392,7 @@ void *mizu_r_read_channel(const mizu_slot_hdr *hdr,
 // Pool stage --------------------------------------------------------------------
 
 /* The task stream's INLINE stamp: no keeperless claim (inert on task
-   entries), and the D4 submit-side handoff pin when the write emitted a
+   entries), and the submit-side handoff pin when the write emitted a
    by-reference leaf. */
 static int pool_task_stamp_inline(mizu_slot_hdr *hdr, size_t n,
                                   mizu_handle *h, void *ctx, SEXP spec) {
@@ -429,10 +404,9 @@ static int pool_task_stamp_inline(mizu_slot_hdr *hdr, size_t n,
   return 0;
 }
 
-/* The pool's stage_fn: the payload.c tier dispatch on the handle's services,
-   registered at create/join/attach. Serves task payloads at submit and
-   result payloads at publish — a pool has no arena, so out-of-line frames
-   are always named regions. Raises on failure, never returns nonzero. */
+/* Serves task payloads at submit and result payloads at publish — a pool
+   has no arena, so out-of-line frames are always named regions. Raises on
+   failure, never returns nonzero. */
 static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
                                   unsigned char *payload,
                                   uint32_t inline_max,
@@ -475,10 +449,10 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
     mizu_ix_decline rec;
     mizu_ix_plan plan;
     const uint32_t caps = (uint32_t) (rh->worker_ident >> 32);
-    /* the W2 fold: one record walk — the optimistic write flips to
+    /* one record walk — the optimistic write flips to
        count-only at the first SHM_VEC candidate, so a candidate-free
        inline spec completes in a single walk. Selection is arithmetic
-       over the recorded subtree sizes (F1's D3, the first candidate
+       over the recorded subtree sizes (the first candidate
        whose remainder fits), never a size pass per candidate */
     const size_t total =
       mizu_interop_write_task_scoped(payload, inline_max, spec, target,
@@ -496,7 +470,7 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
       }
     }
     if ((plan.has_ref || zc_node != R_NilValue) && !(caps & MIZU_CAP_TASKREF))
-      /* D2: fail locally rather than remotely — a remote failure loses
+      /* fail locally rather than remotely — a remote failure loses
          the work to a task error stream */
       mizu_stop_not_portable(
         "args",
@@ -541,7 +515,7 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
   /* an Arrow frame stages off the Arrow buffers via the core writer — one
      MIZL region past the size gate, one 'I' stream at or under it;
      same-language only (the foreign test mirrors payload.c's), so the
-     §4.2 foreign result policy and its pre-flight gate stay
+     foreign result policy and its pre-flight gate stay
      byte-identical. The capability word is this build's: a task frame is
      same-language by construction. In practice this serves results — a
      submitted table is always nested in the list(expr, args) payload and
@@ -565,13 +539,9 @@ int mizu_r_stage_pool(void *obj, mizu_slot_hdr *hdr,
 
 // Pool read (collect) ------------------------------------------------------------
 
-/* The pool drain's batch-collect anchor (notify_r.c): while set, each
-   read product is pushed here — the single collect's product discipline
-   below holds only until the verb returns, which a batch breaks (item i's
-   value would sit bare while item i + 1's read allocates). The scan sizes
-   the anchor to the batch (one push per collected task: the read's
-   product or its failure box), PROTECTs it across the batch, and resets
-   the static under unwind protection. */
+/* The scan sizes the anchor to the batch (one push per collected task: the
+   read's product or its failure box), PROTECTs it across the batch, and
+   resets the static under unwind protection. */
 static SEXP mizu_r_batch_anchor;
 static R_xlen_t mizu_r_batch_n;
 
@@ -584,21 +554,21 @@ void mizu_r_batch_anchor_push(SEXP v) {
   SET_VECTOR_ELT(mizu_r_batch_anchor, mizu_r_batch_n++, v);
 }
 
-/* The pool's read_fn: materialize a collected result. ctx->outcome carries
-   the terminal state: OK/ERR read the payload frame (ERR's is the flattened
-   transport condition), CANCEL/DIED carry no payload and build the binding's
-   error object from the claimant record. Non-OK outcomes come back boxed in
-   a mizu_caught list — the marker the collect veneer branches on (a task
-   value that is itself a condition stays bare). The product is unprotected:
-   the core's claim tail allocates nothing before the verb returns it (in a
-   batch collect the anchor above roots it). */
+/* ctx->outcome carries the terminal state: OK/ERR read the payload frame
+   (ERR's is the flattened transport condition), CANCEL/DIED carry no payload
+   and build the binding's error object from the claimant record. Non-OK
+   outcomes come back boxed in a mizu_caught list — the marker the collect
+   veneer branches on (a task value that is itself a condition stays bare).
+   The product is unprotected: the core's claim tail allocates nothing before
+   the verb returns it (in a batch collect the anchor above roots it). */
 static void *mizu_r_read_pool_impl(const mizu_slot_hdr *hdr,
                                    const unsigned char *payload,
                                    size_t limit, mizu_read_ctx *ctx) {
   switch (ctx->outcome) {
   case MIZU_RS_OK:
-    /* no consume_foreign: a pool is R-only, so a foreign stream is
-       corruption — raise in place rather than consume */
+    /* no consume_foreign: a foreign worker's result is an 'I' stream the
+       dispatch reads; another language's private frame is corruption
+       here — raise in place rather than consume */
     return mizu_payload_read(hdr, payload, (uint32_t) limit, ctx, 0);
   case MIZU_RS_ERR: {
     SEXP cond = mizu_payload_read(hdr, payload, (uint32_t) limit, ctx, 0);
@@ -688,16 +658,9 @@ static SEXP pool_task_handler(SEXP cond, void *data) {
   return cond;
 }
 
-/* The outermost task's submitter identity word (mizu.h): 0 for a private
-   frame (reads as same-language), the task stream's header word from
-   decode on. Only the catching = 0 exec's identp points here — a nested
-   exec's points at a word on the exec hook's stack — so help mode can
-   never clobber the outer task's word, and a mid-task longjmp leaves the
-   unwind path (mizu_pool_run_outcome) the failing task's. Borrowed
-   discipline — a plain word, no GC concerns. */
 uint64_t mizu_curpool_ident;
 
-/* The entry's byte span for the task-magic dispatch (§4.2): INLINE,
+/* The entry's byte span for the task-magic dispatch: INLINE,
    RAWVEC and STR1 in place; a SHM_RAW entry opened first through the
    read ctx's open cache (a spilled task stream's offsets are stream
    offsets, not entry-payload offsets). Legit task frames are codec or
@@ -737,7 +700,7 @@ static const unsigned char *pool_entry_bytes(const mizu_slot_hdr *hdr,
   }
 }
 
-/* The §4.2 result gate, inside the containment: a foreign result the
+/* The result gate, inside the containment: a foreign result the
    publish could only decline fails the task here (an error stream), never
    the publish. The interop size pass runs first (cheap) — a writable
    value needs no layout walk. Shared by the call and runner task paths. */
@@ -760,9 +723,8 @@ static void pool_result_gate(SEXP value, mizu_result_sink *sink,
 /* The task-stream path: decode (the submitter identity lands in the ctx
    word ahead of every field read) and eval. Name kind evals the consed call;
    source kind evals each parsed form in order in the fresh frame, the
-   result the last form's value — R's eval semantics give the §4.0
-   trailing-expression convention for free. Ends with the §4.2 result
-   gate. */
+   result the last form's value — R's eval semantics give the
+   trailing-expression convention for free. Ends with the result gate. */
 static SEXP pool_task_spec(struct mizu_task_ctx *c,
                            const unsigned char *bytes, size_t blen) {
   *c->identp = MIZU_IDENT(MIZU_LANG_BYTES, 0);
@@ -815,7 +777,7 @@ static void runner_ns_cache(void) {
    generation, derives the seed state, and runs mizu:::map_runner against
    the named region). The runner is always same-language as the worker —
    a foreign submitter sends only the region reference. Ends with the
-   §4.2 result gate: the runner's (histories, values) publish is a
+   result gate: the runner's (histories, values) publish is a
    foreign-submitter result like any task's. */
 static SEXP pool_task_runner(struct mizu_task_ctx *c,
                              const unsigned char *bytes, size_t blen) {
@@ -831,8 +793,6 @@ static SEXP pool_task_runner(struct mizu_task_ctx *c,
   return value;
 }
 
-/* The eval proper: bind the named arguments into a fresh frame and
-   Rf_eval. No marker, no handler — both live at exec level now. */
 static SEXP pool_eval_expr(SEXP prot, SEXP expr, SEXP args) {
   SEXP names = PROTECT(Rf_getAttrib(args, R_NamesSymbol));
   R_xlen_t n = Rf_xlength(args);
@@ -894,7 +854,7 @@ static SEXP pool_task_body(void *data) {
   if (bytes != NULL) {
     if (blen >= 3 && bytes[0] == MIZU_INTEROP_MAGIC &&
         bytes[2] == MIZU_IX_TAG_TASK) {
-      /* the misroute guard (§4.2): the target byte at stream offset 3 is
+      /* the misroute guard: the target byte at stream offset 3 is
          checked without a cursor — one byte compare between a torn or
          mis-stamped task stream and executing code written for another
          language. Fails with the neutral error stream, never executes */
@@ -955,7 +915,7 @@ static SEXP pool_task_body(void *data) {
    fallback out of line. Shared by exec's catching paths and the unwind path
    (mizu_pool_run_outcome). */
 void mizu_r_publish_err(mizu_result_sink *sink, SEXP cond, uint64_t ident) {
-  /* the ERR format keys on the task stream's submitter identity (§4.2):
+  /* the ERR format keys on the task stream's submitter identity:
      a foreign submitter gets the neutral error stream every binding
      reads — the private flatten would be unreadable there. Bounded by
      construction, INLINE, cannot fail. A same-language submitter (a 0
@@ -1036,12 +996,12 @@ int mizu_r_exec_pool(const mizu_slot_hdr *hdr, const unsigned char *payload,
     return 0;
   }
   SEXP v = PROTECT(value);
-  /* the D5 outcome sequence: one mark-list reset for the whole write
-     (the §4.2 result write, or the ERR flatten inside the containment),
+  /* the outcome sequence: one mark-list reset for the whole write
+     (the result write, or the ERR flatten inside the containment),
      and one after it — the emission records hold views */
   mizu_zc_ref_reset();
   if (c.ok) {
-    /* a foreign submitter's result stages under the §4.2 foreign writer
+    /* a foreign submitter's result stages under the foreign writer
        policy (the capability mask rides the handle through the publish);
        the body's gate already preflighted the fit inside the containment */
     const uint64_t ident = *c.identp;
@@ -1057,7 +1017,7 @@ int mizu_r_exec_pool(const mizu_slot_hdr *hdr, const unsigned char *payload,
   } else {
     mizu_r_publish_err(sink, v, *c.identp);
   }
-  /* the second D5 reset: the write's emission record has served the
+  /* the second reset: the write's emission record has served the
      publish. The argument loans themselves ride the views' ordinary
      release records — GC-gated like every other view flow (no public
      exact reference count exists to prove a task kept none) */
@@ -1110,9 +1070,9 @@ void mizu_r_trace(mizu_trace_event event, uint64_t task_id, void *ctx) {
    pins nothing), so CAR == R_NilValue marks a dead cell. */
 #define MIZU_SPLICE_MIN 64   /* dead cells before a splice is considered */
 
-/* Unlink the tombstoned cells and recount. Live cells keep their addresses,
-   so outstanding tokens never dangle. Runs only at stage time — never in
-   the drop hook, which mutates no chain linkage. */
+/* Live cells keep their addresses, so outstanding tokens never dangle. Runs
+   only at stage time — never in the drop hook, which mutates no chain
+   linkage. */
 static void pins_splice(mizu_r_handle *rh) MIZU_COLD;
 static void pins_splice(mizu_r_handle *rh) {
   SEXP prev = R_NilValue;   /* R_NilValue while no live head cell is seen */
@@ -1135,15 +1095,12 @@ static void pins_splice(mizu_r_handle *rh) {
   rh->pins_dead = 0;
 }
 
-/* Pin the staged object: push a fresh cons cell onto the handle's chain and
-   register the cell as the core's opaque pin token. The cons precedes
-   mizu_stage_pin, preserving the longjmp ordering — a failed cons abandons
-   the stage with nothing pinned, and rollback pairs each committed pin with
-   exactly one drop. The fresh cell is stored into the anchored prot slot
-   with no allocation between creation and store. The splice gate (at least
-   MIZU_SPLICE_MIN dead, and dead at least half the chain) bounds the chain
-   to ~2x live pins between splices. ctx is the stage hook's binding ctx
-   (the mizu_r_handle — no per-stage handle query needed). */
+/* The cons precedes mizu_stage_pin, preserving the longjmp ordering — a
+   failed cons abandons the stage with nothing pinned, and rollback pairs
+   each committed pin with exactly one drop. The fresh cell is stored into
+   the anchored prot slot with no allocation between creation and store. The
+   splice gate (at least MIZU_SPLICE_MIN dead, and dead at least half the
+   chain) bounds the chain to ~2x live pins between splices. */
 void mizu_r_pin(mizu_handle *h, void *ctx, SEXP x) {
   mizu_r_handle *rh = (mizu_r_handle *) ctx;
   if (rh->pins_dead >= MIZU_SPLICE_MIN &&
@@ -1166,12 +1123,11 @@ int mizu_r_check(void *ctx) {
   return 0;
 }
 
-/* The drop hook: tombstone the pin's chain cell, releasing the staged
-   object to the GC. Balanced against the stager's mizu_r_pin at every
-   release point (collect, slot reuse, the worker keeper sweep, a cancelled
-   publish, a rollback, teardown). No allocation and no chain mutation, so
-   safe from extptr finalizers; fires only on the handle-owning thread. Dead
-   cells the splice never reached die with the extptr's prot at GC. */
+/* Balanced against the stager's mizu_r_pin at every release point (collect,
+   slot reuse, the worker keeper sweep, a cancelled publish, a rollback,
+   teardown). No allocation and no chain mutation, so safe from extptr
+   finalizers; fires only on the handle-owning thread. Dead cells the splice
+   never reached die with the extptr's prot at GC. */
 void mizu_r_drop(void *ctx, void *pin) {
   SETCAR((SEXP) pin, R_NilValue);
   ((mizu_r_handle *) ctx)->pins_dead++;
@@ -1181,11 +1137,7 @@ void mizu_r_drop(void *ctx, void *pin) {
    map contexts' mappings (mizu_map_sweep — the references alone would pin
    each region until a later GC) and drops its map cache (prot[2]) — the
    per-worker context env, re-created lazily by mizu_pool_map_cache on the
-   next map. It deliberately does not run the
-   boundary collection: at idle the previous REF result is still retained,
-   so a collection would promote it and the task env to Old[0], slipping
-   the release to the level-1 cadence (the generation trap — the exec-entry
-   collection is the well-timed one). */
+   next map. */
 void mizu_r_sweep(void *ctx) {
   mizu_map_sweep(ctx);
   SET_VECTOR_ELT(((mizu_r_handle *) ctx)->prot, 2, R_NilValue);

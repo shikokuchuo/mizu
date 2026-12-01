@@ -130,7 +130,6 @@ test_that("mizu_map_close unlinks explicitly and idempotently", {
   # idempotent, and the closed-handle entries no-op
   expect_null(.Call(mizu:::mizu_map_close, xp))
   expect_null(.Call(mizu:::mizu_map_cancel_set, xp))
-  # the region is unlinked at once: a fresh open fails
   expect_error(.Call(mizu:::mizu_map_open, nm, TRUE), "cannot open map region")
   expect_error(.Call(mizu:::mizu_map_close, NULL), "not a map handle")
 })

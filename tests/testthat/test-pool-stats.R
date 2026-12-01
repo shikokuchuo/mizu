@@ -1,4 +1,4 @@
-# Phase 5 observability: cumulative per-worker stats (mirrored into the
+# Observability: cumulative per-worker stats (mirrored into the
 # region only at park / fairness-tick / leave cadence, never per task),
 # submitter counters derived from the injection rings' own monotonic
 # positions, and per-handle trace hooks over the task lifecycle. All
@@ -93,7 +93,6 @@ test_that("spills count SHM_RAW payloads against the task's submitter", {
     0
   )
 
-  # inline traffic leaves the counter untouched
   t0 <- mizu_submit(p[["ctrl"]], x + 1L, x = 1L)
   pool_step(p)
   mizu_collect(t0, 5)
@@ -156,7 +155,6 @@ test_that("trace hooks see the task lifecycle in order, with stable ids", {
   expect_identical(mizu_collect(t, 5), 2)
   expect_identical(log[["ev"]], c("submit 0:1", "start 0:1", "done 0:1"))
 
-  # an erroring task publishes ERR: the end event is "error"
   log[["ev"]] <- character()
   t <- mizu_submit(p[["ctrl"]], stop("boom"))
   expect_identical(pool_step(p), 1L)
@@ -170,7 +168,6 @@ test_that("trace hooks see the task lifecycle in order, with stable ids", {
   expect_identical(pool_step(p), 1L)
   expect_identical(log[["ev"]], c("submit 0:3", "drop 0:3"))
 
-  # removing the hook silences both sides
   mizu_pool_trace(p[["ctrl"]], NULL)
   mizu_pool_trace(p[["wk"]], NULL)
   log[["ev"]] <- character()

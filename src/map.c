@@ -7,9 +7,7 @@
    template path (vapply semantics: n × m results written at disjoint
    element offsets by the chunk loops — the result-slot OK publish ordered
    before the collector's read is the happens-before — then gathered
-   submitter-side in one memcpy). Chunk tasks are ordinary pool tasks and
-   this file touches no pool internals: the worker context cache lives on
-   the worker handle (pool.c) and the chunk loop in R/map.R. */
+   submitter-side in one memcpy). */
 
 #include <stdlib.h>
 #include <R_ext/Utils.h>
@@ -30,13 +28,6 @@ void mizu_map_init(void) {
   mizu_wholesrcref_sym = Rf_install("wholeSrcref");
   mizu_function_sym = Rf_install("function");
 }
-
-/* The map region's protocol half — the 128-byte header, the morsel-state
-   words, the claim CAS, the proportional batch sizing, reset/trim, and the
-   lost-set scan — is the core's morsel module (vendor/libmizu/morsel.c,
-   mizu_morsel_*): the struct is the layout. This file keeps the language-
-   coupled half: the descriptor stream, the x-section access, the batch
-   eval loop, and the result assembly. */
 
 /* The map-local RAWVEC gate, deliberately looser than mizu_raw_type: no
    size cap, and attributes are the R side's to check (names-only is
@@ -95,11 +86,6 @@ static const char *map_type_name(int type) {
 typedef struct mizu_map_h_s {
   mizu_shm *shm;
   mizu_morsel_hdr h;
-  /* Batch sizing state (mizu_morsel_next), process-private and never wire
-     state, reset at each run's first-call CLAIM CAS. A doorbell help
-     that claims a queued runner of the *same* map through this ctx
-     aliases it; the cost is a mis-sized batch or a re-ramp on resume —
-     harmless. */
   mizu_morsel_sizer sizer;
   /* The tracked list (worker context cache entries only): owner is the
      worker handle whose idle sweep closes this mapping, NULL when
@@ -162,13 +148,11 @@ static uint32_t map_ordinal(mizu_map_h *mh, SEXP r_sexp) {
   return (uint32_t) r;
 }
 
-/* Stage one map call into a fresh region. desc is the single descriptor
-   stream's object; x the RAWVEC-section vector or NULL; desc_len the exact
+/* desc is the single descriptor stream's object; x the RAWVEC-section
+   vector or NULL; desc_len the exact
    stream size when the R side already counted it (the region-less probe's
    bounded pass), or NULL to count here — so the descriptor costs one count
-   pass and one write pass total, never two counts. The write re-verifies
-   the count: mizu_view_serialize_into checks no bounds, and a mismatch here
-   means heap corruption, not a recoverable condition. msd fixes the
+   pass and one write pass total, never two counts. msd fixes the
    region's morsel geometry (the R side derives it; prepared re-runs
    inherit it). A ranged stage copies n elements from x0 instead of requiring
    x itself to have exactly n elements. Returns list(name, map handle pinning
@@ -293,8 +277,8 @@ SEXP mizu_map_stage_range(SEXP desc, SEXP x, SEXP lo_sexp, SEXP hi_sexp,
 
 // Worker-side context -----------------------------------------------------------
 
-/* Attach a map region. Runners attach writable — every runner CASes the
-   shared morsel state, not just the template path's output-area stores —
+/* Runners attach writable — every runner CASes the shared morsel
+   state, not just the template path's output-area stores —
    and no-populate, so a large RAWVEC x still demand-pages per worker; the
    read-only consumer open remains for passive readers. Both failure modes
    raise ordinary R errors — they happen inside the task eval, so they
@@ -328,7 +312,7 @@ SEXP mizu_map_desc(SEXP xp) {
   unsigned char *desc = (unsigned char *) mh->shm->addr + mh->h.desc_off;
   /* the descriptor's codec identity rides its first byte: the 'I'
      interchange form (a spec map) or this binding's private stream — the
-     one branch the Phase 5 reader dispatch needs */
+     one branch the reader dispatch needs */
   if (mh->h.desc_len >= 1 && desc[0] == MIZU_INTEROP_MAGIC)
     return mizu_interop_read_map_desc(desc, (size_t) mh->h.desc_len,
                                       R_GlobalEnv);
@@ -347,8 +331,6 @@ SEXP mizu_map_n_morsels(SEXP xp) {
   return Rf_ScalarReal((double) map_h_get(xp)->h.n_morsels);
 }
 
-/* Explicit RAWVEC x slice [lo, hi] for mizu_map_slice: one allocVector +
-   memcpy straight from the mapping. */
 static SEXP map_slice_copy(mizu_map_h *mh, uint64_t lo, uint64_t hi) {
   size_t elt = mizu_view_sizeof_elt((int) mh->h.x_type);
   R_xlen_t len = (R_xlen_t) (hi - lo + 1);
@@ -421,8 +403,6 @@ SEXP mizu_map_xslice(SEXP x, SEXP lo_sexp, SEXP hi_sexp) {
       UNPROTECT(1);
       return out;
     }
-    /* compact sequences: per-element accessors, no DATAPTR — a compact
-       sequence would materialize wholesale through it */
     SEXP out = PROTECT(Rf_allocVector(xt, len));
     if (xt == INTSXP) {
       for (R_xlen_t i = 0; i < len; i++)
@@ -1001,12 +981,8 @@ SEXP mizu_map_splice_ix(SEXP out, SEXP runs, SEXP base_sexp) {
   return R_NilValue;
 }
 
-/* Worker-death lost set: issued = [0, cursor), lost = issued minus the
-   union of the collected batch histories — a batch in no history was
-   issued but never completed (its claimant died, or f errored
-   mid-batch); a dead runner's whole history lands here too — it
-   publishes only at exhaustion — and durably written template elements
-   report conservatively as lost, never wrong. runs is the R side's list
+/* Durably written template elements report conservatively as lost,
+   never wrong. runs is the R side's list
    of runner results and error-carried history pairs; only the first two
    elements of each (batch starts, batch sizes, in morsels) are read.
    Returns the lost element ranges as a two-column double matrix of
@@ -1029,7 +1005,6 @@ SEXP mizu_map_lost(SEXP xp, SEXP runs) {
       Rf_error("mizu: invalid map batch history");
     total += XLENGTH(VECTOR_ELT(pr, 0));
   }
-  /* marshal the (morsel start, morsel count) histories into element spans */
   mizu_morsel_span *b =
     (mizu_morsel_span *) R_alloc((size_t) (total > 0 ? total : 1),
                                  sizeof(*b));
@@ -1162,11 +1137,9 @@ int mizu_map_runners_done(SEXP wrap, mizu_pool *p, const uint64_t *words,
   return 1;
 }
 
-/* The cancel word: set by the submitter on timeout / cancel / death, and
-   by an erroring runner itself before its ERR publish — the fail-fast
-   store that stops every peer within ~a batch. Idempotent, and total —
-   it runs from unwind paths (map_cancel under on.exit, a runner's error
-   handler), so a closed or foreign handle no-ops. */
+/* Idempotent, and total — it runs from unwind paths (map_cancel under
+   on.exit, a runner's error handler), so a closed or foreign handle
+   no-ops. */
 SEXP mizu_map_cancel_set(SEXP xp) {
   if (TYPEOF(xp) != EXTPTRSXP || R_ExternalPtrTag(xp) != mizu_map_tag)
     return R_NilValue;
@@ -1202,7 +1175,7 @@ SEXP mizu_map_close(SEXP xp) {
   if (TYPEOF(xp) != EXTPTRSXP || R_ExternalPtrTag(xp) != mizu_map_tag)
     Rf_error("mizu: not a map handle");
   mizu_map_h *mh = (mizu_map_h *) R_ExternalPtrAddr(xp);
-  if (mh == NULL) return R_NilValue;   /* idempotent */
+  if (mh == NULL) return R_NilValue;
   map_h_close(xp, mh);
   return R_NilValue;
 }
@@ -1243,22 +1216,11 @@ SEXP mizu_map_cancel_get(SEXP xp) {
   return Rf_ScalarLogical(mizu_morsel_cancel_get(mh->shm->addr, &mh->h));
 }
 
-/* Prepared-run re-arm, O(1) in n (no per-morsel state exists to clear):
-   bump the generation, stamp (new_gen << 2) | IDLE over the CLAIM array,
-   zero the cursor, clear the cancel word. The stamped generation is the
-   fence against a stale trimmed runner from the prior run: its
-   first-call CAS expects the old generation and fails against the
-   re-armed word however the reset interleaves. Returns the new
-   generation — the value the next run's payloads must carry. */
 SEXP mizu_map_reset(SEXP xp) {
   mizu_map_h *mh = map_h_get(xp);
   return Rf_ScalarReal((double) mizu_morsel_reset(mh->shm->addr, &mh->h));
 }
 
-/* Geometry and state snapshot: the stage-time constants plus single reads
-   of the mutable words. The submit-time generation read and the death
-   path's lost-set bound (the cursor, clamped to n_morsels) both ride
-   here. */
 SEXP mizu_map_info(SEXP xp) {
   mizu_map_h *mh = map_h_get(xp);
   const char *names[] = {"n", "morsel_size", "n_morsels", "claim_n",
@@ -1323,8 +1285,7 @@ SEXP mizu_map_timeout_call(void) {
 
 /* R_mkClosure() joined the C API in R 4.5.0; the package's one backport
    definition for earlier R (the allocSExp + setters idiom — no mkClosure
-   entry point existed before 4.5.0), declared for every TU in mizu.h. The
-   slot macros and ANY_ATTRIB() are mizu.h's too. */
+   entry point existed before 4.5.0), declared for every TU in mizu.h. */
 #if R_VERSION < R_Version(4, 5, 0)
 SEXP R_mkClosure(SEXP formals, SEXP body, SEXP env) {
   SEXP fun = Rf_allocSExp(CLOSXP);

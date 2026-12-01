@@ -1,11 +1,11 @@
-/* Bounded single-pass serialize stream — the second mizu-owned delta over the
-   vendored core. The vendored streams are strict count-then-write; the ring's
+/* Bounded single-pass serialize stream, beside the view layer's exact-size
+   ones. The view layer's streams are strict count-then-write; the ring's
    INLINE fast path serializes directly into the slot's inline region and
    flips to count-only mode on overflow: one pass total for payloads that fit
    (the dominant case in the target regime), and an exact total size for the
    spill allocation when they don't, at the cost of at most one inline budget
    of discarded copy. Same R_outpstream discipline as mizu_view_serialize_into;
-   the vendored two-pass invariant is untouched on the spill path. */
+   the view layer's two-pass invariant is untouched on the spill path. */
 
 #include "mizu.h"
 

@@ -1,4 +1,4 @@
-/* GC extptr wrappers over the vendored finalizers — SHM lifetime is fully
+/* GC extptr wrappers over the view layer's finalizers — SHM lifetime is fully
    automatic, the same chained-finalizer discipline the view layer uses.
    Producer side: a mizu_shm-tagged mapping extptr (munmap finalizer) chained
    to a mizu_host-tagged extptr (unlink / CloseHandle finalizer, which also
@@ -139,10 +139,6 @@ SEXP mizu_poke(SEXP xp, SEXP offset, SEXP bytes) {
   return R_NilValue;
 }
 
-/* Reap /mizu_ orphans of dead creators via the vendored reaper. Returns the
-   region names actually removed, or R_NilValue if none — including on
-   platforms that cannot enumerate the SHM namespace (Windows, where a
-   mapping cannot outlive its creator anyway). */
 SEXP mizu_prune_call(void) {
   int n = 0;
   char **list = mizu_shm_reap(&n);

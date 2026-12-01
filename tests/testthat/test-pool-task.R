@@ -6,12 +6,12 @@
 test_that("a task round-trips every result payload kind", {
   p <- pool_pair()
   tasks <- list(
-    nil = mizu_submit(p[["ctrl"]], NULL), # NIL
-    raw = mizu_submit(p[["ctrl"]], x * 2L, x = 21L), # RAWVEC
-    str = mizu_submit(p[["ctrl"]], paste0("task-", x), x = 1), # STR1
-    na_str = mizu_submit(p[["ctrl"]], NA_character_), # STR1 (NA)
-    inline = mizu_submit(p[["ctrl"]], list(a = x, b = "y"), x = 1), # INLINE
-    shm = mizu_submit(p[["ctrl"]], seq_len(n) + 0, n = 100000L) # SHM_RAW
+    nil = mizu_submit(p[["ctrl"]], NULL),
+    raw = mizu_submit(p[["ctrl"]], x * 2L, x = 21L),
+    str = mizu_submit(p[["ctrl"]], paste0("task-", x), x = 1),
+    na_str = mizu_submit(p[["ctrl"]], NA_character_),
+    inline = mizu_submit(p[["ctrl"]], list(a = x, b = "y"), x = 1),
+    shm = mizu_submit(p[["ctrl"]], seq_len(n) + 0, n = 100000L)
   )
   expect_identical(mizu_pool_info(p[["ctrl"]])[["injection"]], 6)
   while (pool_step(p) == 1L) {
@@ -54,7 +54,7 @@ test_that("codec streams carry task args and attributed results", {
 })
 
 test_that("mid-size vector results spill as bare bytes (RAWSPILL)", {
-  p <- pool_pair() # 256 B slots: a 4 KB result spills to a region
+  p <- pool_pair() # a 4 KB result spills to a region
   t <- mizu_submit(p[["ctrl"]], x * 2, x = seq_len(500L) + 0)
   pool_step(p)
   expect_identical(mizu_collect(t, timeout = 5), (seq_len(500L) + 0) * 2)
@@ -75,7 +75,7 @@ test_that("task arguments arrive as the only bindings", {
 })
 
 test_that("large task payloads travel by region and round-trip", {
-  p <- pool_pair() # default 256 B slots: this spills to SHM_RAW
+  p <- pool_pair()
   big <- runif(100000)
   t <- mizu_submit(p[["ctrl"]], sum(v), v = big)
   pool_step(p)
@@ -195,7 +195,6 @@ test_that("an untransportable condition field is dropped and named, worker stays
   expect_s3_class(err, "mizu_test_error")
   expect_identical(conditionMessage(err), "typed")
   expect_identical(err[["dropped_fields"]], "payload")
-  # the publish cannot fail: the worker runs on
   t2 <- mizu_submit(p[["ctrl"]], 42L)
   pool_step(p)
   expect_identical(mizu_collect(t2, timeout = 5), 42L)
@@ -271,7 +270,6 @@ test_that("a message past its budget share arrives truncated at a character boun
   err <- tryCatch(mizu_collect(t, timeout = 5), error = identity)
   expect_s3_class(err, "mizu_test_error")
   expect_identical(nchar(err[["message"]]), 236L) # half the 472 budget
-  # multibyte characters are never split
   t2 <- mizu_submit(p[["ctrl"]], {
     msg <- paste(rep("\u20ac", 134), collapse = "")
     stop(structure(
@@ -557,7 +555,7 @@ test_that("cancel discards a still-queued task; the worker frees the slot", {
   p <- pool_pair()
   t <- mizu_submit(p[["ctrl"]], stop("never runs"))
   expect_true(mizu_cancel(t))
-  expect_false(mizu_cancel(t)) # already cancelled
+  expect_false(mizu_cancel(t))
   expect_error(mizu_collect(t, timeout = 5), "cancelled")
   expect_identical(mizu_pool_info(p[["ctrl"]])[["tasks"]][["cancel"]], 1L)
   # the queued entry is consumed later; only then does CANCEL become FREE
@@ -585,7 +583,7 @@ test_that("a dropped handle cancels its pending task at finalization", {
   rm(t)
   gc()
   expect_identical(mizu_pool_info(p[["ctrl"]])[["tasks"]][["cancel"]], 1L)
-  pool_step(p) # consume + free
+  pool_step(p)
   expect_identical(
     unname(mizu_pool_info(p[["ctrl"]])[["tasks"]]),
     rep(0L, 7L)
@@ -617,7 +615,6 @@ test_that("result slots are bounded per submitter and reused after collect", {
     NULL
   }
   expect_identical(mizu_collect(t1, timeout = 5), 1L)
-  # collect released a slot: the allocator reuses it
   t3 <- mizu_submit(p[["ctrl"]], 3L)
   pool_step(p)
   expect_identical(mizu_collect(t2, timeout = 5), 2L)
@@ -647,19 +644,19 @@ test_that("injection back-pressure is per-submitter and error-bounded", {
 
 test_that("queued task payloads stay pinned across the sender's GC", {
   p <- pool_pair()
-  v <- runif(100000) # SHM_RAW task payload
+  v <- runif(100000)
   s <- sum(v)
   t <- mizu_submit(p[["ctrl"]], sum(v), v = v)
   rm(v)
   gc() # without the task keeper, the payload region would unlink here
-  pool_step(p) # the worker's open must succeed
+  pool_step(p)
   expect_identical(mizu_collect(t, timeout = 5), s)
   pool_end(p)
 })
 
 test_that("published results stay pinned across the worker's GC", {
   p <- pool_pair()
-  t <- mizu_submit(p[["ctrl"]], seq_len(n) + 0, n = 100000L) # SHM_RAW result
+  t <- mizu_submit(p[["ctrl"]], seq_len(n) + 0, n = 100000L)
   pool_step(p)
   gc() # without the result keeper, the result region would unlink here
   expect_identical(mizu_collect(t, timeout = 5), as.double(seq_len(100000L)))

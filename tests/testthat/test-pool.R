@@ -155,7 +155,6 @@ test_that("attach validates the region: absent, malformed, or not a pool", {
     .Call(mizu:::mizu_pool_attach_call, suffix),
     "invalid pool region"
   )
-  # a channel region fails the same check
   ch <- channel_pair()
   expect_error(
     .Call(
@@ -239,7 +238,6 @@ test_that("submitters claim distinct slots and subranges", {
   expect_identical(st[["submitters"]], c("live", "live", "live", "free"))
   expect_identical(mizu_pool_info(s1)[["role"]], "submitter")
 
-  # each submitter's tasks flow through its own ring to the same worker
   t1 <- mizu_submit(s1, i + 1L, i = 10L)
   t2 <- mizu_submit(s2, i + 2L, i = 20L)
   expect_identical(mizu_pool_info(p[["ctrl"]])[["injection"]], 2)
@@ -441,7 +439,7 @@ test_that("a corrupt deque entry is skipped without a claim", {
   p <- pool_pair()
   on.exit(pool_end(p))
   mizu_submit(p[["ctrl"]], 1 + 1)
-  pool_pull(p, 1L) # the injection entry rides the worker's own deque now
+  pool_pull(p, 1L)
   rw <- .Call(
     mizu:::mizu_region_open,
     mizu_pool_info(p[["ctrl"]])[["name"]],
@@ -651,7 +649,7 @@ test_that("pool teardown releases outstanding submitter pins", {
     mizu_submit(p[["ctrl"]], identity, x = list(e, v))
   }
   rm(e)
-  pool_end(p) # the destroy drops the unclaimed tasks' pins
+  pool_end(p)
   expect_identical(
     wait_until({
       gc()
@@ -790,7 +788,6 @@ test_that("mizu_spawn_workers is controller-only, spawning nothing otherwise (L3
 test_that("worker-only entry points reject unfit handles", {
   ctrl <- .Call(mizu:::mizu_pool_create, 1L, 8L, 64L, 64L, 64L, 256L)
   expect_error(.Call(mizu:::mizu_pool_set_eval, ctrl), "not a worker handle")
-  # a worker that never registered an evaluator refuses to step
   wk <- .Call(
     mizu:::mizu_pool_worker_join,
     .Call(mizu:::mizu_pool_suffix, ctrl),

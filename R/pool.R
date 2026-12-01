@@ -106,9 +106,6 @@ mizu_pool <- function(
   p
 }
 
-# Spawn the workers for `slots` through the launcher and await their join:
-# the one launch path shared by mizu_pool (initial set) and
-# mizu_spawn_workers (growth). Raises mizu_error_startup on timeout.
 launch_workers <- function(pool, slots, launcher, startup_timeout) {
   token <- .Call(mizu_pool_suffix, pool)
   for (slot in slots) {
@@ -730,13 +727,10 @@ slot_states <- c(
 )
 park_states <- c("running", "idle", "parked", "waking")
 
-# Recode a C registry enum vector onto its labels (C enums are 0-based).
 recode_states <- function(x, states) {
   states[x + 1L]
 }
 
-# The workers/submitters table assembly shared by mizu_pool_dump and
-# mizu_pool_stats: the status column recoded to labels, one row per slot.
 slot_frame <- function(x, states) {
   x[["status"]] <- recode_states(x[["status"]], states)
   data.frame(slot = seq_along(x[["status"]]) - 1L, x)
@@ -932,17 +926,7 @@ mizu_pool_trace <- function(pool, fn = NULL) {
   invisible(.Call(mizu_pool_set_trace, pool, fn))
 }
 
-# Worker entry point: invoked through the Rscript child runner by the launcher.
-# Rebuilds the region name from the compiled-in prefix plus the token (the
-# name's suffix), attaches writable, validates the header,
-# claims its host-assigned slot (liveness lock before status CAS), points
-# its death listener at the owner, and unparks the creator on reaching
-# LIVE. The loop then lives in mizu_pool_run: claims in tier order
-# (fairness tick, own deque, steal, injection), parked indefinitely when
-# idle, returning only on shutdown, owner death, or retire — the per-task
-# R round-trip is replaced by an interrupt check and a deadline recompute
-# in C. mizu_pool_step remains for the test harness's single-stepping. The
-# eval hot path arms no error handler: a task error longjmps out of the
+# The eval hot path arms no error handler: a task error longjmps out of the
 # run, and mizu_pool_run_outcome dispatches on what the run produced —
 # an exit code passes through to end the loop, a caught condition is
 # published as that task's ERR result, and 1 marks an error from outside

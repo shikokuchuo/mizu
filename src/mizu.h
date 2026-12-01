@@ -2,13 +2,13 @@
    vendored libmizu core. The wire format and the core verbs live in
    vendor/libmizu/mizu.h (the authority); the binding-author surface (the seam,
    the stager services, the promoted parker/liveness/preamble internals) in
-   vendor/libmizu/mizu_ext.h — never vendor/libmizu/internal.h, which only the
-   vendored core TUs and the view layer include (the view layer manages
-   embedder-owned regions through the heap-form region API). The view layer
-   itself — the ALTREP consumer classes, the MIZH/MIZS/MIZL layout writer,
-   and the exact-size serialize streams — is first-class here: view.h,
-   view.c, serialize.c (mizu is its upstream; mori vendors it from this
-   repo). Only R-coupled declarations live here. */
+   vendor/libmizu/mizu_ext.h — never vendor/libmizu/internal.h directly,
+   which only the vendored core TUs and the view layer include (the view
+   layer manages embedder-owned regions through the heap-form region API).
+   The view layer itself — the ALTREP consumer classes, the MIZH/MIZS/MIZL
+   layout writer, and the exact-size serialize streams — is first-class
+   here: view.h, view.c, serialize.c (mizu is its upstream; mori vendors it
+   from this repo). Only R-coupled declarations live here. */
 
 #ifndef MIZU_H
 #define MIZU_H
@@ -48,7 +48,7 @@ SEXP R_mkClosure(SEXP formals, SEXP body, SEXP env);
 #define MIZU_RNG_CMRG_KIND 10407
 
 /* Cold-call annotation for raise-only helpers: keeps their call sites from
-   perturbing the hot verbs' code layout (the 2026-08-23 cold-recorder
+   perturbing the hot verbs' code layout (the cold-recorder
    record in dev/bench/notes.md). */
 #if defined(__GNUC__) || defined(__clang__)
 #define MIZU_COLD __attribute__((cold))
@@ -98,7 +98,7 @@ typedef struct mizu_r_handle_s {
   uint32_t pins_dead;       /* tombstoned pin cells awaiting splice */
   uint32_t pins_total;      /* pin chain length (live + dead) */
   uint32_t peer_lang;       /* channel: the peer's MIZU_LANG_* byte (0 unset).
-                               Pool: the §4.2 foreign-result policy, set from
+                               Pool: the foreign-result policy, set from
                                the task stream's submitter identity around
                                one publish, 0 otherwise */
   uint32_t peer_caps;       /* channel: the peer's reader-capability mask
@@ -121,7 +121,7 @@ typedef struct mizu_r_handle_s {
   struct mizu_r_notify_s *notify;  /* the notify record (notify_r.c), NULL
                                until the first arm; teardown stops its watch
                                and drops its refs */
-  mizu_zc_cache zoc;        /* the R-side zc view cache */
+  mizu_zc_cache zoc;
 } mizu_r_handle;
 
 /* This build's identity word, the one binding fill (channel and pool).
@@ -148,7 +148,7 @@ static inline size_t mizu_zc_gate(uint32_t inline_max) {
 }
 
 /* The reader-language state (one predicted branch per stage): a foreign
-   handle — a channel whose peer is not R, or the §4.2 foreign result
+   handle — a channel whose peer is not R, or the foreign result
    policy armed around a pool publish — stages through the interop paths;
    same-language handles run the private tiers. */
 static inline int mizu_r_peer_foreign(const mizu_r_handle *rh) {
@@ -169,7 +169,7 @@ extern SEXP mizu_curpool_xp;
 /* The outermost executing task's submitter identity word (stage_r.c): 0
    for a private frame (reads as same-language), else the task stream's
    header word, set at decode before any field is read — the ERR-format and
-   result-policy key of §4.2 (foreign = nonzero with a non-R language
+   result-policy key (foreign = nonzero with a non-R language
    byte). Written only through the catching = 0 exec's identp, so a nested
    exec (help mode, a nested collect) never clobbers it; read by
    mizu_pool_run_outcome's ERR publish after the catching = 0 longjmp, for
@@ -209,7 +209,7 @@ int mizu_frame_tier(mizu_slot_hdr *hdr, unsigned char *payload,
    half over the core's cursor/emitters: the writer runs on foreign
    handles only, where a decline (0) raises mizu_error_not_portable with
    the recorded path and reason; the reader builds over the core cursor.
-   The attr qualification is the inline writer's gate and the §3.5
+   The attr qualification is the inline writer's gate and the
    layout blob's; the attr builder has a validating mode (the inline
    tag's whitelisted shapes) and an apply-as-is mode (the layout blob). */
 typedef struct mizu_ix_decline_s {
@@ -221,7 +221,7 @@ typedef struct mizu_ix_decline_s {
 
 /* The attr qualification results: 0 not encodable; the whitelisted
    shapes; MIZU_IXQ_ENCODABLE an encodable attribute set outside the
-   whitelist (the §3.5 layout blob's R-peer answer — the inline writer,
+   whitelist (the layout blob's R-peer answer — the inline writer,
    foreign-only, requires a whitelisted shape). */
 enum {
   MIZU_IXQ_NONE = 0,
@@ -314,11 +314,11 @@ int mizu_interop_str1_foreign(mizu_slot_hdr *hdr, unsigned char *payload,
    fresh region's name length is known only at the checkout, so the fit
    decision uses the bound and the actual write never exceeds it. */
 #define MIZU_IX_ZC_RESERVE (2 + (MIZU_NAME_MAX - 1))
-/* The W2 plan record, filled by mizu_interop_write_task's record mode:
+/* The plan record, filled by mizu_interop_write_task's record mode:
    the first 16 SHM_VEC candidates in document order, each with its
    by-value subtree size (a recorded candidate's subtree walks with
    detection suppressed — the never-nest rule), and has_ref set when a
-   ref leaf emitted (the D2 detector). zc_size is the candidate's exact
+   ref leaf emitted. zc_size is the candidate's exact
    layout size from the candidacy probe: the write pass's region size,
    sparing a second eligibility evaluation. The selection is arithmetic:
    the first candidate with total - size[i] + MIZU_IX_ZC_RESERVE <=
@@ -333,7 +333,7 @@ typedef struct {
 } mizu_ix_plan;
 /* The task stream (0x12) writer: emits off the spec's components (code,
    positional, named) — two-pass, NULL dst sizes and qualifies (0 = a
-   non-portable argument, the record filled). Refs are always on (F1): a
+   non-portable argument, the record filled). Refs are always on: a
    REF-qualifying view in the argument trees emits a ref leaf (0x13) and
    marks the region REFHELD. With h != NULL the selected zc_node stages
    one SHM_VEC checkout mid-write (the write pass only — the count walks
@@ -361,13 +361,14 @@ size_t mizu_interop_write_task_scoped(unsigned char *dst, size_t limit,
    per-kind shape off the cursor, returns the submitter identity through
    ident_out ahead of every field read (so even a torn stream fails the
    task in the submitter's own format), and builds in place — name kind: a
-   LANGSXP (the qualified name resolved); source kind: list(parsed exprs,
-   env) with the arguments bound as names (positional as "..1", "..2", ...)
-   in a fresh frame under base. kind_out takes the kind byte. Raises the
-   informative shape errors (the exec hook contains them). */
+   LANGSXP (the qualified name resolved); source kind: list(closure,
+   positional args), the closure's body the parsed forms, the named
+   arguments bound in its fresh frame under base (the positional ones ride
+   its "..."). kind_out takes the kind byte. Raises the informative shape
+   errors (the exec hook contains them). */
 SEXP mizu_interop_exec_task(const unsigned char *buf, size_t len, SEXP base,
                             int *kind_out, uint64_t *ident_out);
-/* The map descriptor's 'I' form (Phase 5): one stream, list[task, x | nil]
+/* The map descriptor's 'I' form: one stream, list[task, x | nil]
    — the f spec nested as a kind 0/1 task tag, the list-x a bare list (nil
    when the raw section carries it). Two-pass; 0 = decline. */
 size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
@@ -384,7 +385,8 @@ size_t mizu_interop_write_runner(unsigned char *dst, size_t limit,
 SEXP mizu_interop_exec_runner(const unsigned char *buf, size_t len,
                               uint64_t *ident_out);
 /* The map descriptor read: list(kind, product, x|NULL) — name kind: the
-   consed LANGSXP; source kind: list(exprs, env) parented on base. */
+   consed LANGSXP; source kind: list(closure, positional args), the
+   closure's frame parented on base. */
 SEXP mizu_interop_read_map_desc(const unsigned char *buf, size_t len,
                                 SEXP base);
 
@@ -410,9 +412,7 @@ mizu_shm *mizu_spill_get_raise(mizu_handle *h, size_t n);
    the drop hook tombstones the cell. The cons precedes mizu_stage_pin, so a
    failed allocation abandons the stage with nothing pinned. ctx is the
    stage hook's binding ctx (the mizu_r_handle). Cold: called
-   only on the pinned tiers (which already pay the serialize pass) — the
-   annotation keeps it out of the hot verbs' code layout (the 2026-08-23
-   cold-recorder record in dev/bench/notes.md). */
+   only on the pinned tiers (which already pay the serialize pass). */
 void mizu_r_pin(mizu_handle *h, void *ctx, SEXP x) MIZU_COLD;
 /* The spill tiers, staged through the handle's services (mizu_stage_spill_get
    / mizu_stage_retain / mizu_stage_pin): the region checkout is the handle's,
@@ -454,12 +454,12 @@ SEXP mizu_payload_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
    in DESIGN.md): 'I' the interchange stream, 'R' the compact codec, 'B' /
    'X' / 'A' R native streams, anything else ('P', pickle, or unlisted) the
    informative decline — consumed on the channel, raised in place on the
-   pool. Covers the INLINE / ARENA / SHM_RAW read sites and Phase 4's task
+   pool. Covers the INLINE / ARENA / SHM_RAW read sites and the task
    decode (its tag check branches ahead of the 'I' case). */
 SEXP mizu_stream_read(const unsigned char *buf, size_t len,
                       mizu_read_ctx *ctx, int consume_foreign);
 /* The SHM_RAW spill of a task stream (a pool has no arena): the ordinary
-   SHM_RAW retain, no keeperless claim (§4.0). Refs stay on (a REF leaf
+   SHM_RAW retain, no keeperless claim. Refs stay on (a REF leaf
    needs no checkout) with no_zc forced — the fresh values cross by
    value. */
 void mizu_payload_spill_task(mizu_slot_hdr *hdr, unsigned char *payload,

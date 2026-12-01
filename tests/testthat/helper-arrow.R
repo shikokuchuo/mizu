@@ -45,7 +45,6 @@ map_view <- function(p, x, f, template) {
   mizu:::map_collect(st, mizu:::mono_time() + 30, "view")
 }
 
-# The first array of an export stream, read back with its schema format.
 arrow_read <- function(stream) {
   format <- stream$get_schema()$format
   array <- stream$get_next()
@@ -57,7 +56,6 @@ arrow_read <- function(stream) {
   )
 }
 
-# A one-column frame stream assembled from independently sliced batches.
 arrow_one_col_batches <- function(schema, arrays, name = "v") {
   sch <- nanoarrow::na_struct(setNames(list(schema), name))
   parents <- lapply(arrays, function(array) {
@@ -73,7 +71,6 @@ arrow_one_col_batches <- function(schema, arrays, name = "v") {
   nanoarrow::basic_array_stream(parents, schema = sch, validate = FALSE)
 }
 
-# Read a filled borrowed array back as an R vector.
 array_value <- function(array, schema) {
   nanoarrow::nanoarrow_array_set_schema(array, schema)
   nanoarrow::convert_array(array)
@@ -189,7 +186,6 @@ prov_back <- function(p, x) {
   mizu_recv(p[["host"]], 5)
 }
 
-# The data address of every buffer of every column of a struct array.
 buffer_addrs <- function(array) {
   info <- getFromNamespace("nanoarrow_buffer_info", "nanoarrow")
   lapply(array$children, function(child) {

@@ -1,10 +1,3 @@
-/* The channel's .Call veneer (Part I): thin R entry points over the vendored
-   core's mizu_channel_* verbs (vendor/libmizu). Arg validation, the extptr
-   handle (a mizu_r_handle wrapping the opaque core handle), the drop's
-   MIZU_DROP_R tagging, and the mizu_status -> sentinel / classed-error mapping
-   live here; the transport (ring, arena, wakes, close rendezvous, peer-death
-   verdict) is all core-side. */
-
 #include <stdlib.h>
 #include <string.h>
 #include "mizu.h"
@@ -68,10 +61,8 @@ static mizu_channel *chan_core(SEXP xp) {
   return (mizu_channel *) chan_get(xp)->core;
 }
 
-/* The R binding registered on every channel handle: the tier dispatch, the
-   materialize, the interrupt poll, and the pin release. exec/park/sweep are
-   NULL (a channel never evals; R has no global lock to bracket parks; no
-   per-handle cache to sweep). */
+/* exec/park/sweep are NULL (a channel never evals; R has no global lock
+   to bracket parks; no per-handle cache to sweep). */
 static void chan_binding(mizu_r_handle *h, mizu_binding *b) {
   mizu_binding_init(b);
   b->stage = mizu_r_stage_channel;
@@ -141,8 +132,6 @@ static SEXP status_sentinel(mizu_status st) {
   }
 }
 
-/* Raise a MIZU_ERR from a handle verb as a classed error with the handle's
-   recorded message. */
 NORET static void chan_raise(mizu_channel *c) {
   mizu_stop("mizu_error", "mizu: %s", mizu_channel_error(c));
 }
@@ -242,8 +231,7 @@ SEXP mizu_channel_suffix(SEXP xp) {
   return Rf_mkString(buf);
 }
 
-/* Startup rendezvous: the host waits for the peer's ready word. Returns
-   FALSE on deadline expiry — the caller walks the channel back. */
+/* Returns FALSE on deadline expiry — the caller walks the channel back. */
 SEXP mizu_channel_ready_wait_call(SEXP xp, SEXP timeout) {
   mizu_r_handle *h = chan_get(xp);
   mizu_channel *c = (mizu_channel *) h->core;
@@ -387,7 +375,6 @@ SEXP mizu_channel_send_batch_call(SEXP xp, SEXP xs) {
 SEXP mizu_channel_recv_call(SEXP xp, SEXP timeout) {
   mizu_r_handle *h = chan_get(xp);
   mizu_channel *c = (mizu_channel *) h->core;
-  /* the consumer-side boundary collection and a fresh decline slot (verbs.c) */
   mizu_r_recv_begin(h);
   void *obj = NULL;
   mizu_status st = mizu_channel_recv(c, &obj, mizu_timeout_ms(mizu_r_timeout_arg(timeout)));
@@ -406,7 +393,6 @@ SEXP mizu_channel_recv_batch_call(SEXP xp, SEXP n_sexp, SEXP timeout) {
   int n = Rf_asInteger(n_sexp);
   if (n < 1) Rf_error("mizu: n must be at least 1");
   double ms = mizu_timeout_ms(mizu_r_timeout_arg(timeout));
-  /* the consumer-side boundary collection and a fresh decline slot (verbs.c) */
   mizu_r_recv_begin(h);
   /* the exact-size form: a non-blocking call sizes the out vector from
      availability (only this consumer shrinks it) instead of allocating the
@@ -451,7 +437,6 @@ SEXP mizu_channel_recv_notify(SEXP xp, SEXP n_sexp) {
   mizu_channel *c = (mizu_channel *) h->core;
   const int n = Rf_asInteger(n_sexp);
   if (n == NA_INTEGER || n < 0) Rf_error("mizu: n must be non-negative");
-  /* the consumer-side boundary collection and a fresh decline slot (verbs.c) */
   mizu_r_recv_begin(h);
   if (n == 0) {
     void *obj = NULL;

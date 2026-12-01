@@ -2,8 +2,7 @@
 # precisely for this file: pool_pair() is single-process, so a monolithic
 # mizu_map would block in collect with nobody to step the worker — tests
 # drive map_stage / map_submit / map_collect and interleave pool_step()
-# between submit and collect. Cross-process maps (spawned workers, worker
-# death, stealing) are test-map-process.R.
+# between submit and collect.
 
 # collect under a file-wide 30s guard: a chunk missed by the stepping
 # above fails the test loudly instead of hanging CI on an infinite wait
@@ -201,7 +200,6 @@ test_that("every atomic x type maps, RAWVEC or descriptor as gated", {
     }
     expect_identical(collect30(p[["ctrl"]], st), lapply(x, identity))
   }
-  # character, list, and classed vectors ride the descriptor
   for (x in list(
     letters[1:5],
     list(1:3, "a"),
@@ -296,12 +294,10 @@ test_that("a data.frame x maps over its columns, as lapply", {
 
 test_that("the template path gathers exactly what vapply returns", {
   p <- pool_pair()
-  # same-type memcpy
   expect_identical(
     run_map(p, 1:8, function(i) i * 2L, template = integer(1)),
     vapply(1:8, function(i) i * 2L, integer(1))
   )
-  # upward widening: integer (and logical) results into a double template
   expect_identical(
     run_map(p, 1:8, function(i) i, template = numeric(1)),
     vapply(1:8, function(i) i, numeric(1))
@@ -473,7 +469,7 @@ test_that("a small map over a view stays inline and reads off the pages", {
   expect_type(st[["blob"]], "raw") # the identifier keeps the descriptor inline
   mizu:::map_submit(p[["ctrl"]], st)
   gc() # the count check below assumes no GC finalizes the chunk's view first
-  expect_identical(pool_step(p), 1L) # the first chunk
+  expect_identical(pool_step(p), 1L)
   # the chunk's resolve was counted and its reads did not materialize the
   # view (a COW materialize would already have released the count)
   expect_identical(.Call(mizu:::mizu_zc_refcount, v), c(2L, 1L))
@@ -511,7 +507,6 @@ test_that(".collect = \"view\" wraps the output area, names applied, COW intact"
   expect_true(st[["consumed"]])
   expect_identical(names(res), paste0("e", 1:10000))
   expect_identical(as.numeric(res), (seq_len(10000) + 0.5) * 2.5)
-  # COW: a write materializes a private copy, the rest undisturbed
   res[1] <- -1
   expect_identical(res[[1]], -1)
   expect_identical(as.numeric(res)[-1], (seq_len(10000) + 0.5)[-1] * 2.5)
@@ -582,7 +577,7 @@ test_that("a held view gates map-region teardown; a prepared re-run restages", {
   nm <- st[["name"]]
   rm(st) # the map state drops; the view alone pins the region now
   invisible(gc())
-  h <- .Call(mizu:::mizu_map_open, nm, TRUE) # still there: teardown gated
+  h <- .Call(mizu:::mizu_map_open, nm, TRUE)
   expect_identical(.Call(mizu:::mizu_map_info, h)[["n"]], 100)
   rm(h)
 
@@ -648,7 +643,6 @@ test_that(".collect validates against the template", {
 
 test_that("template type and length checks fail per element, with index", {
   p <- pool_pair()
-  # wrong length
   st <- mizu:::map_stage(
     p[["ctrl"]],
     1:6,
@@ -778,7 +772,7 @@ test_that("a doorbell help beat re-homes a runner instead of nesting it", {
   # one step: wk1 claims runner 0; its first help beat (the submits rang
   # the bell — no in-process worker ever parks) claims runner 1 and moves
   # it onto wk1's own deque instead of executing the join ticket nested —
-  # the pre-fix swallow ran both runners on wk1 (tasks 2,0)
+  # a nested swallow would run both runners on wk1 (tasks 2,0)
   expect_identical(pool_step(p), 1L)
   expect_identical(length(ev), 1L)
   expect_identical(mizu_pool_info(p[["ctrl"]])[["deque"]][[1L]], 1)
@@ -998,7 +992,7 @@ test_that("zero live workers floors R at 1; a rejoined worker drains it", {
   expect_identical(mizu_pool_info(p[["ctrl"]])[["workers"]], "free")
   st <- mizu:::map_stage(p[["ctrl"]], 1:6, function(i) i + 1L, list())
   expect_identical(st[["R"]], 1L)
-  mizu:::map_submit(p[["ctrl"]], st) # queues in the injection ring
+  mizu:::map_submit(p[["ctrl"]], st)
   wk <- .Call(mizu:::mizu_pool_worker_join, suffix, 0L, NULL)
   .Call(mizu:::mizu_pool_set_eval, wk)
   while (pool_step(p, wk = wk) == 1L) {
@@ -1074,7 +1068,7 @@ test_that("the idle sweep evicts the context cache; runners re-attach", {
     chunks = 2
   )
   # drive the two runners by hand with an empty step between them: the
-  # empty return runs the full idle sweep, which drops prot[5]
+  # empty return runs the full idle sweep
   h1 <- .Call(
     mizu:::mizu_pool_submit,
     p[["ctrl"]],
@@ -1104,7 +1098,7 @@ test_that("the idle sweep evicts the context cache; runners re-attach", {
     Inf,
     1L
   )
-  expect_identical(pool_step(p), 1L) # re-attaches the same region
+  expect_identical(pool_step(p), 1L)
   expect_identical(
     ls(.Call(mizu:::mizu_pool_map_cache, p[["wk"]])),
     st[["name"]]
@@ -1173,10 +1167,9 @@ test_that(".timeout expiring mid-submit cancels and returns the sentinel", {
   t0 <- mizu:::mono_time()
   mizu:::map_submit(p[["ctrl"]], st, deadline = t0 + 0.2)
   expect_true(st[["timed_out"]])
-  expect_true(all(vapply(st[["handles"]], is.null, NA))) # references dropped
+  expect_true(all(vapply(st[["handles"]], is.null, NA)))
   d <- mizu_pool_dump(p[["ctrl"]])
   expect_identical(sort(d[["tasks"]][["status"]]), c("cancel", "pending"))
-  # and mizu_map itself surfaces this as the sentinel
   r <- mizu_map(p[["ctrl"]], 1:4, identity, .n_chunks = 2, .timeout = 0.2)
   expect_s3_class(r, "mizu_timeout")
   expect_s3_class(r, "mizu_sentinel")
@@ -1465,7 +1458,6 @@ test_that("the jump kernel agrees with set.seed and parallel", {
   if (!is.null(old_seed)) {
     assign(".Random.seed", old_seed, envir = globalenv())
   }
-  # one seek jump == parallel::nextRNGStream; k jumps == k applications
   s <- c(10407L, base)
   for (k in 1:5) {
     s <- parallel::nextRNGStream(s)
@@ -1509,10 +1501,8 @@ test_that(".seed gives identical results for any chunking", {
   r3 <- run_map(p, 1:6, f, chunks = 6, seed = 42L)
   expect_identical(r1, r2)
   expect_identical(r1, r3)
-  # the template path draws the same streams
   r4 <- run_map(p, 1:6, f, template = numeric(2), chunks = 2, seed = 42L)
   expect_identical(unname(r4[, 4L]), r1[[4L]])
-  # a different seed diverges
   expect_false(identical(run_map(p, 1:6, f, chunks = 3, seed = 43L), r1))
   pool_end(p)
 })
@@ -1521,9 +1511,7 @@ test_that("a vector .seed shifts the per-element streams", {
   p <- pool_pair()
   f <- function(i) rnorm(2)
   full <- run_map(p, 1:6, f, chunks = 2, seed = 42L)
-  # c(s, 0) is identical to s
   expect_identical(run_map(p, 1:6, f, chunks = 2, seed = c(42L, 0)), full)
-  # two windowed runs reproduce the streams of one uninterrupted run
   expect_identical(
     c(
       run_map(p, 1:3, f, chunks = 1, seed = c(42L, 0)),
@@ -1556,7 +1544,6 @@ test_that("a vector .seed is validated", {
     error = TRUE,
     run_map(p, 1:4, identity, seed = c(42, 2^53 + 2))
   )
-  # a fractional seed fails the same integer gate (L32)
   expect_snapshot(error = TRUE, run_map(p, 1:4, identity, seed = 1.5))
   # 2^53 itself still seeks exactly
   expect_length(run_map(p, 1:2, function(i) runif(1), seed = c(42, 2^53)), 2L)
@@ -1700,7 +1687,6 @@ test_that("blob-path collect times out, cancels, and re-signals f's errors", {
   while (pool_step(p) == 1L) {
     NULL
   }
-  # f's error re-signals from the blob path with its element index
   st <- mizu:::map_stage(p[["ctrl"]], 1:4, f, list(), chunks = 2)
   mizu:::map_submit(p[["ctrl"]], st)
   while (pool_step(p) == 1L) {
@@ -1752,14 +1738,12 @@ test_that("seeded blob-path chunks draw the same per-element streams", {
     NULL
   }
   r <- collect30(p[["ctrl"]], st)
-  # the evaluating process's RNG state is restored exactly ...
   expect_identical(.Random.seed, before)
-  # ... and the draws match the region (template) path's for the same seed
+  # the draws match the region (template) path's for the same seed
   rt <- run_map(p, 1:4, f, template = numeric(2), chunks = 4, seed = 42L)
   for (j in 1:4) {
     expect_identical(unname(rt[, j]), r[[j]])
   }
-  # a worker with no .Random.seed yet is left with none, results unchanged
   rm(".Random.seed", envir = globalenv())
   st <- mizu:::map_stage(p[["ctrl"]], 1:4, f, list(), chunks = 2, seed = 42L)
   mizu:::map_submit(p[["ctrl"]], st)
@@ -2157,8 +2141,6 @@ test_that("a prepared spec map re-runs under fresh seeds without restaging", {
   mizu:::map_submit(p[["ctrl"]], st)
   expect_identical(pool_step(p), 1L)
   r1 <- collect30(p[["ctrl"]], st)
-  # run 2: the same region and name (no restage), a fresh seed on the
-  # re-armed runner fields
   mizu:::map_rearm(p[["ctrl"]], st, 2)
   expect_identical(st[["name"]], name1)
   mizu:::map_submit(p[["ctrl"]], st)

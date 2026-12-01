@@ -1,7 +1,7 @@
 /* .Call surface over the per-entity parker and the death listener, keyed by
    the fixed channel layout's entity blocks (host 128, peer 192; the park
-   epoch is the block's first word). Part I's channel binds these same
-   primitives; this surface exists so Phase 0 can exercise them from R. */
+   epoch is the block's first word). The channel binds these same
+   primitives; this surface exists to exercise them from R. */
 
 #include <stdlib.h>
 #include "mizu.h"

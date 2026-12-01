@@ -32,7 +32,6 @@ test_that("the golden corpus drives the R writer and builder", {
       # cursor-level rows reject in the core cursor, builder-level in
       # the shape builder; both are errors here (the levels are split in
       # libmizu's C conformance test and this file's snapshot tests).
-      # err-taskdec- rows ride the task decoder, the rest the value reader
       if (startsWith(id, "err-taskdec-")) {
         expect_error(ix_read_task(corpus[[id]]), info = id)
       } else {

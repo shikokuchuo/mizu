@@ -1,7 +1,7 @@
-# The Phase 2 tiers over the in-process harness: Chase-Lev deque mechanics
+# The work-seeking tiers over the in-process harness: Chase-Lev deque mechanics
 # (owner LIFO pop, thief FIFO steal), REAPING consumption of an orphaned
 # deque, and the fairness tick. Deques are populated with pool_pull — the
-# test stand-in for Phase 3's nested submit — so every claim here is
+# test stand-in for a nested submit — so every claim here is
 # deterministic: a worker runs only when the test steps it.
 
 test_that("the owner pops its deque LIFO down to the last-element CAS", {

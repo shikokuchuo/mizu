@@ -4,7 +4,6 @@ test_that("an R submitter drives a Python worker pool (both kinds)", {
   p <- mizu_pool(2L, launcher = launcher)
   on.exit(mizu_pool_stop(p))
 
-  # name kind, with result values per the interchange table
   t1 <- mizu_submit_call(p, mizu_call("numpy.mean", c(1, 2, 3, 4)))
   expect_equal(mizu_collect(t1), 2.5)
   t2 <- mizu_submit_call(
@@ -24,7 +23,6 @@ test_that("an R submitter drives a Python worker pool (both kinds)", {
   # statements only -> NULL
   t4 <- mizu_submit_call(p, mizu_call(.source = "y = 1"))
   expect_null(mizu_collect(t4))
-  # a Python list result crosses as an R list of scalars
   t5 <- mizu_submit_call(p, mizu_call(.source = "[1.5, 'two', None]"))
   expect_identical(mizu_collect(t5), list(1.5, "two", NULL))
 })
@@ -39,7 +37,6 @@ test_that("errors cross with remote_type, and result portability is gated", {
   cnd <- tryCatch(mizu_collect(t1), mizu_error_remote = function(c) c)
   expect_s3_class(cnd, "mizu_error_remote")
   expect_equal(cnd$remote_type, "TypeError")
-  # a non-portable *argument* is a submit-time error; a bare name too
   expect_error(
     mizu_submit_call(p, mizu_call("builtins.repr", lm(mpg ~ wt, mtcars))),
     class = "mizu_error_not_portable"
@@ -48,13 +45,11 @@ test_that("errors cross with remote_type, and result portability is gated", {
     mizu_submit_call(p, mizu_call("len", 1:3)),
     "qualified name"
   )
-  # a non-portable *result* fails the task with an error stream
   t3 <- mizu_submit_call(p, mizu_call(.source = "{1, 2, 3}"))
   c3 <- tryCatch(mizu_collect(t3), mizu_error_remote = function(c) c)
   expect_s3_class(c3, "mizu_error_remote")
   expect_equal(c3$remote_type, "DeclinedError")
 
-  # nested submit inside a foreign-run task
   src <- paste0(
     "import pymizu\n",
     "pool = pymizu.current_pool()\n",
@@ -64,7 +59,6 @@ test_that("errors cross with remote_type, and result portability is gated", {
   t4 <- mizu_submit_call(p, mizu_call(.source = src))
   expect_identical(mizu_collect(t4), 42L)
 
-  # collect_any / collect_all across languages
   t5 <- mizu_submit_call(p, mizu_call(.source = "1 + 1"))
   t6 <- mizu_submit_call(p, mizu_call(.source = "raise ValueError('boom')"))
   r <- mizu_collect_any(list(t5, t6))
@@ -170,7 +164,6 @@ test_that("multiple ref args and a nested view cross to Python workers", {
   va <- mizu_recv(ch$peer, Inf)
   mizu_send(ch$host, b)
   vb <- mizu_recv(ch$peer, Inf)
-  # two positional REFs and a fresh SHM_VEC, one nested in a list
   big <- runif(100000L)
   t1 <- mizu_submit_call(p, mizu_call("numpy.dot", va, vb))
   # R's internal matprod: jammy's threaded OpenBLAS 0.3.20 can return a

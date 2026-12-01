@@ -119,8 +119,8 @@ test_that("prepared runs reuse the region and match mizu_map exactly", {
   name1 <- pm[["st"]][["name"]]
   r1 <- mizu_collect(mizu_map_run(pm, .seed = 7L))
   r2 <- mizu_collect(mizu_map_run(pm, .seed = 7L))
-  expect_identical(r1, r2) # invariance across re-runs
-  expect_identical(pm[["st"]][["name"]], name1) # one region throughout
+  expect_identical(r1, r2)
+  expect_identical(pm[["st"]][["name"]], name1)
   expect_identical(r1, mizu_collect(mizu_map(p, x, f, .seed = 7L)))
   expect_false(identical(mizu_collect(mizu_map_run(pm, .seed = 8L)), r1))
   # the template path re-runs over the same output area, un-zeroed: a

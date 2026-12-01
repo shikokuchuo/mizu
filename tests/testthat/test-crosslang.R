@@ -237,19 +237,18 @@ test_that("R -> Python -> R documented shifts", {
     mizu_send(ch, x)
     expect_identical(mizu_recv(ch, 30), expect)
   }
-  rt(c("a", "bc"), c("a", "bc")) # a strv round-trips a strv
+  rt(c("a", "bc"), c("a", "bc"))
   rt(factor(c("b", "a"), levels = c("a", "b")), c("b", "a"))
   rt(NA, NULL)
   rt(NA_integer_, NULL)
   rt(NA_character_, NULL)
-  rt(array(1:2, 2), 1:2) # a length-1 dim: a plain vector
+  rt(array(1:2, 2), 1:2)
   rt(.POSIXct(1700000000, tz = ""), .POSIXct(1700000000, tz = "UTC"))
   rt(
     .POSIXct(1700000000, tz = "Europe/Paris"),
     .POSIXct(1700000000, tz = "UTC")
   )
-  rt(c(TRUE, NA), c(1L, NA)) # logical with NA -> integer
-  # difftime units normalize to seconds across the boundary
+  rt(c(TRUE, NA), c(1L, NA))
   rt(
     as.difftime(c(1.5, 2.25), units = "mins"),
     as.difftime(c(90, 135), units = "secs")
@@ -292,7 +291,6 @@ test_that("a data.frame relays through the received Frame's own export", {
   )
   mizu_send(ch, dfd)
   expect_identical(mizu_recv(ch, 30), dfd)
-  # a difftime column relays, units normalized to seconds
   dft <- data.frame(
     d = as.difftime(c(1.5, 2.25, NA), units = "mins"),
     x = 1:3
@@ -384,7 +382,7 @@ test_that("a foreign MIZS write bulk-fills UTF-8 marks, zero at NAs", {
   )
   x <- rep(c("alpha", "beta", NA_character_), length.out = 20000)
   mizu_send(ch, x)
-  y <- mizu_recv(ch, 30) # the echo: a view of x's own region (REF)
+  y <- mizu_recv(ch, 30)
   expect_true(.Call(mizu:::mizu_zc_view_check, y))
 
   n <- length(x)
@@ -618,7 +616,6 @@ ch.send(t)
   # the value landing stays double + NA past 2^53, warned at the read
   ws <- grab_warnings(df$u + 0)
   expect_match(ws, "beyond ...2\\^53 convert to NA", all = FALSE)
-  # the Arrow export is bit-exact
   s <- mizu_as_arrow(df)
   fmt <- s$get_schema()$children$u$format
   back <- arrow::as_arrow_table(s)$u
@@ -1144,7 +1141,7 @@ test_that("a region-backed labeled array REFs on the pristine echo", {
 })
 
 test_that("the labeled shapes decline on a caps-less peer but still REF", {
-  p <- foreign_pair(caps = 95L) # the full mask without LABELED
+  p <- foreign_pair(caps = 95L)
   on.exit(channel_end(p))
   e <- tryCatch(
     mizu_send(p$host, c(a = 1)),

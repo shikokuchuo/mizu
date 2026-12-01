@@ -76,7 +76,7 @@ test_that("pool task dispatch reports against the mirai baseline", {
     }
     (proc.time()[[3]] - t0) / n * 1e6
   }
-  rt(200L) # warm-up
+  rt(200L)
   us <- min(rt(1000L), rt(1000L))
   cat(sprintf(
     "\npool round-trip: %.1f us/task (baseline: mirai 63-124 us)\n",
@@ -121,7 +121,7 @@ test_that("pool task dispatch reports against the mirai baseline", {
 
 # The event-driven surface (notify endpoints -> later/promises). The rows
 # below report against their sync anchors (the pipelined and collect_all
-# rows above); dated records live in dev/bench/notes.md.
+# rows above).
 
 test_that("event-driven consumers report against the sync rows", {
   skip_if_no_child_mizu()
@@ -144,7 +144,7 @@ test_that("event-driven consumers report against the sync rows", {
     mizu_send(ch, 1L)
     later::run_now(0) # settles the pending promise, disarming the next rep
   }
-  armed() # warm-up
+  armed()
   t0 <- proc.time()[[3]]
   armed()
   rate <- k * n / (proc.time()[[3]] - t0)
@@ -183,7 +183,7 @@ test_that("event-driven consumers report against the sync rows", {
       expect_true(pump_progress(function() got$n - base, j * n))
     }
   }
-  handler() # warm-up
+  handler()
   t0 <- proc.time()[[3]]
   handler()
   rate <- k * n / (proc.time()[[3]] - t0)
@@ -205,7 +205,7 @@ test_that("event-driven consumers report against the sync rows", {
       expect_true(pump_progress(function() as.integer(!is.null(v)), 1L))
     }
   }
-  coll() # warm-up
+  coll()
   t0 <- proc.time()[[3]]
   coll()
   rate <- k * n / (proc.time()[[3]] - t0)
@@ -228,7 +228,7 @@ test_that("event-driven bursts report the FIFO-depth and per-wake scan regimes",
     }
     expect_true(pump_settled(obs))
   }
-  deep() # warm-up
+  deep()
   t0 <- proc.time()[[3]]
   deep()
   el <- proc.time()[[3]] - t0
@@ -255,7 +255,7 @@ test_that("event-driven bursts report the FIFO-depth and per-wake scan regimes",
     obs <- lapply(prs, observe)
     expect_true(pump_settled(obs))
   }
-  many() # warm-up
+  many()
   t0 <- proc.time()[[3]]
   many()
   el <- proc.time()[[3]] - t0
@@ -275,7 +275,7 @@ test_that("event-driven bursts report the FIFO-depth and per-wake scan regimes",
     })
     expect_true(pump_settled(obs))
   }
-  pertask() # warm-up
+  pertask()
   t0 <- proc.time()[[3]]
   pertask()
   el <- proc.time()[[3]] - t0
@@ -289,7 +289,6 @@ test_that("mizu_map reports against serial lapply and per-task dispatch", {
   p <- mizu_pool(2L)
 
   # overhead regime: trivial f, where per-element cost is everything
-  # (baselines: dev/bench/notes.md)
   n <- 100000L
   x <- seq_len(n) + 0L # materialized: RAWVEC path
   f <- function(i) i + 1L
@@ -300,7 +299,7 @@ test_that("mizu_map reports against serial lapply and per-task dispatch", {
     expect_identical(r, x + 1)
     us
   }
-  mp() # warm-up
+  mp()
   us <- min(mp(), mp())
   t0 <- proc.time()[[3]]
   base <- vapply(x, f, numeric(1))
@@ -326,9 +325,6 @@ test_that("mizu_map reports against serial lapply and per-task dispatch", {
   cat(sprintf("mizu_map 64 x 5ms on 2 workers: %.2fs (serial 0.32s)\n", el))
   expect_true(mizu_pool_stop(p))
 })
-
-# The memcpy-bound regime the next cases measure: the before/after
-# baselines and every dated outcome are recorded in dev/bench/notes.md.
 
 test_that("large-vector channel round trip reports the memcpy-bound regime", {
   skip_if_no_child_mizu()
@@ -375,10 +371,10 @@ test_that("pool task returning a large vector reports the memcpy-bound regime", 
   for (mb in c(1, 8, 64)) {
     n <- mb * 131072
     t <- mizu_submit(p, seq_len(n) + 0, n = n)
-    expect_identical(mizu_collect(t, 60), seq_len(n) + 0) # warm-up
+    expect_identical(mizu_collect(t, 60), seq_len(n) + 0)
     best <- Inf
     for (r in 1:3) {
-      gc() # collected views free their spill regions only via finalizers
+      gc()
       t0 <- proc.time()[[3]]
       for (i in seq_len(max(1L, 32L %/% mb))) {
         mizu_collect(mizu_submit(p, seq_len(n) + 0, n = n), 60)
@@ -413,7 +409,7 @@ test_that("template mizu_map at large n reports the staging/gather memcpy regime
     expect_identical(r, x + 1)
     el
   }
-  mp() # warm-up
+  mp()
   el <- min(mp(), mp())
   cat(sprintf(
     "\nmizu_map 32 MiB template: %.3fs (%.2f us/element)\n",
@@ -437,7 +433,7 @@ test_that("template mizu_map at large n reports the staging/gather memcpy regime
     expect_identical(sum(r), sum(x + 1))
     el
   }
-  mpv() # warm-up
+  mpv()
   gc() # a collected view's map region is released only by its finalizer
   elv <- min(mpv(), mpv())
   cat(sprintf(
@@ -512,7 +508,7 @@ test_that("foreign pool task args by reference report the copy removed (F1)", {
   expect_equal(
     mizu_collect(mizu_submit_call(q, mizu_call("base::mean", x)), 60),
     mean(x)
-  ) # warm-up
+  )
   best <- Inf
   for (r in 1:3) {
     t0 <- proc.time()[[3]]
@@ -524,12 +520,12 @@ test_that("foreign pool task args by reference report the copy removed (F1)", {
   same <- best / 4
   expect_true(mizu_pool_stop(q))
 
-  # the F1 row: a fresh array stages one SHM_VEC layout write where the
-  # pre-F1 wire paid a full copy each way (~the payload rows' cost)
+  # the by-reference row: a fresh array stages one SHM_VEC layout write
+  # where a by-value wire pays a full copy each way (~the payload rows' cost)
   expect_equal(
     mizu_collect(mizu_submit_call(p, mizu_call("numpy.mean", x)), 60),
     mean(x)
-  ) # warm-up + correctness
+  )
   best <- Inf
   for (r in 1:3) {
     t0 <- proc.time()[[3]]
@@ -628,7 +624,7 @@ while True:
   # same-language flat check: the MIZL frame view is untouched
   cp <- channel_pair(arena_size = 0)
   mizu_send(cp[["host"]], df)
-  expect_identical(mizu_recv(cp[["peer"]], Inf)[], df) # warm-up
+  expect_identical(mizu_recv(cp[["peer"]], Inf)[], df)
   best <- Inf
   for (r in 1:3) {
     t0 <- proc.time()[[3]]
@@ -706,8 +702,8 @@ test_that("guard: factor-column frame reports the attr-qualification regime", {
 
   # the dict-key uniqueness walk is O(levels) and each node qualifies once
   # per stage: the factor column tracks its character-column neighbour
-  # (pre-fix the 5000-level row read ~0.4 s/rt — four quadratic walks over
-  # the levels per round trip)
+  # (four quadratic walks over the levels per round trip put the
+  # 5000-level row at ~0.4 s/rt)
   n <- 100000L
   nlev <- 5000L
   lab <- sprintf("lvl%06d", seq_len(nlev))
@@ -719,10 +715,10 @@ test_that("guard: factor-column frame reports the attr-qualification regime", {
   df_char <- data.frame(x = runif(n), g = lab[codes])
   rt <- function(df, reps = 10L) {
     mizu_send(ch, df)
-    expect_identical(mizu_recv(ch, 60), df) # correctness on the warm-up
+    expect_identical(mizu_recv(ch, 60), df)
     best <- Inf
     for (r in 1:2) {
-      gc() # the peer's received views release only via finalizers
+      gc()
       t0 <- proc.time()[[3]]
       for (i in seq_len(reps)) {
         mizu_send(ch, df)
@@ -751,11 +747,11 @@ test_that("nested-view fan-in reports the wire-resolve dedup regime", {
 
   # 2000 references to one region in a single payload: the receive side pays
   # one cached mapping, not two fresh mappings per reference (the Linux
-  # vm.max_map_count wedge of the 2026-09-11 CI postmortem)
+  # vm.max_map_count wedge)
   k <- 2000L
   payload <- rep(list(v), k)
   mizu_send(p[["peer"]], payload)
-  w <- mizu_recv(p[["host"]], 60) # warm-up and correctness
+  w <- mizu_recv(p[["host"]], 60)
   expect_true(.Call(mizu:::mizu_zc_view_check, w[[1L]]))
   expect_identical(as.numeric(w[[k]]), x)
   rm(w)
@@ -787,10 +783,10 @@ test_that("int64 reports the raw tiers against the legacy paths", {
 
   rt <- function(x, n) {
     mizu_send(ch, x)
-    expect_identical(mizu_recv(ch, 60), x) # correctness on the warm-up
+    expect_identical(mizu_recv(ch, 60), x)
     best <- Inf
     for (r in 1:3) {
-      gc() # views free their spill regions only via finalizers
+      gc()
       t0 <- proc.time()[[3]]
       for (i in seq_len(n)) {
         mizu_send(ch, x)
@@ -801,14 +797,14 @@ test_that("int64 reports the raw tiers against the legacy paths", {
     best / n
   }
   # class-only integer64 takes the raw memcpy tiers; one extra attribute
-  # reproduces the pre-change tier per size (the "legacy" column): the codec
+  # keeps the attributed tier per size (the "legacy" column): the codec
   # stream below the zc floor (4 KiB), SHM_VEC with an attrs section above
   # it. The raw tiers: arena RAWSPILL up to 256 KiB, SHM_VEC past it. Lent
   # views pile up per phase as in the large-vector rows above
   for (kb in c(4, 128, 1024, 8192)) {
     n <- kb * 128L
     x <- bit64::as.integer64(seq_len(n))
-    xa <- structure(x, note = "attr") # attributed: the pre-change tier
+    xa <- structure(x, note = "attr")
     reps <- max(4L, 32768L %/% kb) # enough iterations to smooth clock quantum
     s <- rt(x, reps)
     sa <- rt(xa, reps)

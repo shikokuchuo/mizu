@@ -1,8 +1,3 @@
-/* The channel/pool veneer's shared helpers: the argument validations and
-   the handle unwrap both veneer files need, written once. Raise-only
-   helpers carry MIZU_COLD so their call sites stay off the hot verbs'
-   code layout. */
-
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,8 +38,7 @@ int mizu_r_pow2(uint64_t v) {
   return v != 0 && (v & (v - 1)) == 0;
 }
 
-/* The mizu namespace memo: the one writer of the MIZU_PRIV_MIZU_NS slot.
-   Caching sites (arrow.c's helpers, verbs_pool.c's map_collect_fn) guard
+/* Caching sites (arrow.c's helpers, verbs_pool.c's map_collect_fn) guard
    on their own slots and take the namespace from here, never populating
    it themselves — one site's memo can never stand in for another's cache.
    Rooted by the precious root before return on every path. */
@@ -102,9 +96,6 @@ double mizu_r_timeout_arg(SEXP timeout_sexp) {
   return t;
 }
 
-/* NULL when the handle has already been released (closed / destroyed).
-   `what` is "channel" or "pool" and composes the exact messages the
-   per-type wrappers always raised. */
 mizu_r_handle *mizu_r_handle_peek(SEXP xp, SEXP tag, const char *what) {
   if (TYPEOF(xp) != EXTPTRSXP || R_ExternalPtrTag(xp) != tag)
     Rf_error("mizu: not a %s handle", what);

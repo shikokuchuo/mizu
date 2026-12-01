@@ -1,7 +1,3 @@
-# Event-driven promises and handlers (R/promise.R over the core's notify
-# endpoints). In-process tests use the channel_pair() / pool_pair()
-# harnesses; cross-process tests spawn real peers and workers.
-
 test_that("a pending recv promise resolves after a publish, once armed", {
   skip_if_no_promises()
   p <- channel_pair()
@@ -224,10 +220,10 @@ test_that("a blocking recv mixed with a pending promise consumes in arrival orde
   on.exit(channel_end(p))
   o <- observe(mizu_recv_async(p[["host"]]))
   mizu_send(p[["peer"]], 1L)
-  expect_identical(mizu_recv(p[["host"]], 5), 1L) # the blocking call takes it
+  expect_identical(mizu_recv(p[["host"]], 5), 1L)
   mizu_send(p[["peer"]], 2L)
   expect_true(pump_until(function() settled(o)))
-  expect_identical(o$value, 2L) # the promise waited for the next
+  expect_identical(o$value, 2L)
 })
 
 test_that("a blocking recv mixed with a handler consumes in arrival order", {
@@ -240,10 +236,10 @@ test_that("a blocking recv mixed with a handler consumes in arrival order", {
     got$xs[[length(got$xs) + 1L]] <- x
   })
   mizu_send(p[["peer"]], 1L)
-  expect_identical(mizu_recv(p[["host"]], 5), 1L) # the blocking call takes it
+  expect_identical(mizu_recv(p[["host"]], 5), 1L)
   mizu_send(p[["peer"]], 2L)
   expect_true(pump_until(function() length(got$xs) == 1L))
-  expect_identical(got$xs[[1L]], 2L) # the handler sees the next
+  expect_identical(got$xs[[1L]], 2L)
 })
 
 test_that("a terminal observed by a blocking recv reaches the consumer too", {
@@ -352,7 +348,6 @@ test_that("arming a spin channel errors", {
   p <- channel_pair(spin = TRUE)
   on.exit(channel_end(p))
   expect_error(mizu_recv_async(p[["host"]]), class = "mizu_error")
-  # a failed arm leaves no consumer mode behind
   expect_null(.Call(mizu:::mizu_chan_notify_peek, p[["host"]])[["mode"]])
   expect_error(
     mizu_recv_handler(p[["host"]], function(x) invisible()),
@@ -421,8 +416,6 @@ test_that("a consumer enrolled after the peer's close gets the terminal", {
   o <- observe(mizu_recv_async(p[["host"]]))
   expect_true(pump_until(function() settled(o), 2))
   expect_s3_class(o$error, "mizu_closed")
-  # the handler form, with a close behind ring data: the data, then the
-  # terminal
   p2 <- channel_pair()
   on.exit(channel_end(p2), add = TRUE)
   mizu_send(p2[["peer"]], 42L)
@@ -521,7 +514,7 @@ test_that("a re-scheduled drain behind a handler removal exits cleanly", {
   later::run_now() # the re-scheduled drain finds the consumer gone and exits
   later::run_now()
   expect_identical(got, rest)
-  expect_identical(mizu_recv(p[["host"]], 0), rest + 1L) # the rest is untouched
+  expect_identical(mizu_recv(p[["host"]], 0), rest + 1L)
 })
 
 test_that("a handler removing itself mid-drain ends the pass cleanly", {
@@ -540,7 +533,7 @@ test_that("a handler removing itself mid-drain ends the pass cleanly", {
   expect_identical(got$xs, list(1L)) # no NULL-fn call, no zombie re-arm
   o <- observe(mizu_recv_async(p[["host"]]))
   expect_true(pump_until(function() settled(o)))
-  expect_identical(o$value, 2L) # the ring's remainder reaches the next consumer
+  expect_identical(o$value, 2L)
 })
 
 test_that("a promise FIFO larger than the quantum resolves in FIFO order", {
@@ -576,7 +569,6 @@ test_that("an erroring handler is removed and its error surfaces", {
   )
   expect_s3_class(e, "error")
   expect_match(conditionMessage(e), "handler boom")
-  # removed: a second message is not delivered, the ring holds it
   mizu_send(p[["peer"]], 2L)
   later::run_now()
   expect_identical(calls, 1L)
@@ -676,7 +668,6 @@ test_that("mizu_collect_async resolves; one promise stands for both spellings", 
   pool_step(p)
   expect_true(pump_until(function() settled(o)))
   expect_identical(o$value, 42L)
-  # the rejection carries the task's own error
   t2 <- mizu_submit(p[["ctrl"]], stop("boom"))
   o2 <- observe(mizu_collect_async(t2))
   pool_step(p)
@@ -689,7 +680,7 @@ test_that("mizu_collect_async timeout rejects; the task returns to blocking-coll
   skip_if_no_promises()
   p <- pool_pair()
   on.exit(pool_end(p))
-  t <- mizu_submit(p[["ctrl"]], 1L) # unstepped: stays pending
+  t <- mizu_submit(p[["ctrl"]], 1L)
   o <- observe(mizu_collect_async(t, timeout = 0.1))
   expect_true(pump_until(function() settled(o)))
   expect_s3_class(o$error, "mizu_timeout")
@@ -777,10 +768,8 @@ test_that("collect_any_async resolves list(index, value); errors carry index", {
   pool_step(p)
   expect_true(pump_until(function() settled(o)))
   expect_identical(o$value, list(index = 1L, value = "first"))
-  # the loser returned to blocking-collectible
   pool_step(p)
   expect_identical(mizu_collect(ts[[2L]], 5), "second")
-  # an erroring first terminal rejects with the index field
   ts2 <- list(
     mizu_submit(p[["ctrl"]], stop("nope")),
     mizu_submit(p[["ctrl"]], 1L)
@@ -820,7 +809,6 @@ test_that("enrollment conflicts are errors naming the pending consumer", {
   expect_error(mizu_collect_all(list(t), 0), "pending consumer")
   pool_step(p)
   expect_true(pump_until(function() settled(o)))
-  # a collection-enrolled task refuses a promise
   t2 <- mizu_submit(p[["ctrl"]], 2L)
   o2 <- observe(mizu_collect_all_async(list(t2, mizu_submit(p[["ctrl"]], 3L))))
   expect_error(promises::as.promise(t2), "second promise")
@@ -849,12 +837,12 @@ test_that("unrelated waiters block neither new enrollments nor blocking collects
   t1 <- mizu_submit(p[["ctrl"]], 1L)
   o1 <- observe(promises::as.promise(t1))
   t2 <- mizu_submit(p[["ctrl"]], 2L)
-  o2 <- observe(mizu_collect_all_async(list(t2))) # a second enrollment coexists
+  o2 <- observe(mizu_collect_all_async(list(t2)))
   t3 <- mizu_submit(p[["ctrl"]], 3L)
   while (pool_step(p) == 1L) {
     NULL
   }
-  expect_identical(mizu_collect(t3, 5), 3L) # not enrolled: collects fine
+  expect_identical(mizu_collect(t3, 5), 3L)
   expect_true(pump_until(function() settled(o1) && settled(o2)))
   expect_identical(o1$value, 1L)
   expect_identical(o2$value, list(2L))
@@ -939,7 +927,7 @@ test_that("a lost task's waiter rejects boxed; batch siblings resolve", {
   o2 <- observe(promises::as.promise(t2))
   pool_step(p) # t1: the LOST publish (test-pool-task.R's exec seam)
   .Call(mizu:::mizu_pool_exec_fail, p[["wk"]], 0L)
-  pool_step(p) # t2: ordinary value
+  pool_step(p)
   expect_true(pump_until(function() settled(o1) && settled(o2)))
   expect_s3_class(o1$error, "mizu_error_task_lost")
   expect_identical(o2$value, "kept")
@@ -992,8 +980,6 @@ test_that("a pending task registers at the enroll and the drain unlinks it", {
   p <- pool_pair()
   on.exit(pool_end(p))
   ctrl <- p[["ctrl"]]
-  # pending at the enroll: registered and armed; the publish wakes the
-  # drain, whose scan settles and unlinks it
   t <- mizu_submit(ctrl, 7L)
   o <- observe(promises::as.promise(t))
   expect_identical(.Call(mizu:::mizu_pool_notify_count, ctrl), 1L)
@@ -1013,7 +999,6 @@ test_that("a removed first waiter leaves the rest of the registry settling", {
   o1 <- observe(promises::as.promise(t1))
   o2 <- observe(mizu_collect_any_async(list(t2)))
   expect_identical(.Call(mizu:::mizu_pool_notify_count, ctrl), 2L)
-  # a removal that matches nothing keeps the registry
   expect_false(.Call(mizu:::mizu_pool_notify_remove, ctrl, new.env()))
   expect_identical(.Call(mizu:::mizu_pool_notify_count, ctrl), 2L)
   # removing the FIRST enrolled waiter shifts the second down the registry
@@ -1021,7 +1006,6 @@ test_that("a removed first waiter leaves the rest of the registry settling", {
   expect_true(.Call(mizu:::mizu_pool_notify_remove, ctrl, w1))
   expect_identical(.Call(mizu:::mizu_pool_notify_count, ctrl), 1L)
   expect_null(.Call(mizu:::mizu_pool_notify_find, t1))
-  # t1 returns to blocking-collectible; t2's waiter still settles
   pool_step(p)
   pool_step(p)
   expect_true(pump_until(function() settled(o2)))
@@ -1315,7 +1299,6 @@ test_that("a map promise resolves with the gather and refuses a blocking collect
   }
   expect_true(pump_until(function() settled(o)))
   expect_identical(o$value, as.list((1:4) * 2L))
-  # then() dispatches on the handle directly
   m2 <- mizu_map(p[["ctrl"]], 1:4, function(i) i + 1L)
   v <- NULL
   promises::then(m2, function(x) v <<- unlist(x))
@@ -1461,7 +1444,7 @@ test_that("a prepared map's clean promise collect hands the state back for re-ar
   }
   expect_true(pump_until(function() settled(o)))
   expect_identical(o$value, as.list((1:4) * 3L))
-  expect_false(is.null(pm[["st"]])) # clean: the state is back for re-arm
+  expect_false(is.null(pm[["st"]]))
   m2 <- mizu_map_run(pm)
   expect_false(mizu_cancel(m))
   while (pool_step(p) == 1L) {
@@ -1510,7 +1493,6 @@ test_that("a spawned echo peer drives a promise and its death rejects one", {
   mizu_send(ch, 42L)
   expect_true(pump_until(function() settled(o)))
   expect_identical(o$value, 42L)
-  # a pending promise rejects when the peer dies (the death watch chains on)
   o2 <- observe(mizu_recv_async(ch))
   pid <- .Call(mizu:::mizu_channel_stat, ch)[["peer_pid"]]
   kill_hard(pid)
@@ -1545,15 +1527,12 @@ test_that("a declined Python payload rejects the waiter, reaches the handler", {
   expect_true(wait_for_file(token_file))
   ch <- .Call(mizu:::mizu_channel_attach, readLines(token_file), NULL)[[1L]]
   on.exit(.Call(mizu:::mizu_channel_destroy, ch), add = TRUE)
-  # promise mode: the decline rejects the head waiter, the channel flows
   o <- observe(mizu_recv_async(ch))
   expect_true(pump_until(function() settled(o)))
   expect_s3_class(o$error, "mizu_error_python_payload")
   o2 <- observe(mizu_recv_async(ch))
   expect_true(pump_until(function() settled(o2)))
   expect_identical(o2$value, "ok")
-  # handler mode: the decline is delivered as the condition, and the
-  # handler continues with the next message
   got <- new.env(parent = emptyenv())
   got$xs <- list()
   mizu_recv_handler(ch, function(x) got$xs[[length(got$xs) + 1L]] <<- x)
@@ -1611,13 +1590,11 @@ test_that("a killed worker rejects its promise-armed tasks; survivors unaffected
     function() settled(o1) && settled(o2),
     30
   ))
-  # exactly one task was claimed by the dead worker and rejects
   errors <- Filter(Negate(is.null), lapply(list(o1, o2), function(o) o$error))
   values <- Filter(Negate(is.null), lapply(list(o1, o2), function(o) o$value))
   expect_length(errors, 1L)
   expect_s3_class(errors[[1L]], "mizu_error_worker_died")
   expect_length(values, 1L)
-  # the pool keeps serving on the survivor
   t3 <- mizu_submit(p, 3L)
   expect_identical(mizu_collect(t3, 10), 3L)
 })

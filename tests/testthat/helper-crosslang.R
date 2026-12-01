@@ -1,5 +1,3 @@
-# Cross-language tests need a python3 with pymizu and NumPy importable — the
-# same guard the reference vignette's Python interop chunk evaluates under.
 pymizu_ok <- local({
   val <- NULL
   function(py) {
@@ -27,7 +25,6 @@ skip_if_no_pymizu <- function() {
   py
 }
 
-# The Arrow exchange tests additionally need pyarrow in the peer.
 pyarrow_ok <- local({
   val <- NULL
   function(py) {
@@ -86,7 +83,6 @@ skip_if_no_py_r_host <- function(py) {
   )
 }
 
-# The Python echo peer: the mirror of echo_expr.
 py_echo <- r"(
 import pymizu
 while True:

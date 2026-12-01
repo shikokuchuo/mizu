@@ -24,7 +24,6 @@ test_that("NULL rides the NIL immediate kind in both directions", {
   expect_null(mizu_recv(p[["peer"]], 5))
   mizu_send(p[["peer"]], NULL)
   expect_null(mizu_recv(p[["host"]], 5))
-  # interleaved with pinning kinds, then through the batch verbs
   mizu_send(p[["host"]], "inline")
   mizu_send(p[["host"]], NULL)
   expect_identical(mizu_recv(p[["peer"]], 5), "inline")
@@ -65,7 +64,7 @@ test_that("attributed and ALTREP payloads survive the channel round trip", {
   mizu_send(p[["host"]], x)
   expect_identical(mizu_recv(p[["peer"]], 5), x)
 
-  m <- matrix(1:4, 2) # dim attribute
+  m <- matrix(1:4, 2)
   mizu_send(p[["host"]], m)
   expect_identical(mizu_recv(p[["peer"]], 5), m)
 
@@ -114,7 +113,7 @@ test_that("the compact codec carries the serialize subset across every tier", {
 
 test_that("codec-ineligible payloads still cross by R_Serialize", {
   p <- channel_pair()
-  f <- function(x) x + 1L # a closure
+  f <- function(x) x + 1L
   mizu_send(p[["host"]], f)
   expect_identical(mizu_recv(p[["peer"]], 5)(1L), 2L)
   mizu_send(p[["host"]], list(f, 1:5)) # closure and ALTREP inside a list
@@ -233,7 +232,6 @@ test_that("batch verbs amortize the call boundary", {
   expect_identical(mizu_send_batch(p[["host"]], as.list(1:100)), 64L)
   expect_length(mizu_recv_batch(p[["peer"]], n = 32L, timeout = 5), 32L)
   expect_length(mizu_recv_batch(p[["peer"]], n = 200L, timeout = 5), 32L)
-  # sentinel discipline matches recv
   expect_s3_class(
     mizu_recv_batch(p[["peer"]], n = 200L, timeout = 0),
     "mizu_timeout"
@@ -246,9 +244,9 @@ test_that("keepers pin sent payloads across the sender's GC", {
   p <- channel_pair(arena_size = 0)
   big <- runif(100000)
   csum <- sum(big)
-  mizu_send(p[["host"]], big) # SHM_RAW: region + keeper
+  mizu_send(p[["host"]], big)
   rm(big)
-  gc() # keeper is the only reference
+  gc()
   y <- mizu_recv(p[["peer"]], 5)
   expect_identical(sum(y), csum)
 })
@@ -277,7 +275,7 @@ test_that("channel teardown releases outstanding pins to GC", {
     mizu_send(p[["host"]], e)
   }
   rm(e)
-  channel_end(p) # the destroy drops the unreceived sends' pins
+  channel_end(p)
   expect_identical(
     wait_until({
       gc()

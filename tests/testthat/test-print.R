@@ -77,7 +77,7 @@ test_that("a finalized in-process peer handle reads closed at print", {
   p <- channel_pair()
   host <- p[["host"]]
   rm(p)
-  invisible(gc()) # the peer handle's finalizer signals close
+  invisible(gc())
   expect_snapshot(print(host), transform = scrub_mizu_names)
   expect_true(mizu_close(host, timeout = 5))
 })

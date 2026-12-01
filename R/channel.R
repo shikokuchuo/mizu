@@ -309,7 +309,6 @@ mizu_alive <- function(ch) .Call(mizu_channel_alive, ch)
 #' @export
 mizu_channel_info <- function(ch) .Call(mizu_channel_stat, ch)
 
-# Peer entry point: invoked through the Rscript child runner by the launcher.
 # Rebuilds the region name from the compiled-in prefix plus the token (the
 # name's suffix), attaches writable, validates the preamble, takes its liveness
 # lock, points its death listener at the host, and materializes the staged

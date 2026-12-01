@@ -70,7 +70,6 @@ test_that("producer GC releases the name; live consumers keep reading", {
 
   rm(xp)
   gc()
-  # the consumer's mapping survives the producer's GC on every platform
   expect_identical(.Call(mizu:::mizu_peek, ro, 0, 1), as.raw(42))
 
   if (.Platform[["OS.type"]] != "windows") {

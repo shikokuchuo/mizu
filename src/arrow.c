@@ -1,29 +1,7 @@
-/* The R binding's Arrow paths. Send: the class gate (mizu_arrow_check) and
-   the frame stage (mizu_arrow_stage_r) over the core's Arrow frame writer
-   (vendor/libmizu/arrow.c), serving the channel and pool stage hooks
-   alike — the re-entry tier dispatch arrives as a parameter, and the pool
-   passes this build's own capability word (a task frame is same-language
-   by construction). The R helpers eval inside the transactional
+/* The R binding's Arrow paths. The R helpers eval inside the transactional
    guarantee — they complete before any shared-state mutation; the core
    stage's capability conjunction is the only caps home, and the size
-   pre-gate (the region-span proxy) the binding's one tier choice. A frame
-   is self-contained (every byte copied off the Arrow buffers, no pin)
-   unless a column matched the export provenance registry: a column
-   mizu_as_arrow() lent out and an Arrow consumer handed back unchanged
-   crosses as a remote leaf (the core's mizu_arrow_remote), and the pulled
-   batches then stay pinned until the consumer is done. Receive
-   (mizu_as_arrow, a data frame's columns or one bare vector): one fused
-   decide-and-fill .Call — every region-backed column locates uniformly
-   through its own view identifier (a bare root by magic, a path through
-   mizu_view_path_entry), and one counted loan per distinct region holds
-   the pages the exported arrays point into. A `.collect = "view"` map
-   output has no identifier (its region is an MIZM morsel region, with no
-   refcount word and no layout to resolve): it locates through its keeper,
-   the map handle, and the export's own uncounted mapping of the map
-   region keeps the pages alive past the owner's unlink; it never joins a
-   provenance match. A double that does not borrow is copied here rather
-   than through nanoarrow (which nulls NaN), so the copy and the borrow
-   share the sentinel rule. */
+   pre-gate (the region-span proxy) the binding's one tier choice. */
 
 #include "arrow.h"
 #include <stdlib.h>
@@ -199,7 +177,6 @@ static void mizu_arrow_held_finalize(SEXP xp) {
   R_ClearExternalPtr(xp);
 }
 
-/* A stream pull failure, get_last_error when the producer offers it. */
 NORET static void arrow_stream_raise(ArrowArrayStream *st) {
   const char *e = st->get_last_error != NULL ? st->get_last_error(st) : NULL;
   Rf_error(
@@ -207,12 +184,9 @@ NORET static void arrow_stream_raise(ArrowArrayStream *st) {
   );
 }
 
-/* The pull: one R call (as_nanoarrow_array_stream(x) — arrow's own S3
-   export is the bulk of the pull cost and stays), then the schema probe
-   and every batch pull in C off the extptr's ArrowArrayStream. Sending a
-   stream consumes it: a streaming RecordBatchReader is fully materialized
-   at send, source bytes and region resident at once (inherent to the
-   one-region design). The fresh extptr is returned UNPROTECTED. */
+/* Sending a stream consumes it: a streaming RecordBatchReader is fully
+   materialized at send, source bytes and region resident at once (inherent
+   to the one-region design). */
 SEXP mizu_arrow_pull(SEXP x) {
   nano_gate();
   SEXP stream = PROTECT(arrow_call1(mizu_priv(MIZU_PRIV_FN_AS_STREAM), x));
@@ -320,12 +294,6 @@ static SEXP arrow_materialize(SEXP x) {
   return x;
 }
 
-/* The by-value form of a pulled candidate: a non-struct stream converts on
-   the unconsumed stream (arrow_to_value); the held schema and batches move
-   into fresh nanoarrow extptrs (the ABI move: memcpy, then the source's
-   release NULLed) and stream back as a struct (arrow_batches_to_value,
-   which re-associates the schema per batch). At most once per pull, with
-   the core handle already closed. */
 SEXP mizu_arrow_value(SEXP xp) {
   nano_gate();
   mizu_arrow_held *hd = (mizu_arrow_held *) R_ExternalPtrAddr(xp);
@@ -482,8 +450,6 @@ void mizu_arrow_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
   SEXP xp = PROTECT(mizu_arrow_pull(x));
   mizu_arrow_held *hd = (mizu_arrow_held *) R_ExternalPtrAddr(xp);
   if (hd->nonstruct) {
-    /* a non-struct stream: convert on the unconsumed stream and re-enter
-       as an ordinary vector */
     SEXP value = PROTECT(mizu_arrow_value(xp));
     mizu_qc_scope temp;
     mizu_stage_temp_begin(&temp);
@@ -493,8 +459,6 @@ void mizu_arrow_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
     return;
   }
   const size_t gate = mizu_zc_gate(inline_max);
-  /* the pulled structs ride the extptr: the finalizer is the longjmp
-     backstop for every R allocation and transport raise */
   const int orc = arrow_open_into(hd, caps, NULL);
   if (orc != 0) arrow_open_raise(orc);
   mizu_arrow_warn warn = { 0, 0, 0 };
@@ -529,9 +493,6 @@ void mizu_arrow_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
     arrow_stage_ix(hd, hdr, payload, inline_max, h, &warn);
   }
   UNPROTECT(1);
-  /* the conversion counts raise after the write half completed: a handler
-     longjmp abandons the stage here with the unpublished reservation
-     reclaimed by the next send's rollback */
   mizu_arrow_warn_raise(&warn);
 }
 
@@ -1019,22 +980,12 @@ static void mizu_arrow_array_release(struct ArrowArray *a) {
   mizu_arrow_holder_free(hd);
 }
 
-/* The fused decide-and-fill for mizu_as_arrow(): the per-column decision
-   (kinds, the return — all zero is the all-nanoarrow shape) and the fill
-   of the borrowed and double-copy columns' pre-allocated ArrowArrays in
-   one call, so the located geometry never leaves C. x is the column list
-   (the data frame, or list(vector) in the bare form, whose flag relaxes
-   the attribute gate). Every region-backed column locates uniformly
-   through its own view identifier — a local frame leaf and a remote leaf
-   alike ({validity, data} for fixed width: the tail bitmap when the
-   region carries one, NULL when known-NA-free or raw, else a
-   sentinel-derived owned bitmap; {validity, offsets, data} for MIZS
-   verbatim, the encoding gate at the decision). A `.collect = "view"` map
-   output has no identifier: it locates through its keeper, the map handle
-   (mizu_map_view_locate), guarded on the area's wire type, length and
-   address, and borrows through an uncounted mapping of the map region.
-   A region whose name went away declines only its own columns to the copy
-   path. */
+/* Every region-backed column locates uniformly through its own view
+   identifier — a local frame leaf and a remote leaf alike ({validity,
+   data} for fixed width: the tail bitmap when the region carries one,
+   NULL when known-NA-free or raw, else a sentinel-derived owned bitmap;
+   {validity, offsets, data} for MIZS verbatim, the encoding gate at the
+   decision). */
 SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
   if (TYPEOF(x) != VECSXP || TYPEOF(arrays) != VECSXP ||
       XLENGTH(x) != XLENGTH(arrays) || TYPEOF(bare_sexp) != LGLSXP ||

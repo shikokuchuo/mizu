@@ -101,10 +101,8 @@ SEXP mizu_cond_set_field(SEXP cond, const char *field, SEXP value) {
   return out;
 }
 
-/* Set the "index" field on a condition list with `$<-` semantics: replace
-   in place when the name is present, else append one element (attributes,
-   class included, carried over). Returns the condition UNPROTECTED — the
-   caller PROTECTs at the call site (nothing allocates between). */
+/* Returns the condition UNPROTECTED — the caller PROTECTs at the call site
+   (nothing allocates between). */
 SEXP mizu_cond_set_index(SEXP cond, int index) {
   SEXP value = PROTECT(Rf_ScalarInteger(index));
   SEXP out = mizu_cond_set_field(cond, "index", value);
@@ -282,10 +280,7 @@ SEXP mizu_caught_died(int slot, double pid, const char *fmt, ...) {
 
 #define MIZU_COND_FALLBACK "mizu: task error (untransportable condition)"
 
-/* The message element: the condition's own message field when it is a
-   length-1 string (translated to UTF-8 and truncated at a character
-   boundary past share bytes), else the fixed fallback. Returns a
-   CHARSXP. */
+/* Returns a CHARSXP. */
 static SEXP mizu_cond_message(SEXP cond, size_t share) {
   SEXP msg = R_NilValue;
   if (TYPEOF(cond) == VECSXP) {
@@ -473,7 +468,6 @@ SEXP mizu_condition_flatten(SEXP cond, size_t budget) {
     }
   }
 
-  /* dropped_fields, last priority: as many names in order as fit */
   R_xlen_t dfit = cond_fit_dropped(dropped, ndrop, spent, budget);
 
   SEXP flat = PROTECT(mizu_cond_build(msg, cond, names, mk, n,
@@ -481,9 +475,7 @@ SEXP mizu_condition_flatten(SEXP cond, size_t budget) {
                                       dropped, dfit, klass));
 
   /* the verification pass: the exact whole-condition size against the
-     budget. On overflow the terminal fallback — fallback message, no
-     call, no fields, dropped_fields retained — a handful of bytes that
-     fits wherever a classed condition fits at all. */
+     budget. */
   size_t total = mizu_codec_write(NULL, 0, flat);
   if (total == 0 || total > budget) {
     UNPROTECT(1);                /* flat */

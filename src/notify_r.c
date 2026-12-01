@@ -1,20 +1,11 @@
 /* The R half of the notify endpoints (R/promise.R's engine room): per
    armed handle one mizu_r_notify record bridging the core's persistent
-   pure-C watch and later's main-thread queue. The watch callback runs on
-   the core's listener thread and touches only atomics: a coalescing CAS,
-   a ref increment, and later's public execLaterNative2 (loaded once per
-   process exactly as nanonext's nano_load_later) scheduling the drain.
-   The drain runs on the main thread, where it may call R: it reads the
-   state env's .drain closure and evals it under R_UnwindProtect so the
-   scheduled-callback ref releases even on a longjmp (later itself
-   contains the escaping error — its native callbacks are unwind-protected).
-   The record's refs: 1 from create to handle teardown, +1 while armed
+   pure-C watch and later's main-thread queue. The record's refs: 1
+   from create to handle teardown, +1 while armed
    (state env preserved/released on the main thread only), +1 per
    scheduled callback (released by the drain). All decrements are
    main-thread (the unwatch synchronizes with any in-flight callback
-   first), so the count never races; the listener thread only increments.
-   A pool record also owns the submitter's waiter registry (below): the
-   enrolled async consumers, scanned in C per wake. */
+   first), so the count never races; the listener thread only increments. */
 
 #include <stdlib.h>
 #include <string.h>
@@ -118,8 +109,7 @@ static void mizu_r_notify_unref(mizu_r_notify *rec) {
     mizu_r_notify_free(rec);
 }
 
-/* Stop every live watch (before the death-listener teardown the watches
-   ride on). Records stay; their handles' teardown unrefs as usual. */
+/* Records stay; their handles' teardown unrefs as usual. */
 void mizu_notify_fini(void) {
   for (mizu_r_notify *rec = mizu_notify_registry; rec != NULL;
        rec = rec->next) {
@@ -365,17 +355,6 @@ SEXP mizu_chan_notify_disarm_call(SEXP xp) {
 
 // The pool waiter registry -------------------------------------------------------
 
-/* The submitter's enrolled async consumers (R/promise.R's pool state is
-   the env holding the .drain closure; everything else lives here). An
-   entry caches its task words, so the per-wake scan is a loop of atomic
-   state loads with no R allocation; the waiter envs ride a parallel
-   preserved VECSXP. Enrollment fuses the conflict check, the slot
-   announces, the endpoint arm, and the announce -> fence -> re-check
-   terminal probe into one call — and probes terminal FIRST, so a task
-   that already published never arms the endpoint. Settled entries leave
-   through the scan (announces withdrawn, the registry compacted); a
-   timeout leaves through remove. Main thread only. */
-
 static const uint64_t *ent_words(const ntfy_ent *e) {
   return e->words == NULL ? &e->w1 : e->words;
 }
@@ -392,8 +371,8 @@ static void ntfy_reg_free(mizu_r_notify *rec) {
   }
 }
 
-/* Room for one more entry: the only allocating step of an enrollment,
-   run ahead of the core-side state changes. */
+/* Room for one more entry: an allocating step of an enrollment, run
+   after the announces and ahead of the arm. */
 static void ntfy_reg_reserve(mizu_r_notify *rec) {
   if (rec->n < rec->cap) return;
   R_xlen_t cap = rec->cap == 0 ? 8 : rec->cap * 2;
@@ -465,7 +444,6 @@ static void ntfy_reg_drop(mizu_r_handle *h, R_xlen_t i) {
   SET_VECTOR_ELT(rec->ws, rec->n, R_NilValue);
 }
 
-/* The entry holding a task word, or -1. */
 static R_xlen_t ntfy_reg_find(const mizu_r_notify *rec, uint64_t word) {
   for (R_xlen_t i = 0; i < rec->n; i++) {
     const ntfy_ent *e = &rec->ents[i];
@@ -524,7 +502,6 @@ static R_xlen_t ntfy_reg_conflict(const mizu_r_notify *rec,
   return -1;
 }
 
-/* Unpack one task handle of pool handle h. */
 static uint64_t ntfy_task_word(SEXP xp, const mizu_r_handle *h) {
   if (TYPEOF(xp) != EXTPTRSXP || R_ExternalPtrTag(xp) != mizu_ntfy_task_tag)
     Rf_error("mizu: not a task handle");
@@ -731,7 +708,7 @@ static void ntfy_batch_clean(void *d, Rboolean jump) {
    `value` (a mizu_caught box on failure), so R settles without a collect
    of its own; a word the batch left live (the DIED take-back: the slot
    runs again) keeps its entry enrolled. Collective and map waiters settle
-   R-side as before — one gather per collection already. */
+   R-side — one gather per collection already. */
 SEXP mizu_pool_notify_scan(SEXP pool_xp, SEXP max_sexp) {
   mizu_r_handle *h = mizu_r_handle_peek(pool_xp, mizu_ntfy_pool_tag, "pool");
   mizu_r_notify *rec = h == NULL ? NULL : h->notify;
@@ -751,8 +728,6 @@ SEXP mizu_pool_notify_scan(SEXP pool_xp, SEXP max_sexp) {
     return Rf_allocVector(VECSXP, 0);
   }
   const R_xlen_t lim = max < rec->n ? max : rec->n;
-  /* the settled entries in registry order, capped at lim; the task
-     waiters among them collect in one batch below */
   R_xlen_t *sel = (R_xlen_t *) R_alloc(rec->n, sizeof(R_xlen_t));
   R_xlen_t nsel = 0, ntask = 0;
   for (R_xlen_t i = 0; i < rec->n && nsel < lim; i++) {

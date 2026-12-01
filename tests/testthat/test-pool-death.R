@@ -36,7 +36,6 @@ test_that("a worker killed mid-task fails exactly that task", {
   expect_match(conditionMessage(err), "worker died")
   expect_identical(err[["slot"]], claimant - 1L)
   expect_identical(err[["pid"]], d[["workers"]][["pid"]][claimant])
-  # the pool remains fully serviceable on the surviving worker
   t3 <- mizu_submit(p, "after the reap")
   expect_identical(mizu_collect(t3, timeout = 10), "after the reap")
   expect_true(mizu_pool_stop(p, timeout = 10))
@@ -75,7 +74,6 @@ test_that("a worker killed while parked frees its slot for respawn", {
   expect_true(wait_until(mizu_pool_info(p)[["parked"]] == 1L))
   kill_hard(mizu_pool_dump(p)[["workers"]][["pid"]][1L])
   expect_true(wait_until(mizu_pool_info(p)[["workers"]] == "free"))
-  # elastic respawn reclaims the reaped slot
   expect_identical(mizu_spawn_workers(p, 1L), 0L)
   t <- mizu_submit(p, "respawned")
   expect_identical(mizu_collect(t, timeout = 10), "respawned")
@@ -161,8 +159,6 @@ test_that("orphaned entries with spilled payloads drain without thief loss", {
   p <- mizu_pool(n_workers = 2L)
   d <- tfile()
   dir.create(d)
-  # the blocker holds the second worker on a file gate until the reap has
-  # run, so the nested pushes stay on the first's deque and orphan whole
   g <- tfile()
   blocker <- mizu_submit(
     p,
@@ -203,8 +199,6 @@ test_that("orphaned entries with spilled payloads drain without thief loss", {
   victim <- which(dm[["workers"]][["bottom"]] - dm[["workers"]][["top"]] == 3)
   kill_hard(dm[["workers"]][["pid"]][victim])
 
-  # the reap has run once the in-flight task fails; with the survivor still
-  # gated, the deque is REAPING with all three entries orphaned
   expect_true(wait_until(mizu_pool_info(p)[["tasks"]][["died"]] == 1L))
   file.create(g)
   # POSIX regions outlive their creator, so the drain executes the orphans;

@@ -1,10 +1,8 @@
-# Producer-side spill-region reuse: a handle recycles its own retired
-# SHM_RAW regions through a bounded per-handle free list instead of paying
-# region churn per payload. Surrender happens only at the protocol's
-# consumer-done release points — collect, result-slot reuse, the worker
-# keeper sweep — which the pool_pair harness makes deterministic. The
-# cross-process counter (mizu_pool_stats $submitters$spill_reuse) is the
-# observable; correctness of recycled bytes is asserted on the values.
+# Surrender happens only at the protocol's consumer-done release points —
+# collect, result-slot reuse, the worker keeper sweep — which the pool_pair
+# harness makes deterministic. The cross-process counter
+# (mizu_pool_stats $submitters$spill_reuse) is the observable; correctness
+# of recycled bytes is asserted on the values.
 
 # A payload that always takes the SHM_RAW spill tier: the compact-ALTREP
 # member fails the zero-copy layout oracle, so the object serializes in
@@ -24,12 +22,11 @@ test_that("collect surrenders the task region; an equal-size spill pops it", {
   expect_identical(mizu_collect(t1, 5), sum(v1[[1]]))
   expect_identical(reuse_of(p), 0) # cold list: t1 created fresh
 
-  # t1's collect released its region to the free list; t2 pops it
   v2 <- big_obj(100000)
   t2 <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v2)
   expect_identical(reuse_of(p), 1)
   pool_step(p)
-  expect_identical(mizu_collect(t2, 5), sum(v2[[1]])) # recycled bytes are v2's
+  expect_identical(mizu_collect(t2, 5), sum(v2[[1]]))
 
   # a smaller stream rides the same region: aux delimits it under the slack
   v3 <- big_obj(50000)
@@ -116,9 +113,8 @@ test_that("channel spill fallback recycles at the send-side reap", {
   # reaps first, so the same send pops it
   v2 <- big_obj(100000)
   mizu_send(p[["host"]], v2)
-  expect_identical(mizu_recv(p[["peer"]], 5), v2) # recycled bytes are v2's
+  expect_identical(mizu_recv(p[["peer"]], 5), v2)
   expect_identical(.Call(mizu:::mizu_channel_stat, p[["host"]])[["fl_hits"]], 1)
-  # a smaller stream rides the same region under its slack
   v3 <- big_obj(50000)
   mizu_send(p[["host"]], v3)
   expect_identical(mizu_recv(p[["peer"]], 5), v3)
@@ -179,7 +175,7 @@ test_that("a surrender past the free list's slot cap is destroyed in place", {
   # so no later submit pops an earlier surrender; the four of a class must
   # be outstanding together to slip past the result-slot share
   for (c in 2^(12:19)) {
-    v <- big_obj(as.integer(c * 0.7 / 8)) # ~70% of the class
+    v <- big_obj(as.integer(c * 0.7 / 8))
     ta <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
     tb <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
     tc <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)

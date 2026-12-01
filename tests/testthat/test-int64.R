@@ -1,10 +1,3 @@
-# int64 as a native wire type: a class-only integer64 vector (bit64's exact
-# layout, constructed without bit64) stages as bare int64 bytes on every raw
-# tier — the class rides the wire tag and is re-applied at receive. NA is
-# INT64_MIN both directions (documented sentinel). Attributed (names/dim)
-# integer64 keeps the codec tier. Cross-language coverage (numpy int64) is
-# in test-crosslang.R.
-
 # in-process map driver, as in test-map.R
 run_map <- function(p, x, f, dots = list(), ..., steps = 256L) {
   st <- mizu:::map_stage(p[["ctrl"]], x, f, dots, ...)

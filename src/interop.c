@@ -5,15 +5,10 @@
    has exactly one implementation. DESIGN.md's Interchange codec section
    is the byte authority.
 
-   The writer mirrors codec.c's two-pass contract:
-   mizu_interop_write(NULL, 0, x) returns the size, 0 = decline (the
-   decline record carries the path and reason for the send-time raise —
-   the writer runs on foreign handles only, where a decline is an
-   mizu_error_not_portable, never a fallback). The size pass validates
-   everything, so the write pass cannot decline; ALTREP values cross by
-   value (compact sequences are never expanded on the sender —
-   *_GET_REGION computes them in place), and strings cross as UTF-8
-   (ASCII and CE_UTF8 as-is, unmarked native after a validity check,
+   The size pass validates everything, so the write pass cannot decline;
+   ALTREP values cross by value (compact sequences are never expanded on
+   the sender — *_GET_REGION computes them in place), and strings cross as
+   UTF-8 (ASCII and CE_UTF8 as-is, unmarked native after a validity check,
    latin1 translated, CE_BYTES declined).
 
    The reader is a builder over the cursor: bounds, depth, UTF-8
@@ -42,14 +37,10 @@ static SEXP ix_date_class, ix_posixct_class, ix_posixlt_class,
 
 static int ix_int_is_seq1n(SEXP rn, R_xlen_t n);
 
-/* The UTF-8 rule single-sources through the core's mizu_ix_utf8_valid
-   (the byte-shape helper registry; the vendored mizu_ext.h inline). */
-
 /* The UTF-8 byte form of one CHARSXP, or a decline (CE_BYTES always;
    unmarked native when not valid UTF-8). latin1 translates through
    Rf_translateCharUTF8 (total for latin1; the translation cache lives on
-   the CHARSXP, so the returned pointer needs no protection). ASCII is
-   valid UTF-8 by construction. */
+   the CHARSXP, so the returned pointer needs no protection). */
 static const char *ix_char_utf8(SEXP cs, int *ok, int32_t *out_len) {
   *ok = 1;
 #if R_VERSION >= R_Version(4, 5, 0)
@@ -115,7 +106,6 @@ static int ix_is_int64(SEXP x) {
   return TYPEOF(x) == REALSXP && ix_class_is(x, mizu_view_int64_class);
 }
 
-/* The attribute count, both API forms. */
 static R_xlen_t ix_attr_count(SEXP x) {
 #if R_VERSION >= R_Version(4, 6, 0)
   SEXP attrs = PROTECT(R_getAttributes(x));
@@ -140,12 +130,10 @@ static SEXP ix_dict_get(SEXP dict, const char *key) {
   return R_NilValue;
 }
 
-/* A names vector qualifies as dict keys: non-NA, UTF-8-writable, unique
-   after translation. Uniqueness rides an open-addressed set keyed on each
-   element's translated UTF-8 form (ix_char_utf8's output — the bytes the
-   pairwise rule compared), so the one validity walk per element also
-   settles uniqueness; a stack set keeps small name lists
-   allocation-free. */
+/* Uniqueness rides an open-addressed set keyed on each element's
+   translated UTF-8 form (ix_char_utf8's output — the bytes the pairwise
+   rule compared), so the one validity walk per element also settles
+   uniqueness; a stack set keeps small name lists allocation-free. */
 int mizu_interop_names_ok(SEXP names) {
   const R_xlen_t n = XLENGTH(names);
   typedef struct { const char *p; uint32_t h; int32_t len; } ix_keyent;
@@ -184,12 +172,9 @@ int mizu_interop_names_ok(SEXP names) {
 
 /* The foreign MIZS gate's string walk: every element ASCII, CE_UTF8, or
    native that validates as UTF-8 — a latin1 vector takes the 'I' copy
-   (which translates it), a bytes-marked one declines there. R >= 4.5
-   reads the ASCII bit first: R clears every mark on pure-ASCII CHARSXPs
-   at creation, so the bit means unmarked native, and pure ASCII is
-   valid UTF-8 by construction. bytes, when non-NULL, takes the packed
-   byte total (NAs span nothing) so the caller's size gate rides the
-   same walk. */
+   (which translates it), a bytes-marked one declines there. bytes, when
+   non-NULL, takes the packed byte total (NAs span nothing) so the
+   caller's size gate rides the same walk. */
 int mizu_interop_strings_utf8(SEXP x, size_t *bytes) {
   const R_xlen_t n = XLENGTH(x);
   const SEXP *base = mizu_view_str_base(x);
@@ -224,7 +209,7 @@ int mizu_interop_strings_utf8(SEXP x, size_t *bytes) {
 /* One value is encodable: an attribute-free atomic or string vector, a
    class-only integer64, a plain list tree with dict-key-ok names, or a
    whitelisted shape (recursively — strictly smaller values, so the walk
-   terminates). The §3.5 layout blob's R-peer gate: an attribute set is
+   terminates). The layout blob's R-peer gate: an attribute set is
    encodable when its names pass the dict-key rules and every attribute
    value is encodable. ALTREP is admitted and crosses by value (the write
    copies through *_GET_REGION). */
@@ -269,9 +254,6 @@ static int ix_encodable(SEXP x, unsigned depth) {
 #endif
 }
 
-/* The capability bits a verdict needs (mizu.h): the zero-copy filters
-   key their admission on it, so a labeled shape never stages to a peer
-   that cannot read it (decline at send, never strip). */
 uint32_t ix_q_caps(int q) {
   switch (q) {
   case MIZU_IXQ_FACTOR:
@@ -529,8 +511,6 @@ static int ix_frame_col_ok(SEXP col) {
   return 1;
 }
 
-/* The frame shape's column half: one or more columns, each
-   ix_frame_col_ok, all of one length (*n_out). */
 static int ix_frame_cols_ok(SEXP x, R_xlen_t *n_out) {
   const R_xlen_t ncols = XLENGTH(x);
   if (ncols < 1) return 0;
@@ -591,7 +571,6 @@ static int ix_frame_rn_ok(SEXP rn, R_xlen_t n) {
   return ok;
 }
 
-/* The frame column names: unique, non-NA, UTF-8-writable. */
 static int ix_frame_names_ok(SEXP x) {
   SEXP names = PROTECT(Rf_getAttrib(x, R_NamesSymbol));
   const int ok = TYPEOF(names) == STRSXP && XLENGTH(names) == XLENGTH(x) &&
@@ -681,7 +660,7 @@ static int ix_qualify_frame_ext(SEXP x) {
 
 /* The one qualification chain (the attrs form the inline writer's
    foreign gate consumes — whitelisted required; MIZU_IXQ_ENCODABLE is
-   the §3.5 layout blob's R-peer answer): a (class, attribute set) pair
+   the layout blob's R-peer answer): a (class, attribute set) pair
    is a shape the foreign reader homes, or the attribute set is at least
    encodable. The six baseline verdicts keep their order (the frame
    column gates and the zero-copy filters enumerate them); the three
@@ -705,18 +684,12 @@ static int ix_qualify_full(SEXP x) {
    repeatedly — the zc gates, the 'I' writer's two passes, and the
    layout layer's size/write blob hooks — so verdicts ride an
    open-addressed pointer table stamped with the live generation. The
-   rule: a verdict is consulted only under a live generation whose
-   scope anchors the qualified trees — the stage hooks arm per
-   invocation (stage_r.c's guard; per element loop under an opted-in
-   batch verb), the off-hook writer entries arm unconditionally — and
-   every arm is eager, so a generation orphaned by a raise is replaced
-   before the next consultation. The mint never reissues a generation —
-   a disarmed 0 rearmed to 1 would let entries accumulate across stages
-   until the probe cycle closes — and IX_QC_MAX < IX_QC_CAP keeps a
-   full table of one generation impossible, so the probe always
-   terminates. A full table stops inserting (the stage computes fresh
-   past it — a wide frame's one expensive verdict, the root's, is still
-   cached); disarmed callers always compute fresh. */
+   mint never reissues a generation — a disarmed 0 rearmed to 1 would let
+   entries accumulate across stages until the probe cycle closes — and
+   IX_QC_MAX < IX_QC_CAP keeps a full table of one generation impossible,
+   so the probe always terminates. A full table stops inserting (the
+   stage computes fresh past it — a wide frame's one expensive verdict,
+   the root's, is still cached); disarmed callers always compute fresh. */
 #define IX_QC_CAP 256u
 #define IX_QC_MAX 192u
 static struct {
@@ -737,10 +710,6 @@ void mizu_interop_stage_disarm(void) {
   ix_qc_gen = 0;
 }
 
-/* The scope save/restore pair (stage_r.c's temp helpers, for arrow.c's
-   converted-temporary re-stages inside a batch verb): push arms a fresh
-   generation so the temporary's keys die with it; pop restores the
-   batch's. */
 void mizu_interop_stage_push(mizu_qc_scope *s) {
   s->gen = ix_qc_gen;
   s->n = ix_qc_n;
@@ -760,8 +729,6 @@ static size_t ix_armed_exit(size_t n) {
   return n;
 }
 
-/* The qualification behind the cache: a hit returns the verdict this
-   stage already computed for x; a miss runs the chain and inserts. */
 static int ix_qualify_cached(SEXP x) {
   uint32_t m = 0;
   if (ix_qc_gen != 0) {
@@ -806,7 +773,7 @@ typedef struct mizu_ixw_s {
   mizu_ix_decline *rec;  /* the send-time decline record, or NULL */
   char path[128];        /* the walk's current path (for the record) */
   size_t path_len;
-  /* the F1 refs state: with refs, a REF-qualifying view emits a 0x13
+  /* the refs state: with refs, a REF-qualifying view emits a 0x13
      leaf (the caps filter read off h's pool word, skipped when h is
      NULL); zc_node records the plan's SHM_VEC candidate (first encounter
      stages the stream's one checkout; a mid-write checkout failure sets
@@ -820,7 +787,7 @@ typedef struct mizu_ixw_s {
   size_t zc_size_hint;   /* zc_node's plan-recorded layout size, 0 re-probes */
   int zc_spent;
   int abandon;
-  /* the W2 plan record: non-NULL runs the walk in record mode — the
+  /* the plan record: non-NULL runs the walk in record mode — the
      optimistic write flips to count-only at the first SHM_VEC candidate,
      the first 16 candidates recording with their by-value subtree sizes
      (detection inside a recorded candidate's subtree suppressed, the
@@ -1007,7 +974,6 @@ static void ixw_strv_vec(mizu_ixw *w, SEXP x) {
   ixw_strv_elts(w, x);
 }
 
-/* A dict pair list (names + values), keys under the dict-key rules. */
 static void ixw_dict_pairs(mizu_ixw *w, SEXP names, SEXP values) {
   const R_xlen_t n = XLENGTH(values);
   for (R_xlen_t i = 0; i < n; i++) {
@@ -1214,10 +1180,9 @@ static R_xlen_t ix_pairs_sorted(SEXP x, const char **keys, int32_t *lens,
 /* The attribute dict for a whitelisted shape: pairs in the canonical
    stored order (the corpus's order — names, levels, dim, dimnames,
    class, units, row.names, tzone), each value an ordinary value. The
-   integer64 class rides the 0x0e value tag, so its dict skips the class
-   key. The extended frame's extras follow in UTF-8 byte order, each
-   value written under the opaque flag (an attributed one emits the
-   apply-as-is attr form, never the shape dispatch). */
+   extended frame's extras follow in UTF-8 byte order, each value written
+   under the opaque flag (an attributed one emits the apply-as-is attr
+   form, never the shape dispatch). */
 static void ixw_attr_dict(mizu_ixw *w, SEXP x, int q, int blob) {
   SEXP names_attr = PROTECT(Rf_getAttrib(x, R_NamesSymbol));
   SEXP klass = PROTECT(Rf_getAttrib(x, R_ClassSymbol));
@@ -1486,8 +1451,8 @@ static int ixw_diagnose(mizu_ixw *w, SEXP x) {
 static void ixw_attr(mizu_ixw *w, SEXP x, int q) {
   /* the ref gate never fires inside an attr shape: the whitelisted
      shapes are value-exact byte contracts (a frame's columns, a factor's
-     levels), and the F1 readers home no views there — a view in an
-     attribute crosses by value (GET_REGION) as before */
+     levels), and the readers home no views there — a view in an
+     attribute crosses by value (GET_REGION) */
   const int saved_refs = w->refs;
   w->refs = 0;
   if (q == MIZU_IXQ_NONE || q == MIZU_IXQ_ENCODABLE) {
@@ -1552,7 +1517,8 @@ static void ixw_attr(mizu_ixw *w, SEXP x, int q) {
     break;
   }
   default:
-    /* Date and POSIXct: the realv days / epoch seconds, then the dict */
+    /* Date, POSIXct and difftime: the realv days / epoch seconds /
+       duration, then the dict */
     ixw_atomic_put(w, MIZU_TYPE_REAL, x);
     ixw_attr_dict(w, x, q, 0);
     break;
@@ -1564,12 +1530,9 @@ static void ixw_attr(mizu_ixw *w, SEXP x, int q) {
 
 /* The plan's SHM_VEC candidate: one layout write into the stream's single
    spill checkout, the producer-loan retain, and the ref leaf carrying the
-   fresh region's name (F1's D1: the one tag serves both by-reference
-   cases). The size pass counts the conservative reservation — the fresh
-   region's name length is known only at the checkout, so the plan's fit
-   decision uses MIZU_IX_ZC_RESERVE and the actual write never exceeds it.
-   A checkout failure (a churn race) abandons: nothing is retained yet,
-   the caller re-runs with no_zc = 1. */
+   fresh region's name (the one tag serves both by-reference
+   cases). A checkout failure (a churn race) abandons: nothing is retained
+   yet, the caller re-runs with no_zc = 1. */
 static void ixw_zc_leaf(mizu_ixw *w, SEXP x) {
   if (w->dst == NULL) {
     w->total += MIZU_IX_ZC_RESERVE;
@@ -1605,11 +1568,11 @@ static void ixw_node(mizu_ixw *w, SEXP x) {
   R_CheckStack();
 
   if (w->refs && x != R_NilValue) {
-    /* the F1 ref gate: the plan's zc node first (first encounter only —
+    /* the ref gate: the plan's zc node first (first encounter only —
        one checkout per stream), then a re-referenceable view. A
        materialized vector view (data2 set — the copy may hold mutations)
        or a view whose layout the peer cannot wrap falls through to the
-       value write, the §4.2 filter behavior. */
+       value write, the filter behavior. */
     if (x == w->zc_node && !w->zc_spent && w->h != NULL && !w->no_zc) {
       w->zc_spent = 1;
       ixw_zc_leaf(w, x);
@@ -1646,7 +1609,7 @@ static void ixw_node(mizu_ixw *w, SEXP x) {
       }
       UNPROTECT(1);
     }
-    /* the W2 fold: the plan's candidate record lives in the walk itself
+    /* the plan's candidate record lives in the walk itself
        (the pre-scan's predicates are the gate's own, a REF-able view
        never a candidate — the branch above returned). A layout-eligible
        node records and walks by value for its subtree size, nested
@@ -1911,7 +1874,7 @@ static void ixw_value(mizu_ixw *w, SEXP x) {
 /* The two-pass entry: NULL dst sizes and qualifies (0 = decline, the
    record filled); a real dst writes behind the size pass's total. caps
    is the peer's capability word (the labeled shapes' send gate; this
-   build's own word on peer-less paths — the §3.5 blob, the test hook). */
+   build's own word on peer-less paths — the layout blob, the test hook). */
 size_t mizu_interop_write(unsigned char *dst, size_t limit, SEXP x,
                           mizu_ix_decline *rec, uint32_t caps) {
   mizu_interop_stage_arm();
@@ -1920,9 +1883,6 @@ size_t mizu_interop_write(unsigned char *dst, size_t limit, SEXP x,
   return n;
 }
 
-/* The in-hook form (payload.c's foreign stage): the caller's stage
-   scope owns the generation — a reseat would split the size and write
-   passes' shared verdicts. */
 size_t mizu_interop_write_scoped(unsigned char *dst, size_t limit, SEXP x,
                                  mizu_ix_decline *rec, uint32_t caps) {
   /* the value entry is the channel mode: refs off — a view nested in a
@@ -1942,7 +1902,7 @@ size_t mizu_interop_write_scoped(unsigned char *dst, size_t limit, SEXP x,
   return w.total;
 }
 
-// Task streams (Phase 4) ------------------------------------------------------
+// Task streams ----------------------------------------------------------------
 
 /* The spec shape: the constructor's and the submit veneer's contract —
    (code, kind, positional, named). */
@@ -2003,16 +1963,11 @@ static void ixw_task_fields(mizu_ixw *w, SEXP spec) {
   UNPROTECT(1);
 }
 
-/* The task writer (0x12): the header fields through the core emitters,
-   then the spec's fields. Refs on (F1): the ref gate emits 0x13 leaves
-   and the selected zc node stages the single checkout. A decline fills
-   the record and returns 0 — a foreign task with non-portable args can
-   never run, so there is no fallback. A mid-write checkout failure
-   returns SIZE_MAX — the caller re-runs with no_zc = 1, never a partial
-   stream (the core rolls an uncommitted checkout back at the next verb
-   entry). plan non-NULL runs the walk in record mode (W2): the
-   optimistic write counts past the first candidate, the candidates and
-   has_ref recorded for the caller's arithmetic selection. */
+/* A decline fills the record and returns 0 — a foreign task with
+   non-portable args can never run, so there is no fallback. A mid-write
+   checkout failure returns SIZE_MAX — the caller re-runs with no_zc = 1,
+   never a partial stream (the core rolls an uncommitted checkout back at
+   the next verb entry). */
 size_t mizu_interop_write_task(unsigned char *dst, size_t limit, SEXP spec,
                                uint32_t target, uint64_t ident,
                                mizu_ix_decline *rec, mizu_handle *h,
@@ -2027,8 +1982,6 @@ size_t mizu_interop_write_task(unsigned char *dst, size_t limit, SEXP spec,
   return n;
 }
 
-/* The in-hook form (payload.c's task stage): the caller's stage scope
-   owns the generation. */
 size_t mizu_interop_write_task_scoped(unsigned char *dst, size_t limit,
                                       SEXP spec, uint32_t target,
                                       uint64_t ident, mizu_ix_decline *rec,
@@ -2064,14 +2017,13 @@ size_t mizu_interop_write_task_scoped(unsigned char *dst, size_t limit,
   return w.total;
 }
 
-// Map descriptors and runner tasks (Phase 5) ---------------------------------------
+// Map descriptors and runner tasks --------------------------------------------
 
 /* The map descriptor's 'I' form: one complete stream, list[task, x | nil]
    — the f spec nested as a kind 0/1 task tag (target byte and submitter
    identity included, as the exec tasks'), then the list-x values as a
    bare 0x0c list (names stay submitter-side for assembly), or nil when x
-   rides the raw section. Two-pass like the task writer; a decline means a
-   non-portable constant or element, the record filled. */
+   rides the raw section. */
 size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
                                    SEXP spec, SEXP x, uint32_t target,
                                    uint64_t ident, mizu_ix_decline *rec) {
@@ -2087,7 +2039,7 @@ size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
   if (x != R_NilValue && TYPEOF(x) != VECSXP && !mizu_view_check(x))
     Rf_error("mizu: a malformed map descriptor x");
 
-  /* refs on (F1's D6): the descriptor shares the value grammar, so a
+  /* refs on: the descriptor shares the value grammar, so a
      view x crosses to foreign workers as a ref — the worker's map
      context holds the resolved view between morsels and the idle sweep
      releases it. No handle: no checkout (x rides its identifier) and no
@@ -2129,13 +2081,9 @@ size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
   return ix_armed_exit(w.total);
 }
 
-/* The kind-2 (runner) task stream: the header fields, then the region
-   name, the packed ordinal+generation i64 (ordinal the high 32 bits, the
-   morsel generation the low 32 — DESIGN.md's task kind registry), and the
-   seed as nil or the (seed, offset) i64v[2]. Bounded by the region name's
-   MIZU_NAME_MAX, so it always fits an entry's inline budget; the inputs
-   are the submit veneer's, already validated — the writer cannot
-   decline. */
+/* Bounded by the region name's MIZU_NAME_MAX, so it always fits an
+   entry's inline budget; the inputs are the submit veneer's, already
+   validated — the writer cannot decline. */
 size_t mizu_interop_write_runner(unsigned char *dst, size_t limit,
                                  SEXP name, double gen_field, SEXP seed,
                                  uint32_t target, uint64_t ident) {
@@ -2159,19 +2107,11 @@ size_t mizu_interop_write_runner(unsigned char *dst, size_t limit,
 
 // Err streams ----------------------------------------------------------------------
 
-/* The err tag (0x11) framer: a condition as the bounded top-level error
-   value (DESIGN.md's Interchange codec section). Bounded by truncation —
-   type past 128 bytes, message past half the inline budget (the task
-   flatten's share), detail past what remains, each cut at a UTF-8
-   boundary — so the frame fits the slot by construction and stamps INLINE
-   with the keeperless claim: the writer cannot fail. Two modes: a
-   mizu_error_remote keeps its origin fields (remote_type, message,
-   detail, index — a relay preserves the original type); any other
-   condition writes its most-specific class, its raw message field, and
-   its call as the detail text. Serves the peer shim's uncaught-error send
-   (the stage hook's pointer match) and Phase 4's ERR publish. */
+/* Bounded by truncation — type past 128 bytes, message past half the
+   inline budget (the task flatten's share), detail past what remains, each
+   cut at a UTF-8 boundary — so the frame fits the slot by construction and
+   stamps INLINE with the keeperless claim: the writer cannot fail. */
 
-/* One named element of a VECSXP condition, or R_NilValue. */
 static SEXP ix_cond_field(SEXP cond, const char *name) {
   if (TYPEOF(cond) != VECSXP) return R_NilValue;
   SEXP names = Rf_getAttrib(cond, R_NamesSymbol);
@@ -2234,8 +2174,6 @@ static int ix_err_index(SEXP cond, const char *name, uint64_t *out) {
    the stream size, always within inline_max (the budget guarantees it),
    so the caller stamps INLINE with the keeperless claim. NULL dst sizes
    only (the test hook's two-pass). */
-/* The off-hook arm (the foreign ERR publish, the veneer): unconditional
-   — an orphan is always replaced, never consulted. */
 size_t mizu_interop_write_err(unsigned char *dst, uint32_t inline_max,
                               SEXP cond) {
   mizu_interop_stage_arm();
@@ -2244,8 +2182,6 @@ size_t mizu_interop_write_err(unsigned char *dst, uint32_t inline_max,
   return n;
 }
 
-/* The in-hook form (the channel stage's condition send): the caller's
-   stage scope owns the generation. */
 size_t mizu_interop_write_err_scoped(unsigned char *dst,
                                      uint32_t inline_max, SEXP cond) {
   const char *type = "", *msg = "", *detail = "";
@@ -2304,7 +2240,7 @@ size_t mizu_interop_write_err_scoped(unsigned char *dst,
     }
     /* a map runner's per-element failure crosses with the in-flight
        element index (the runner's 1-based annotation; the wire is
-       0-based) — Phase 5's flags bit 0 */
+       0-based) — flags bit 0 */
     has_index = ix_err_index(cond, "mizu_map_index", &index);
   }
 
@@ -2680,10 +2616,6 @@ static SEXP ixr_attrs_validated(SEXP value, SEXP attrs) {
   ixr_stop_no_home(attrs);
 }
 
-/* The one (value, attrs) -> SEXP builder: validating mode for the inline
-   attr tag (the whitelisted shapes only — only foreign writers emit it);
-   apply-as-is mode for the §3.5 layout blob (an R reader homes any
-   attribute set). */
 SEXP mizu_interop_attrs_build(SEXP value, SEXP attrs, int validate) {
   if (!validate) {
     PROTECT(value);
@@ -2699,7 +2631,7 @@ SEXP mizu_interop_attrs_build(SEXP value, SEXP attrs, int validate) {
   return value;
 }
 
-// The layout attribute blob (§3.5: the view layer's embedder hooks) ------------------
+// The layout attribute blob (the view layer's embedder hooks) -----------------
 
 /* The attribute set as a plain named list — the blob's dict value for
    an arbitrary encodable set: R_getAttributes' named list on R >= 4.6,
@@ -2746,7 +2678,7 @@ static size_t ix_blob_dict_write(unsigned char *dst, size_t limit, SEXP x,
 
 /* The blob size hook: a complete 'I' stream whose value is the attribute
    dict, when the set is encodable — else a decline (0) and the view
-   layer's R_Serialize fallback. No peer knowledge: the §1.1 zero-copy
+   layer's R_Serialize fallback. No peer knowledge: the zero-copy
    filter keeps a peer without MIZU_CAP_ATTRS off the layouts, and an R
    reader homes any dict. */
 static size_t mizu_interop_attrs_blob_size(SEXP x) {
@@ -3044,7 +2976,7 @@ static SEXP ixr_value(mizu_ix *cur, int refs, int opaque) {
   }
 }
 
-// The task stream decode (Phase 4) ----------------------------------------------
+// The task stream decode ------------------------------------------------------
 
 /* The per-field shape checks are the core's mizu_ixt_* decode shim (the
    byte-shape helper registry — the texts record through the TLS slot, so
@@ -3085,10 +3017,10 @@ static SEXP ixt_resolve_name(const unsigned char *code, uint64_t len) {
    what the call needs — the name kind conses its LANGSXP directly as the
    cursor yields the arguments (the do.call shape); the source kind builds
    a closure over the named-argument frame — the parsed forms its body
-   (the trailing form's value is the result, the §4.0 convention), the
-   positional arguments riding its "..." so the source's ..N pronouns
-   resolve (a plain "..1" binding never does — the dots mechanism owns
-   those names) — and the element the first formal on the map path.
+   (the trailing form's value is the result), the positional arguments
+   riding its "..." so the source's ..N pronouns resolve (a plain "..1"
+   binding never does — the dots mechanism owns those names) — and the
+   element the first formal on the map path.
    Every value is stored the moment it is allocated (the mizu_codec_read
    discipline). No finishing check: the caller owns the stream boundary.
    Raises the informative shape errors; the exec hook contains them. */
@@ -3177,8 +3109,6 @@ static SEXP ixt_call(mizu_ix *cur, int kind, SEXP base, int map) {
   return out;
 }
 
-/* The exec-hook decode: the task stream's one value, then the cursor's
-   finishing check. */
 SEXP mizu_interop_exec_task(const unsigned char *buf, size_t len, SEXP base,
                             int *kind_out, uint64_t *ident_out) {
   mizu_ix cur;
@@ -3198,20 +3128,16 @@ SEXP mizu_interop_exec_task(const unsigned char *buf, size_t len, SEXP base,
   return out;
 }
 
-// The runner stream and map descriptor decodes (Phase 5) --------------------------
+// The runner stream and map descriptor decodes --------------------------------
 
-/* The kind-2 (runner) decode for the exec hook: region name, the packed
-   ordinal+generation i64, and the seed (nil, or the (seed, offset) i64
-   pair, returned as doubles). Returns list(name, gen_field, seed|NULL);
-   the R side unpacks and evals. The submitter identity returns through
-   ident_out as the call kinds' — the runner's result policy keys on
-   it. */
+/* The submitter identity returns through ident_out as the call kinds' —
+   the runner's result policy keys on it. */
 SEXP mizu_interop_exec_runner(const unsigned char *buf, size_t len,
                               uint64_t *ident_out) {
   mizu_ix cur;
   mizu_ix_item it, name, gen, seed;
   if (mizu_ixt_open(&cur, buf, len, &it, 2) != MIZU_OK) ixr_stop_tls();
-  *ident_out = it.u64[0];   /* out as the call kinds' */
+  *ident_out = it.u64[0];
   if (it.task_kind != 2)
     mizu_stop_interop("malformed runner stream: not a runner task");
   ixt_next(&cur, &name);
@@ -3256,10 +3182,8 @@ SEXP mizu_interop_exec_runner(const unsigned char *buf, size_t len,
    reader is the one other builder with a task case (DESIGN.md): the spec
    decodes through the exec decode's per-kind construction (no stash —
    the runner task's own identity rules the result policy), the list-x
-   through the generic builder. Returns list(kind, product, x|NULL):
-   name kind: the consed LANGSXP; source kind: list(exprs, env). base is
-   the frame parent for the source kind (the global environment — the
-   mizu_call() contract). */
+   through the generic builder. base is the frame parent for the source
+   kind (the global environment — the mizu_call() contract). */
 SEXP mizu_interop_read_map_desc(const unsigned char *buf, size_t len,
                                 SEXP base) {
   mizu_ix cur;
@@ -3293,9 +3217,6 @@ SEXP mizu_interop_read_map_desc(const unsigned char *buf, size_t len,
   return out;
 }
 
-/* The one stream read: refs as the mode requires; opaque marks the
-   §3.5 blob's stream (an attr dict — its extras build apply-as-is, the
-   mode the apply below runs anyway). */
 static SEXP ixr_read(const unsigned char *buf, size_t len, int refs,
                      int opaque) {
   mizu_ix cur;
@@ -3313,8 +3234,6 @@ SEXP mizu_interop_read_mode(const unsigned char *buf, size_t len, int refs) {
   return ixr_read(buf, len, refs, 0);
 }
 
-/* The channel mode entry: refs off — a 0x13 leaf raises the builder
-   decline. */
 SEXP mizu_interop_read(const unsigned char *buf, size_t len) {
   return ixr_read(buf, len, 0, 0);
 }
@@ -3533,12 +3452,10 @@ SEXP mizu_interop_read_task_call(SEXP bytes) {
   return out;
 }
 
-/* The foreign STR1: a top-level length-1 string crosses as today, but
+/* The foreign STR1: a top-level length-1 string crosses as STR1, but
    normalized to UTF-8 first — ASCII and CE_UTF8 as-is, native after the
    validity check, latin1 translated; a bytes-marked string declines
-   (aux always CE_UTF8: an R peer reading it back is identical()-clean).
-   Returns 1 when staged, 0 when not a length-1 string, and -1 on a
-   decline (the record filled). */
+   (aux always CE_UTF8: an R peer reading it back is identical()-clean). */
 int mizu_interop_str1_foreign(mizu_slot_hdr *hdr, unsigned char *payload,
                               uint32_t inline_max, SEXP x,
                               mizu_ix_decline *rec) {

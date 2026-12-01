@@ -1,9 +1,8 @@
-# Report-only benchmark: the cross-language map (Phase 5) — mizu_map with
+# Report-only benchmark: the cross-language map — mizu_map with
 # a mizu_call() spec over a Python worker pool, against the same-language
 # map and mirai_map, matched regime-for-regime with dev/bench/
 # mizu-mirai-bench.R's scenario 6. Prints each number as it lands and a
-# summary table at the end; asserts nothing. Exits with a message when
-# python3 with pymizu and NumPy is not on PATH.
+# summary table at the end; asserts nothing.
 #
 #   1. overhead regime   trivial f over 10k doubles, 4 workers: serial
 #                        lapply (the anchor), mirai_map (the

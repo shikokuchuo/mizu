@@ -24,12 +24,9 @@ static SEXP mizu_view_host_tag;   /* tag on host-only unlink extptrs (addr is mi
 static SEXP mizu_view_owned_tag;  /* tag on every view ALTREP data1 extptr; addr type dispatched via TYPEOF(x) */
 SEXP mizu_view_int64_class;       /* STRSXP(1) "integer64" — preserved at init */
 
-/* Embedder wire hooks (view.h): set once at embedder load, read on the
-   serialize / unserialize paths. */
 static mizu_view_emit_hook_fn mizu_view_emit_hook;
 static mizu_view_resolve_hook_fn mizu_view_resolve_hook;
 
-/* Embedder open hook (view.h): the consumer-mapping cache's miss branch. */
 static mizu_view_open_hook_fn mizu_view_open_hook;
 
 void mizu_view_set_wire_hooks(mizu_view_emit_hook_fn emit, mizu_view_resolve_hook_fn resolve) {
@@ -41,8 +38,6 @@ void mizu_view_set_open_hook(mizu_view_open_hook_fn hook) {
   mizu_view_open_hook = hook;
 }
 
-/* Embedder attribute-blob hooks (view.h): set once at embedder load as a
-   triple, consulted at every attribute-blob write and read. */
 static mizu_view_attrs_size_fn mizu_view_attrs_size_hook;
 static mizu_view_attrs_write_fn mizu_view_attrs_write_hook;
 static mizu_view_attrs_read_fn mizu_view_attrs_read_hook;
@@ -55,18 +50,14 @@ void mizu_view_set_attrs_hooks(mizu_view_attrs_size_fn size,
   mizu_view_attrs_read_hook = read;
 }
 
-/* Embedder attribute-blob parse hook (view.h): mizu_view_attrs_match's
-   decode of the embedder form to a comparable container. */
 static mizu_view_attrs_parse_fn mizu_view_attrs_parse_hook;
 
 void mizu_view_set_attrs_parse_hook(mizu_view_attrs_parse_fn parse) {
   mizu_view_attrs_parse_hook = parse;
 }
 
-/* The attr blob's size: the embedder's encoding when the hooks are set
-   and accept the set (a nonzero return), else R_Serialize. x is the
-   attributed object (the hook qualifies it); attrs its serialized-form
-   container (mizu_view_get_attrs_for_serialize's). */
+/* x is the attributed object (the hook qualifies it); attrs its
+   serialized-form container (mizu_view_get_attrs_for_serialize's). */
 static size_t mizu_view_attrs_size(SEXP x, SEXP attrs) {
   if (mizu_view_attrs_size_hook != NULL) {
     size_t n = mizu_view_attrs_size_hook(x);
@@ -75,10 +66,9 @@ static size_t mizu_view_attrs_size(SEXP x, SEXP attrs) {
   return mizu_view_serialize_count(attrs);
 }
 
-/* Writes the blob at dst; returns bytes written. The embedder's write
-   runs the same qualification as its size pass over the same object, so
-   the two agree; a zero return after a nonzero size is a bug, never a
-   fallback (the layout has already been sized). */
+/* The embedder's write runs the same qualification as its size pass over
+   the same object, so the two agree; a zero return after a nonzero size
+   is a bug, never a fallback (the layout has already been sized). */
 static size_t mizu_view_attrs_write(unsigned char *dst, SEXP x, SEXP attrs) {
   if (mizu_view_attrs_write_hook != NULL) {
     size_t n = mizu_view_attrs_write_hook(dst, x);
@@ -188,14 +178,9 @@ static void mizu_view_set_attrs_from(SEXP result, SEXP attrs) {
 #endif
 }
 
-/* The one site every attribute-blob read passes through, root and leaf
-   alike: the embedder's form (the hooks' encoding, dispatched on the
-   blob's first byte — 'I' is the interchange stream's magic) goes to the
-   read hook; anything else is R_Unserialize as before. An R reader homes
-   any attribute set, so the hook's apply is shape-free — a malformed
-   blob rejects in the corrupt-region house style from the cursor's own
-   errors. The return is the possibly-converted result: the hook may
-   substitute the value (a landing conversion), so callers reassign. */
+/* An R reader homes any attribute set, so the hook's apply is shape-free —
+   a malformed blob rejects in the corrupt-region house style from the
+   cursor's own errors. */
 SEXP mizu_view_restore_attrs(SEXP result, unsigned char *buf, size_t size) {
   if (size > 0 && buf[0] == MIZU_INTEROP_MAGIC &&
       mizu_view_attrs_read_hook != NULL)
@@ -218,10 +203,9 @@ static inline char *mizu_view_u32_to_dec(char *p, uint32_t v) {
 }
 
 /* Format "<name>" (len == 0) or "<name>[i1+1,i2+1,...]" (len > 0) into buf.
-   Caller passes 1-based-internal path (already -1 indices that the formatter
-   does not adjust); on entry path_internal[i] is 0-based and the formatter
-   adds 1 per element. Returns bytes written (excluding NUL), or -1 on
-   defensive truncation. */
+   On entry path_internal[i] is 0-based and the formatter adds 1 per
+   element. Returns bytes written (excluding NUL), or -1 on defensive
+   truncation. */
 static int mizu_view_format_path(char *buf, size_t buflen,
                             const char *name, size_t name_len,
                             const int32_t *path_internal, int len) {
@@ -519,8 +503,6 @@ static R_xlen_t mizu_view_complex_Get_region(SEXP x, R_xlen_t i, R_xlen_t n,
   return mizu_view_vec_region(x, i, n, buf);
 }
 
-/* keeper: SEXP kept alive via the extptr's protected slot (parent SHM).
-   release/release_arg: embedder once-hook (mizu_view_owned member). */
 SEXP mizu_view_vec_wrap(const void *data, R_xlen_t length, int sexptype,
                    SEXP keeper, mizu_view_release_fn release, void *release_arg) {
 
@@ -557,9 +539,7 @@ SEXP mizu_view_vec_wrap(const void *data, R_xlen_t length, int sexptype,
 
 // ALTREP uint64 view (the MIZU_CAP_MIZL_U64V landing) ------------------------
 
-/* A verbatim uint64 frame column (an INT64 leaf whose blob carries the
-   u64 marker) lands as this converting class: REALSXP, no class
-   attribute. The region's u64 lanes stay authoritative — the read-only
+/* The region's u64 lanes stay authoritative — the read-only
    Dataptr builds the converted doubles once into the data1 struct's
    cache (the warning fires at that first touch: there is no per-element
    path, so the first touch is the materialization), never data2, so the
@@ -726,9 +706,6 @@ SEXP mizu_view_u64_rewrap(SEXP x) {
 // ALTSTRING methods -----------------------------------------------------------
 
 /*
- * The string block (view.h, mizu_view_str_geometry): validity bitmap,
- * (n + 1) int64 offsets, n encoding bytes, then the packed string bytes.
- *
  * Layout:
  *   data1 = extptr (tag = mizu_view_owned_tag, addr = mizu_view_str *)
  *           protected value keeps the parent SHM extptr alive (shm_tag for
@@ -821,8 +798,7 @@ static SEXP mizu_view_string_Duplicate(SEXP x, Rboolean deep) {
    the block (the caller excludes any trailing attributes) — the sections
    ahead of the string bytes must fit within it, and the remainder is
    recorded as str_bytes to bound each offset span at Elt time. The two end
-   offsets are checked here, in O(1); every span is checked as it is read.
-   keeper: SEXP kept alive via the extptr's protected slot (parent SHM). */
+   offsets are checked here, in O(1); every span is checked as it is read. */
 SEXP mizu_view_str_wrap(const unsigned char *region_base, R_xlen_t n,
                    int64_t data_size, SEXP keeper,
                    mizu_view_release_fn release, void *release_arg) {
@@ -864,7 +840,6 @@ SEXP mizu_view_str_wrap(const unsigned char *region_base, R_xlen_t n,
 
 // Element extraction helper (shared by list Elt and open_path) ----------------
 
-/* The remote-leaf (tag 33) reader, defined next to the one resolve path. */
 static SEXP mizu_view_unwrap_remote(unsigned char *base, int64_t region_size,
                                     int32_t index, int s4,
                                     int64_t data_offset, int64_t data_size,
@@ -962,13 +937,18 @@ static SEXP mizu_view_unwrap_element(unsigned char *base, int64_t region_size,
  *   Bytes 16-23: int64_t  attrs_size
  *   Bytes 24-31: reserved (zero) — embedder cross-process state
  *   Bytes 32-35: uint32_t flags (bit 0: S4 object bit)
- *   Bytes 36-63: reserved (zero)
+ *   Bytes 36-39: reserved (zero)
+ *   Bytes 40-55: validity pair (int64_t offset, int64_t null count) — set
+ *                by a foreign write, else zero
+ *   Bytes 56-63: reserved (zero)
  *   Byte 64+:    element directory (32 bytes per element)
  *   Then the element data, each entry's data_offset 64-byte aligned: bare
- *   element bytes (an atomic leaf), a string block (a STRSXP leaf — view.h,
- *   mizu_view_str_geometry), a nested MIZL (a VECSXP) or an R_Serialize
- *   stream (sexptype 0); a leaf's attrs blob trails its data (the last
- *   attrs_size bytes of data_size).
+ *   element bytes (an atomic leaf, int64 as sexptype 32), a string block (a
+ *   STRSXP leaf — view.h, mizu_view_str_geometry), a nested MIZL (a VECSXP),
+ *   an R_Serialize stream (sexptype 0) or a view identifier (a remote leaf,
+ *   sexptype 33); a leaf's attrs blob trails its data (the last attrs_size
+ *   bytes of data_size — a remote leaf's attrs_size describes the
+ *   referenced column instead).
  */
 
 /* Validate a MIZL region and return a freshly allocated owned-tag extptr
@@ -1020,7 +1000,6 @@ static SEXP mizu_view_make_extptr(unsigned char *base, int64_t region_size,
   return ptr;
 }
 
-/* User-visible ALTLIST: validates header, allocates view, restores attrs. */
 SEXP mizu_view_list_wrap(unsigned char *base, int64_t region_size, int32_t index,
                     SEXP keeper, mizu_view_release_fn release, void *release_arg) {
 
@@ -1114,8 +1093,7 @@ static SEXP mizu_view_dispatch_by_magic(SEXP shm_ptr, const char *err_name);
 
 // SHM extptr finalizers ------------------------------------------------------
 
-/* Mapping finalizer (both sides): releases this side's mapping only.
-   The name (POSIX) / creator handle (Windows) is released independently
+/* The name (POSIX) / creator handle (Windows) is released independently
    by mizu_view_host_finalizer on the chained host_tag extptr — so a consumer
    keeps reading after the host is GC'd. */
 void mizu_view_shm_finalizer(SEXP ptr) {
@@ -1127,7 +1105,6 @@ void mizu_view_shm_finalizer(SEXP ptr) {
   }
 }
 
-/* Host-side finalizer: releases the SHM name/handle. */
 void mizu_view_host_finalizer(SEXP ptr) {
   mizu_shm *shm = (mizu_shm *) R_ExternalPtrAddr(ptr);
   if (shm != NULL) {
@@ -1262,8 +1239,7 @@ static SEXP mizu_view_open_consumer(const char *name) {
 
 // String write helper (shared by standalone and list paths) -------------------
 
-/* Writes the string block for x at dest (view.h documents the form).
-   Returns total bytes written (including alignment padding). Every
+/* Returns total bytes written (including alignment padding). Every
    section is written in full — validity starts all-present with NA bits
    cleared in the loop, offsets one running store per element (the
    geometry 64-byte aligns the section, so the cast is safe), encoding
@@ -1333,8 +1309,6 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
                                     mizu_view_sump *sp);
 static int mizu_view_na_present(int type, const void *src, uint64_t n);
 static size_t mizu_view_nested_write(unsigned char *base, SEXP x, int foreign);
-/* The remote-leaf (tag 33) writer's descriptor helpers, defined with the
-   resolve path. */
 static int mizu_view_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
                                     int64_t *attrs, int *na_free);
 
@@ -1349,13 +1323,9 @@ static int mizu_view_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
    bails out with return 0: an ALTREP node that is neither a view
    nor directly readable with no keeper chain (mizu_view_altrep_readable)
    would materialize through DATAPTR_RO at write or duplicate a wire
-   identity (a compact 1:1e8 becomes an 800 MB memcpy). R's S4 data-part
-   wrappers forward to their materialized data part and are accepted. The
-   foreign mode relaxes this: the foreign filter has already vetted the
-   tree, and the write copies any atomic ALTREP through *_GET_REGION. sp,
-   when non-NULL, supplies each STRSXP leaf's body size in place of the
-   leaf's own walk; a shortfall is a recording bug and rejects like a
-   veto. */
+   identity (a compact 1:1e8 becomes an 800 MB memcpy). The foreign mode
+   relaxes this: the foreign filter has already vetted the tree, and the
+   write copies any atomic ALTREP through *_GET_REGION. */
 static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
                                     mizu_view_sump *sp) {
 
@@ -1381,7 +1351,7 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
     if (mizu_view_refable(elt)) {
       SEXP id = PROTECT(mizu_view_remote_id(elt));
       if (id != R_NilValue) {
-        /* a remote leaf (F2.5): the identifier span, no local bytes — the
+        /* a remote leaf: the identifier span, no local bytes — the
            bitmap reserve is the local leaves', the table reserve any
            leaf's that may carry a claim */
         elt_size = (size_t) LENGTH(STRING_ELT(id, 0));
@@ -1442,16 +1412,15 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
   return total + valid_reserve;
 }
 
-/* Writes a complete MIZL region for VECSXP x starting at base. Returns
-   total bytes written (mizu_view_nested_size(x) exactly when foreign ==
-   0; at most it in the foreign staging mode, the difference the clean
-   leaves' unspent validity bytes). Blob sizes are read off the write
+/* Returns total bytes written (mizu_view_nested_size(x) exactly when
+   foreign == 0; at most it in the foreign staging mode, the difference the
+   clean leaves' unspent validity bytes). Blob sizes are read off the write
    itself — the blob hook's cursor return and mizu_view_write_strings'
    data-size return — so the counting pass that mizu_view_nested_size
    already ran is never repeated here. */
 static size_t mizu_view_nested_write(unsigned char *base, SEXP x, int foreign) {
 
-  R_CheckStack();   /* deep trees must raise here, not segfault below */
+  R_CheckStack();
   R_xlen_t n = XLENGTH(x);
   size_t cur = MIZU_VIEW_ALIGN64(MIZU_HEADER_SIZE + 32 * (size_t) n);
 
@@ -1473,7 +1442,7 @@ static size_t mizu_view_nested_write(unsigned char *base, SEXP x, int foreign) {
       int64_t rlength = 0, rattrs = 0;
       int rna_free = 0;
       if (id != R_NilValue) {
-        /* the remote leaf (F2.5): the identifier span and the referenced
+        /* the remote leaf: the identifier span and the referenced
            column's own length / attrs size as resolved; the emit hook
            marks the region REFHELD (the holder set widens). The size pass
            committed to the span when it counted the identifier, so a
@@ -1664,7 +1633,6 @@ static size_t mizu_view_nested_write(unsigned char *base, SEXP x, int foreign) {
   return cur;
 }
 
-/* Format a byte count as a human-readable size (1024-based). */
 static void mizu_view_format_bytes(size_t n, char *buf, size_t buflen) {
   static const char *unit[] = {"bytes", "KB", "MB", "GB", "TB", "PB"};
   if (n < 1024) {
@@ -1680,8 +1648,6 @@ static void mizu_view_format_bytes(size_t n, char *buf, size_t buflen) {
   snprintf(buf, buflen, "%.1f %s", v, unit[u]);
 }
 
-/* Raise an R error for an SHM creation failure, composing the requested size
-   with the category's summary and optional remediation hint. */
 static void mizu_view_shm_create_failed(int category, size_t requested) {
   char sizebuf[32];
   const char *summary, *hint;
@@ -1710,14 +1676,6 @@ static size_t mizh_size(SEXP x, int foreign) {
   return total;
 }
 
-/* MIZH write: header (reserved bytes zeroed) + bare data + attrs, then
-   the foreign staging mode's validity section — the bitmap built from
-   the just-written data, spent only when NAs are present (a clean vector
-   stamps known-NA-free); the returned total is the actual bytes used.
-   Header fields are written last, once the counted attr write reports
-   its size. An ALTREP with no readable pointer (a top-level ALTREP
-   atomic admitted on a foreign handle, zc.c's baseline) copies through
-   *_GET_REGION — never expanded on the sender. */
 /* The validity section's cheap gate: any NA at all (early exit). Most
    vectors are NA-free — the bitmap build's per-element read-modify-write
    then collapses to the {0, -1} stamp, and the gate is a plain read scan
@@ -1760,6 +1718,14 @@ static int mizu_view_na_present(int type, const void *src, uint64_t n) {
   }
 }
 
+/* MIZH write: header (reserved bytes zeroed) + bare data + attrs, then
+   the foreign staging mode's validity section — the bitmap built from
+   the just-written data, spent only when NAs are present (a clean vector
+   stamps known-NA-free); the returned total is the actual bytes used.
+   Header fields are written last, once the counted attr write reports
+   its size. An ALTREP with no readable pointer (a top-level ALTREP
+   atomic admitted on a foreign handle, zc.c's baseline) copies through
+   *_GET_REGION — never expanded on the sender. */
 static size_t mizh_write(unsigned char *base, SEXP x, int foreign) {
 
   int int64 = mizu_view_is_int64_any(x);
@@ -1840,7 +1806,6 @@ static size_t mizh_write(unsigned char *base, SEXP x, int foreign) {
  *                the attrs blob at 64 + str_size
  */
 
-/* MIZS layout size: 64-byte header + string block + attrs. */
 static size_t mizs_size(SEXP x) {
   SEXP attrs = PROTECT(mizu_view_get_attrs_for_serialize(x));
   size_t attrs_size = (attrs != R_NilValue) ? mizu_view_attrs_size(x, attrs) : 0;
@@ -1848,8 +1813,7 @@ static size_t mizs_size(SEXP x) {
   return MIZU_HEADER_SIZE + mizu_view_string_data_size(x) + attrs_size;
 }
 
-/* MIZS write: header (reserved bytes zeroed) + string block + attrs. The
-   block write reports its exact size, so no separate sizing walk;
+/* The block write reports its exact size, so no separate sizing walk;
    header fields are written last, once both sizes are known. The string
    block carries its own validity bitmap — no header section. */
 static void mizs_write(unsigned char *base, SEXP x, int foreign) {
@@ -1919,10 +1883,6 @@ size_t mizu_view_layout_size(SEXP x, int foreign) {
   return mizu_view_layout_size_impl(x, &ok, foreign, NULL);
 }
 
-/* The presized variant (view.h): the string leaves' body sums arrive
-   pre-measured in pre-order. A count mismatch — shortfall inside the
-   walk or a leftover here — is a recording bug: 0, as a veto returns, so
-   the caller's mizu_view_layout_size fallback covers both. */
 size_t mizu_view_layout_size_sums(SEXP x, int foreign, const size_t *sums,
                                   size_t nsums) {
   int ok = 1;
@@ -1955,11 +1915,6 @@ size_t mizu_view_layout_write(unsigned char *base, SEXP x, int foreign) {
   return mizh_write(base, x, foreign);
 }
 
-/* Unified entry point: existing views return unchanged (idempotent);
-   layoutable types size, allocate, and write through the shared layout
-   dispatchers; a 0 size means pass-through. A LISTSXP root is coerced once
-   per dispatcher — pairlist roots are rare enough to pay that for a single
-   dispatch. */
 /* The layout write can raise (a remote leaf's descriptor, the attrs
    hook): the fresh region owns no finalizer yet, so the write rides an
    unwind cleanup that closes and unlinks it. */
@@ -1979,6 +1934,11 @@ static void mizu_view_write_cleanup(void *data, Rboolean jump) {
   }
 }
 
+/* Unified entry point: existing views return unchanged (idempotent);
+   layoutable types size, allocate, and write through the shared layout
+   dispatchers; a 0 size means pass-through. A LISTSXP root is coerced once
+   per dispatcher — pairlist roots are rare enough to pay that for a single
+   dispatch. */
 SEXP mizu_view_create(SEXP x) {
   if (mizu_view_check(x)) return x;
 
@@ -2056,8 +2016,6 @@ static SEXP mizu_view_open_string(SEXP shm_ptr) {
   memcpy(&n, base + 8, 8);
   memcpy(&str_data_size, base + 16, 8);
 
-  /* Validate the header against the mapped size before any data access:
-     the string data and trailing attributes must fit within the region. */
   int64_t region_size = (int64_t) shm->size;
   if (region_size < MIZU_HEADER_SIZE || n < 0 || str_data_size < 0 ||
       attrs_size < 0 ||
@@ -2078,9 +2036,7 @@ static SEXP mizu_view_open_string(SEXP shm_ptr) {
   return result;
 }
 
-/* Dispatch on magic bytes and wrap in the appropriate ALTREP class.
-   On unknown magic, errors — GC cleans up shm_ptr's finalizer after longjmp.
-   err_name is used in the error message ("" if caller has no name to report). */
+/* On unknown magic, errors — GC cleans up shm_ptr's finalizer after longjmp. */
 static SEXP mizu_view_dispatch_by_magic(SEXP shm_ptr, const char *err_name) {
   mizu_shm *shm = (mizu_shm *) R_ExternalPtrAddr(shm_ptr);
   unsigned char *base = (unsigned char *) shm->addr;
@@ -2093,8 +2049,7 @@ static SEXP mizu_view_dispatch_by_magic(SEXP shm_ptr, const char *err_name) {
            err_name != NULL ? err_name : "");
 }
 
-/* Open SHM by name, inspect magic, dispatch to appropriate wrapper.
-   Malformed input (wrong type/length, NA, or not a recognized SHM identifier)
+/* Malformed input (wrong type/length, NA, or not a recognized SHM identifier)
    returns NULL silently. A well-formed identifier that fails to open or
    has unexpected magic bytes errors with a specific message. Accepts both
    bare prefix form (root) and bracketed path form (sub-object). */
@@ -2108,7 +2063,6 @@ SEXP mizu_view_shm_open_and_wrap(SEXP name) {
   return mizu_view_resolve_id(CHAR(nm_sxp), R_NilValue);
 }
 
-/* C-level view check: ALTREP with a mizu_view_owned-tagged data1. */
 int mizu_view_check(SEXP x) {
   if (!ALTREP(x)) return 0;
   SEXP d1 = R_altrep_data1(x);
@@ -2168,7 +2122,6 @@ static void mizu_view_aparse_cleanup(void *data, Rboolean jump) {
   if (jump) ((mizu_view_aparse *) data)->jumped = 1;
 }
 
-/* A named-list attribute set's key lookup. */
 static int mizu_view_attrs_list_has(SEXP attrs_list, const char *key) {
   if (TYPEOF(attrs_list) != VECSXP) return 0;
   SEXP names = Rf_getAttrib(attrs_list, R_NamesSymbol);
@@ -2208,13 +2161,10 @@ static SEXP mizu_view_attrs_resolve_form(SEXP reg, int int64_tag) {
   return out;
 }
 
-/* view.h's REF-gate divergence check. The walk mirrors the resolve
-   geometry (mizu_view_open_vector/string/list, the open_elem tail):
-   root headers for a bare name, the terminal directory entry for a
-   path, a nested list's attrs inside its child MIZL. Only a CONFIRMED
-   divergence declines: a corrupt or rewritten region keeps the REF
-   (the resolve re-validates and raises there, as it did without the
-   gate), and an unparseable blob does likewise. */
+/* The walk mirrors the resolve geometry (mizu_view_open_vector/string/list,
+   the mizu_view_unwrap_element tail): root headers for a bare name, the
+   terminal directory entry for a path, a nested list's attrs inside its
+   child MIZL. */
 int mizu_view_attrs_match(SEXP x, SEXP id) {
   char name[MIZU_NAME_MAX];
   int32_t path[MIZU_VIEW_MAX_PATH];
@@ -2329,7 +2279,6 @@ SEXP mizu_view_is_shared(SEXP x) {
   return Rf_ScalarLogical(mizu_view_check(x));
 }
 
-/* Recover the leaf's per-element index from the ALTREP type. */
 static inline int32_t mizu_view_index_of(SEXP x) {
   void *addr = R_ExternalPtrAddr(R_altrep_data1(x));
   switch (TYPEOF(x)) {
@@ -2339,11 +2288,6 @@ static inline int32_t mizu_view_index_of(SEXP x) {
   }
 }
 
-/* The region mapping a view's keeper chain anchors at — the shm_tag
-   terminus. Borrowed (the view pins it); NULL on a malformed chain or a
-   finalized mapping. Callers gate on mizu_view_check: the chain and the
-   identifier are the same truth, so addr/size match the parsed
-   identifier's region. */
 mizu_shm *mizu_view_chain_shm(SEXP x) {
   if (!ALTREP(x)) return NULL;
   SEXP d1 = R_altrep_data1(x);
@@ -2386,11 +2330,8 @@ SEXP mizu_view_remote_id(SEXP x) {
   return id;
 }
 
-/* Reap shared memory regions orphaned by a dead creating process. Returns
-   the character vector of region names actually removed, or R_NilValue if
-   nothing was removed — including on platforms that cannot enumerate the SHM
-   namespace (macOS, Windows). Only names matching the region name grammar
-   are ever unlinked, so unrelated names are silently ignored. */
+/* Only names matching the region name grammar are ever unlinked, so
+   unrelated names are silently ignored. */
 SEXP mizu_view_prune(void) {
   int n = 0;
   char **list = mizu_shm_reap(&n);
@@ -2407,7 +2348,7 @@ SEXP mizu_view_prune(void) {
 
 // ALTREP serialization hooks --------------------------------------------------
 
-/* All three Serialized_state methods emit the same string form as
+/* All four Serialized_state methods emit the same string form as
    mizu_view_shm_name (the .Call): bare prefix for root standalones, prefix +
    bracketed 1-based path for sub-objects. mizu_view_format_chain is the single
    source of truth shared with mizu_view_shm_name. On overflow / malformed
@@ -2417,7 +2358,7 @@ SEXP mizu_view_prune(void) {
 
 static SEXP mizu_view_vec_Serialized_state(SEXP x) {
   SEXP data2 = R_altrep_data2(x);
-  if (data2 != R_NilValue) return data2;  /* COW-materialized copy */
+  if (data2 != R_NilValue) return data2;
 
   SEXP data1 = R_altrep_data1(x);
   mizu_view_vec *v = (mizu_view_vec *) R_ExternalPtrAddr(data1);
@@ -2429,7 +2370,6 @@ static SEXP mizu_view_vec_Serialized_state(SEXP x) {
     return Rf_mkString(buf);
   }
 
-  /* Overflow / malformed chain: materialize. */
   R_xlen_t n = v->length;
   int type = TYPEOF(x);
   SEXP mat = PROTECT(Rf_allocVector(type, n));
@@ -2464,7 +2404,6 @@ static SEXP mizu_view_string_Serialized_state(SEXP x) {
     return Rf_mkString(buf);
   }
 
-  /* Overflow / malformed chain: materialize. */
   R_xlen_t n = s->length;
   SEXP mat = PROTECT(Rf_allocVector(STRSXP, n));
   for (R_xlen_t i = 0; i < n; i++)
@@ -2489,7 +2428,6 @@ static SEXP mizu_view_list_Serialized_state(SEXP x) {
     return Rf_mkString(buf);
   }
 
-  /* Overflow / malformed chain: materialize. */
   R_xlen_t n = view->n_elements;
   SEXP mat = PROTECT(Rf_allocVector(VECSXP, n));
   for (R_xlen_t i = 0; i < n; i++)
@@ -2499,8 +2437,7 @@ static SEXP mizu_view_list_Serialized_state(SEXP x) {
   return mat;
 }
 
-/* Walk a path over an already-open region, returning the leaf element.
-   path has length >= 1. Intermediate steps must be VECSXP children
+/* path has length >= 1. Intermediate steps must be VECSXP children
    (nested MIZL regions); the final step is the leaf. keeper anchors the
    chain (the caller's region wrap — shm_ptr below, or an embedder's). */
 SEXP mizu_view_walk_path(unsigned char *base, int64_t region_size,
@@ -2560,15 +2497,6 @@ SEXP mizu_view_walk_path(unsigned char *base, int64_t region_size,
   return result;
 }
 
-/* The one resolve path behind every identifier resolve: parse, open (the
-   process-global consumer cache, the embedder open hook on a miss), wrap
-   the root or walk the path, fire the resolve hook. keeper (R_NilValue
-   on every current caller) replaces the cached mapping wrap as the
-   view's chain anchor when given — the caller's own composition, which
-   must then keep the mapping alive (the default anchor pins it through
-   the cache). Returns R_NilValue on a malformed identifier (the caller
-   shapes the error); a well-formed identifier whose region is gone
-   errors in the open. */
 SEXP mizu_view_resolve_id(const char *id, SEXP keeper) {
   char shm_name[MIZU_NAME_MAX];
   int32_t path[MIZU_VIEW_MAX_PATH];
@@ -2621,16 +2549,9 @@ static void mizu_view_root_descriptor(const unsigned char *base,
   }
 }
 
-/* The terminal directory entry of a path over an open region, and the MIZL
-   base containing it: every hop re-validated (a VEC entry with attrs_size 0,
-   each span bounding the next read — a tag-33 hop fails the VEC check, so a
-   resolved chain's flattened path never meets one), the terminal read
-   through mizu_mizl_elem. The re-validation is the resolve-side discipline:
-   the walk that produced a view ran over the same pages, but a re-sent view
-   resolves against the region as it is now — a peer may have rewritten a
-   directory entry since. 0 on success, -1 on any rejection; non-raising, so
-   the callers shape the error — the descriptor's corrupt-or-newer raise, an
-   embedder's decline. */
+/* The re-validation is the resolve-side discipline: the walk that produced
+   a view ran over the same pages, but a re-sent view resolves against the
+   region as it is now — a peer may have rewritten a directory entry since. */
 int mizu_view_path_entry(const unsigned char *base, int64_t region_size,
                          const int32_t *path, int path_len,
                          const unsigned char **leaf_base,
@@ -2673,11 +2594,10 @@ static void mizu_view_path_descriptor(unsigned char *base, int64_t region_size,
     (mizu_type_elt_size(tag) != 0 || tag == MIZU_VIEW_TAG_REF);
 }
 
-/* A REF-able view's referenced-leaf descriptor for the remote-leaf write
-   (F2.5): the view's identifier resolved against its own region — the
+/* A REF-able view's referenced-leaf descriptor for the remote-leaf write:
+   the view's identifier resolved against its own region — the
    chain terminus's MIZH/MIZS/MIZL header for a bare name, the terminal
-   directory entry for a path. -1 when the identifier or the terminus is
-   broken (the caller's copy path takes the element). */
+   directory entry for a path. */
 static int mizu_view_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
                                     int64_t *attrs, int *na_free) {
   char shm_name[MIZU_NAME_MAX];
@@ -2697,10 +2617,7 @@ static int mizu_view_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
   return 0;
 }
 
-/* The remote-leaf reader: the column lives in another region and crosses
-   by reference — the entry's span is the identifier, and its length /
-   attrs_size / validity claim describe the referenced column as resolved.
-   Resolves through the one path (parse, the consumer-mapping cache, magic
+/* Resolves through the one path (parse, the consumer-mapping cache, magic
    dispatch or the path walk), validates the claims against the resolved
    leaf, and only then fires the resolve hook (the counted add — a decline
    holds no transient count). The resolved view chains to the
@@ -2782,13 +2699,6 @@ static SEXP mizu_view_unwrap_remote(unsigned char *base, int64_t region_size,
   return result;
 }
 
-/* Fire a view's armed release record now, ahead of the GC: the
-   once-only discipline (a no-op when the view is not a view, unarmed, or
-   already fired — a COW-materialized view fired at materialization). The
-   deterministic-release paths (the F1 worker's argument-loan release)
-   call it only on views provably dead to the R side from here — the
-   release subs the region's count while the pages stay mapped, so a live
-   reader of the same pages must hold its own count. */
 void mizu_view_release_now(SEXP x) {
   if (!mizu_view_check(x)) return;
   mizu_view_owned *o = (mizu_view_owned *) R_ExternalPtrAddr(R_altrep_data1(x));
@@ -2797,14 +2707,9 @@ void mizu_view_release_now(SEXP x) {
 
 // Remote-leaf directory walk ----------------------------------------------------
 
-/* Report every tag-33 identifier span in an MIZL tree to fn, once per
-   occurrence (dedupe is the caller's). The lazy element reader counts a
-   remote leaf's region only at first access — after the consumer-done
-   signal — so an embedder that wants the referenced regions held from the
-   wrap walks here and loans them itself. Iterates with an explicit stack
-   (nesting depth is region-bounded, not call-bounded) and validates every
-   header and span it reads, mirroring the lazy readers' corrupt-or-newer
-   rejections. */
+/* Iterates with an explicit stack (nesting depth is region-bounded, not
+   call-bounded) and validates every header and span it reads, mirroring
+   the lazy readers' corrupt-or-newer rejections. */
 void mizu_view_mizl_remote_walk(unsigned char *base, int64_t region_size,
                                 mizu_view_remote_fn fn, void *ctx) {
   struct walk_frame { unsigned char *base; int64_t size; };
@@ -2903,9 +2808,6 @@ static SEXP mizu_view_string_Unserialize(SEXP class_info, SEXP state) {
 typedef R_altrep_class_t (*mizu_view_make_class_fn)(const char *, const char *,
                                                DllInfo *);
 
-/* Register one of the 5 atomic ALTREP vector classes, all sharing the same
-   method set (mizu_view_vec_*); the per-type Elt / Get_region pair joins at
-   the call sites below. */
 static R_altrep_class_t mizu_view_register_vec_class(mizu_view_make_class_fn make,
                                                 const char *name,
                                                 DllInfo *dll) {
@@ -2929,13 +2831,8 @@ void mizu_view_altrep_init(DllInfo *dll, SEXP cache_wraps) {
   mizu_view_int64_class = Rf_mkString("integer64");
   R_PreserveObject(mizu_view_int64_class);
 
-  /* the consumer-mapping cache's wraps vector, borrowed: the embedder roots
-     a fresh NIL-filled VECSXP(MIZU_VIEW_CACHE_MAX) for the session (mizu:
-     the precious root, MIZU_PRIV_VIEW_WRAPS; a name_len of 0 marks an empty
-     slot) */
   mizu_view_cache_wraps = cache_wraps;
 
-  /* ALTLIST class */
   mizu_view_list_class = R_make_altlist_class("mizu_list", "mizu", dll);
   R_set_altrep_Length_method(mizu_view_list_class, mizu_view_list_Length);
   R_set_altrep_Duplicate_method(mizu_view_list_class, mizu_view_list_Duplicate);
@@ -2947,7 +2844,6 @@ void mizu_view_altrep_init(DllInfo *dll, SEXP cache_wraps) {
                                        mizu_view_list_Serialized_state);
   R_set_altrep_Unserialize_method(mizu_view_list_class, mizu_view_Unserialize);
 
-  /* ALTREP atomic vector classes (all share the same mizu_view_vec_* methods) */
   mizu_view_real_class    = mizu_view_register_vec_class(R_make_altreal_class,
                                                "mizu_real",    dll);
   R_set_altreal_Elt_method(mizu_view_real_class, mizu_view_real_Elt);
@@ -2974,7 +2870,6 @@ void mizu_view_altrep_init(DllInfo *dll, SEXP cache_wraps) {
   R_set_altcomplex_Get_region_method(mizu_view_complex_class,
                                      mizu_view_complex_Get_region);
 
-  /* the converting uint64 class (the MIZU_CAP_MIZL_U64V landing) */
   mizu_view_u64_class = R_make_altreal_class("mizu_u64", "mizu", dll);
   R_set_altrep_Length_method(mizu_view_u64_class, mizu_view_u64_Length);
   R_set_altvec_Dataptr_method(mizu_view_u64_class, mizu_view_u64_Dataptr);
@@ -2988,7 +2883,6 @@ void mizu_view_altrep_init(DllInfo *dll, SEXP cache_wraps) {
   R_set_altrep_Unserialize_method(mizu_view_u64_class,
                                   mizu_view_Unserialize);
 
-  /* ALTSTRING class */
   mizu_view_string_class = R_make_altstring_class("mizu_string", "mizu", dll);
   R_set_altrep_Length_method(mizu_view_string_class, mizu_view_string_Length);
   R_set_altrep_Duplicate_method(mizu_view_string_class, mizu_view_string_Duplicate);

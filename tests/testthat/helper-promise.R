@@ -1,4 +1,3 @@
-# Async-test plumbing: the later/promises guard and the event-loop pump.
 skip_if_no_promises <- function() {
   testthat::skip_on_cran() # a listener thread and wall-clock timers
   testthat::skip_if_not_installed("later")
@@ -44,14 +43,13 @@ pump_progress <- function(count, done, stall = 60) {
   }
 }
 
-# The promise form: count the settled observers.
 pump_settled <- function(obs, stall = 60) {
   pump_progress(function() sum(vapply(obs, settled, TRUE)), length(obs), stall)
 }
 
 # A settling observer for one promise: value/error fields set from its
 # then callbacks; id field for FIFO-order assertions. The callbacks are
-# created in an empty-parented frame: devtools::test sources helpers into
+# created in a base-parented frame: devtools::test sources helpers into
 # the package env, and a callback whose chain reaches package:mizu makes
 # R_Serialize warn ("may not be available when loading") when a map
 # descriptor carries a captured promise — the wire itself is unaffected.

@@ -477,14 +477,10 @@ ix_parse <- function(text) {
   v
 }
 
-# The corpus-facing helpers: read / write through the C hooks.
-
 ix_read <- function(hex) {
   .Call(mizu:::mizu_interop_read_call, ix_hex_to_raw(hex))
 }
 
-# Raw err-frame forms: byte-level writes/reads under ix_write_err / ix_read,
-# and the write -> read round-trip to the condition's value form
 ix_write_err_raw <- function(x, budget = 240L) {
   .Call(mizu:::mizu_interop_write_err_call, x, budget)
 }

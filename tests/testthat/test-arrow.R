@@ -14,7 +14,7 @@ test_that("arrow staging works after a map collect caches the namespace", {
 })
 
 test_that("a frame stages as one region past the gate, views at receive", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -68,7 +68,7 @@ test_that("the Arrow send path errors plainly without nanoarrow", {
 })
 
 test_that("the mapped families round-trip with NAs", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -78,7 +78,7 @@ test_that("the mapped families round-trip with NAs", {
 })
 
 test_that("a small table crosses below the gate, claiming no region", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   df <- data.frame(a = 1:3, b = c("x", "y", NA))
   p <- channel_pair()
@@ -97,7 +97,7 @@ test_that("a small table crosses below the gate, claiming no region", {
 })
 
 test_that("a below-gate frame round-trips per column kind", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("bit64")
   p <- channel_pair()
@@ -117,7 +117,7 @@ test_that("a below-gate frame round-trips per column kind", {
 })
 
 test_that("a below-gate frame claims keeperless inline", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -130,7 +130,7 @@ test_that("a below-gate frame claims keeperless inline", {
 })
 
 test_that("a below-gate frame crosses the arena and spill tiers", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -145,7 +145,7 @@ test_that("a below-gate frame crosses the arena and spill tiers", {
 })
 
 test_that("a non-struct nanoarrow_array arrives as a vector", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -159,7 +159,7 @@ test_that("a non-struct nanoarrow_array arrives as a vector", {
 })
 
 test_that("non-struct nanoarrow payloads re-enter inside a send batch", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -179,7 +179,7 @@ test_that("non-struct nanoarrow payloads re-enter inside a send batch", {
 })
 
 test_that("a bare integer64 array keeps its class", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("bit64")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -194,7 +194,7 @@ test_that("a bare integer64 array keeps its class", {
 })
 
 test_that("an ordered dictionary array keeps its class", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -204,7 +204,7 @@ test_that("an ordered dictionary array keeps its class", {
 })
 
 test_that("a zero-row table arrives empty", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   z <- data.frame(
     f = factor(character(0), levels = c("a", "b")),
@@ -225,7 +225,7 @@ test_that("a zero-row table arrives empty", {
 })
 
 test_that("NaN stays NaN across the frame", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -237,7 +237,7 @@ test_that("NaN stays NaN across the frame", {
 })
 
 test_that("the conversion counts warn at send", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   uv <- bit64::as.integer64(rep(1, 6000))
   uv[2] <- bit64::as.integer64("9223372036854775807")
@@ -252,8 +252,7 @@ test_that("the conversion counts warn at send", {
   expect_match(ws, "beyond ...2\\^53 convert to NA", all = FALSE)
   expect_identical(as.numeric(out$u)[1:3], c(1, NA_real_, 1))
   # held views pin their spill regions: release each received frame before
-  # the next send or the churn signal (Linux only) drops staging to the
-  # copy tiers
+  # the next send
   rm(out)
   invisible(gc())
   # an older-version peer (bits 0-5) gets the conversion: exact integer64
@@ -308,7 +307,7 @@ test_that("the conversion counts warn at send", {
 })
 
 test_that("an int64 column's nulls and valid INT64_MIN cross exact", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   lv <- c(1, -9.2233720368547758e18, NA, 3, runif(5996))
   orig <- arrow::Array$create(lv)$cast(arrow::int64(), safe = FALSE)
@@ -328,7 +327,7 @@ test_that("an int64 column's nulls and valid INT64_MIN cross exact", {
 })
 
 test_that("the uint64 view exports exact past reads; a write degrades it", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   uv <- bit64::as.integer64(rep(1, 6000))
   uv[2] <- bit64::as.integer64("9223372036854775807")
@@ -355,7 +354,7 @@ test_that("the uint64 view exports exact past reads; a write degrades it", {
 })
 
 test_that("declines name the column", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -374,7 +373,7 @@ test_that("declines name the column", {
 })
 
 test_that("an ordered arrow table crosses; the caps gate declines loudly", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -392,7 +391,7 @@ test_that("an ordered arrow table crosses; the caps gate declines loudly", {
 })
 
 test_that("the conversion bail keeps the ordered class", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   # a peer with the ordered bit but short of the frame conjunction bails
   # to the value conversion: the rebuilt factor column re-marks ordered
@@ -404,7 +403,7 @@ test_that("the conversion bail keeps the ordered class", {
 })
 
 test_that("mizu_as_arrow exports an ordered factor with the flag", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
@@ -421,7 +420,7 @@ test_that("mizu_as_arrow exports an ordered factor with the flag", {
 })
 
 test_that("a decline leaves the handle consistent", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -434,7 +433,7 @@ test_that("a decline leaves the handle consistent", {
 })
 
 test_that("chunked batches round-trip", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -450,7 +449,7 @@ test_that("chunked batches round-trip", {
 })
 
 test_that("a capable foreign peer takes the frame region; view_peek smoke", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- foreign_pair(caps = 7L) # MIZS + ATTRS + MIZL
   on.exit(channel_end(p))
@@ -467,7 +466,7 @@ test_that("a capable foreign peer takes the frame region; view_peek smoke", {
 })
 
 test_that("a caps-less foreign peer takes the conversion bail", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- foreign_pair(caps = 0L)
   on.exit(channel_end(p))
@@ -483,7 +482,7 @@ test_that("a caps-less foreign peer takes the conversion bail", {
 })
 
 test_that("the conversion bail re-marks an ordered dictionary column", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   # past the region gate with a peer short of the frame conjunction: the
   # held batches convert — the ordered column's flag strips for the
@@ -499,7 +498,7 @@ test_that("the conversion bail re-marks an ordered dictionary column", {
 })
 
 test_that("mizu_as_arrow borrows the borrowable columns", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -522,7 +521,7 @@ test_that("mizu_as_arrow borrows the borrowable columns", {
 })
 
 test_that("mizu_as_arrow holds the region past the frame", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -541,7 +540,7 @@ test_that("mizu_as_arrow holds the region past the frame", {
 })
 
 test_that("mizu_as_arrow converts the copy-path classes", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -575,7 +574,7 @@ test_that("mizu_as_arrow converts the copy-path classes", {
 })
 
 test_that("a timestamp[ns] column lands as POSIXct double seconds", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   skip_if_not_installed("bit64")
   p <- channel_pair()
@@ -617,7 +616,7 @@ test_that("a timestamp[ns] column lands as POSIXct double seconds", {
 })
 
 test_that("a duration[ns] column lands as difftime seconds", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   skip_if_not_installed("bit64")
   p <- channel_pair()
@@ -652,7 +651,7 @@ test_that("a duration[ns] column lands as difftime seconds", {
 })
 
 test_that("mizu_as_arrow exports integer64 as int64", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("bit64")
   p <- channel_pair()
@@ -669,7 +668,7 @@ test_that("mizu_as_arrow exports integer64 as int64", {
 })
 
 test_that("mizu_as_arrow falls back for a plain data frame", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   df <- data.frame(x = 1:5, s = c("a", "b", "c", "d", "e"))
   st <- mizu_as_arrow(df)
@@ -678,7 +677,7 @@ test_that("mizu_as_arrow falls back for a plain data frame", {
 })
 
 test_that("mizu_as_arrow declines are informative", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   expect_error(
     mizu_as_arrow(list(1:5)),
@@ -693,7 +692,7 @@ test_that("mizu_as_arrow declines are informative", {
 })
 
 test_that("a latin1 string column takes the copy path", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   skip_if_not_installed("arrow")
   p <- channel_pair()
@@ -710,7 +709,7 @@ test_that("a latin1 string column takes the copy path", {
 })
 
 test_that("a relayed frame borrows remote and local columns uniformly", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -732,14 +731,14 @@ test_that("a relayed frame borrows remote and local columns uniformly", {
   rm(st, tab)
   gc()
   gc()
-  gc() # the release cascade runs one generation per pass
+  gc()
   expect_identical(rc_of(ya[[1L]])[1L], base)
   ex <- arrow_export(out)
   expect_identical(ex$kinds, c(1L, 2L, 1L))
 })
 
 test_that("relayed root views borrow through the rc-0 arms", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   skip_if_not_installed("bit64")
   p <- channel_pair()
@@ -775,7 +774,7 @@ test_that("relayed root views borrow through the rc-0 arms", {
 })
 
 test_that("the export borrows a crafted remote column (path target)", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   x <- runif(50000)
   fx <- remote_leaf_pair(x)
@@ -788,7 +787,7 @@ test_that("the export borrows a crafted remote column (path target)", {
 })
 
 test_that("the export borrows a crafted remote int64 column with NA", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   skip_if_not_installed("bit64")
   x <- bit64::as.integer64(c(1, 2, NA, seq_len(50000)))
@@ -804,7 +803,7 @@ test_that("the export borrows a crafted remote int64 column with NA", {
 })
 
 test_that("the export borrows a crafted remote string column with NA", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   x <- rep(c("alpha", NA, "héllo ✓"), length.out = 50000)
   fx <- remote_leaf_pair(x)
@@ -819,7 +818,7 @@ test_that("the export borrows a crafted remote string column with NA", {
 })
 
 test_that("the string export's null count masks the tail byte", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   x <- rep(c("alpha", "beta", "héllo ✓"), length.out = 20001)
   x[c(2L, 1000L, 20001L)] <- NA_character_ # a null in the tail byte's used bit
@@ -835,15 +834,14 @@ test_that("the string export's null count masks the tail byte", {
 })
 
 test_that("a depth-2 remote borrow flattens to the final region", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   x <- runif(50000)
   fx <- remote_leaf_pair(x)
   on.exit(channel_end(fx[["p"]]))
   poke_remote(fx, len = length(x)) # B's entry 0 -> aname[1]
   bname <- .Call(mizu:::mizu_zc_view_name, fx[["yb"]])
-  # a second pair for region C: the live views over A and B trip the first
-  # handle's churn fallback on Linux
+  # a second pair for region C
   p2 <- channel_pair(arena_size = 0)
   on.exit(channel_end(p2), add = TRUE)
   mizu_send(p2[["host"]], list(runif(40000)))
@@ -861,7 +859,7 @@ test_that("a depth-2 remote borrow flattens to the final region", {
 })
 
 test_that("a mixed-region frame borrows each view column off its region", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -882,7 +880,7 @@ test_that("a mixed-region frame borrows each view column off its region", {
 })
 
 test_that("a subset frame borrows its live view columns", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -903,7 +901,7 @@ test_that("a subset frame borrows its live view columns", {
 })
 
 test_that("a received vector assembled into a data.frame borrows", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -919,7 +917,7 @@ test_that("a received vector assembled into a data.frame borrows", {
 })
 
 test_that("duplicated columns borrow off one loan", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -933,7 +931,7 @@ test_that("duplicated columns borrow off one loan", {
 })
 
 test_that("a latin1-marked remote string column copies", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   x <- rep(c("héllo", "plain"), length.out = 50000)
   Encoding(x) <- ifelse(x == "héllo", "latin1", "unknown")
@@ -948,7 +946,7 @@ test_that("a latin1-marked remote string column copies", {
 })
 
 test_that("a materialized remote column copies", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   x <- runif(50000)
   fx <- remote_leaf_pair(x)
@@ -963,7 +961,7 @@ test_that("a materialized remote column copies", {
 })
 
 test_that("a dead referenced region degrades only its own columns", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p1 <- channel_pair()
   x <- runif(50000)
@@ -1023,7 +1021,7 @@ test_that("an orphaned referenced region still borrows", {
 })
 
 test_that("an Arrow consumer hands back the exported buffers", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1040,7 +1038,7 @@ test_that("an Arrow consumer hands back the exported buffers", {
 })
 
 test_that("an unchanged Arrow round trip re-sends its columns by reference", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1076,7 +1074,7 @@ test_that("an unchanged Arrow round trip re-sends its columns by reference", {
 })
 
 test_that("a matched column crosses by reference in any position", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1100,7 +1098,7 @@ test_that("a matched column crosses by reference in any position", {
 })
 
 test_that("a re-batched column matches only as a contiguous whole", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1135,7 +1133,7 @@ test_that("a re-batched column matches only as a contiguous whole", {
 })
 
 test_that("a re-typed or re-masked borrowed buffer copies", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1175,7 +1173,7 @@ test_that("a re-typed or re-masked borrowed buffer copies", {
 })
 
 test_that("only a depth-1 non-S4 leaf carries provenance", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1201,7 +1199,7 @@ test_that("only a depth-1 non-S4 leaf carries provenance", {
 })
 
 test_that("mixed source regions cross as remote leaves of one frame", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1216,7 +1214,7 @@ test_that("mixed source regions cross as remote leaves of one frame", {
 })
 
 test_that("few rows of long strings match past the exact span", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1232,7 +1230,7 @@ test_that("few rows of long strings match past the exact span", {
 })
 
 test_that("int64 and uint64 columns re-send by reference", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("bit64")
   p <- channel_pair()
@@ -1251,7 +1249,7 @@ test_that("int64 and uint64 columns re-send by reference", {
 })
 
 test_that("the remote-leaf capability gates the provenance match", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   q <- channel_pair()
   on.exit(channel_end(q))
@@ -1274,7 +1272,7 @@ test_that("the remote-leaf capability gates the provenance match", {
 })
 
 test_that("the provenance registry caps admission and unregisters", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1295,7 +1293,7 @@ test_that("the provenance registry caps admission and unregisters", {
 })
 
 test_that("a forked child starts with an empty provenance registry", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_on_os("windows") # no fork
   skip_if_no_fork() # Positron/RStudio sessions block mcfork
   skip_if_not_installed("arrow")
@@ -1328,7 +1326,7 @@ test_that("a forked child starts with an empty provenance registry", {
 })
 
 test_that("a pool result re-sends borrowed columns by reference", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- pool_pair()
   on.exit(pool_end(p))
@@ -1354,7 +1352,7 @@ test_that("a pool result re-sends borrowed columns by reference", {
 })
 
 test_that("a pool result past the gate stages as one frame region", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- pool_pair()
   on.exit(pool_end(p))
@@ -1372,7 +1370,7 @@ test_that("a pool result past the gate stages as one frame region", {
 })
 
 test_that("a below-gate pool result crosses as a data.frame", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- pool_pair()
   on.exit(pool_end(p))
@@ -1390,18 +1388,16 @@ test_that("a below-gate pool result crosses as a data.frame", {
 })
 
 test_that("a non-struct nanoarrow payload re-enters the pool tiers", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- pool_pair()
   on.exit(pool_end(p))
-  # as the task result
   t <- mizu_submit(
     p$ctrl,
     identity(nanoarrow::as_nanoarrow_array(c(1L, NA, 3L)))
   )
   pool_step(p)
   expect_identical(mizu_collect(t, 5), c(1L, NA, 3L))
-  # nested as an argument
   t <- mizu_submit(
     p$ctrl,
     identity(x),
@@ -1414,7 +1410,7 @@ test_that("a non-struct nanoarrow payload re-enters the pool tiers", {
 })
 
 test_that("a table spliced as the task expression round-trips by reference", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- pool_pair()
   on.exit(pool_end(p))
@@ -1429,7 +1425,7 @@ test_that("a table spliced as the task expression round-trips by reference", {
 })
 
 test_that("a nested table arg crosses as a frame leaf; a second is pre-encoded", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- pool_pair(slot_size = 1024L)
   on.exit(pool_end(p))
@@ -1456,7 +1452,7 @@ test_that("a nested table arg crosses as a frame leaf; a second is pre-encoded",
 })
 
 test_that("a converting table's lazy list-column elements cross by value", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- pool_pair()
   on.exit(pool_end(p))
@@ -1480,7 +1476,7 @@ test_that("a converting table's lazy list-column elements cross by value", {
 })
 
 test_that("a RecordBatchReader nested as an arg crosses as a frame leaf", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- pool_pair()
   on.exit(pool_end(p))
@@ -1506,7 +1502,7 @@ test_that("a RecordBatchReader nested as an arg crosses as a frame leaf", {
 })
 
 test_that("an over-budget stream writes the table directly by value", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- pool_pair()
   on.exit(pool_end(p))
@@ -1535,7 +1531,7 @@ test_that("an over-budget stream writes the table directly by value", {
 })
 
 test_that("a nested table crosses a channel as a frame leaf", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1548,7 +1544,7 @@ test_that("a nested table crosses a channel as a frame leaf", {
 })
 
 test_that("a non-subset sibling takes the fallback with nothing consumed", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1570,7 +1566,7 @@ test_that("a non-subset sibling takes the fallback with nothing consumed", {
 })
 
 test_that("conversion counts fire at a pool publish after the write half", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- pool_pair()
   on.exit(pool_end(p))
@@ -1590,7 +1586,7 @@ test_that("conversion counts fire at a pool publish after the write half", {
 })
 
 test_that("a nested table at or under the gate crosses by value", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("bit64")
   p <- channel_pair()
@@ -1603,7 +1599,7 @@ test_that("a nested table at or under the gate crosses by value", {
 })
 
 test_that("a nested below-gate table crosses as a pre-encoded value", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1620,7 +1616,7 @@ test_that("a nested below-gate table crosses as a pre-encoded value", {
 })
 
 test_that("a duplicated pre-encoded table warns once", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1641,7 +1637,7 @@ test_that("a duplicated pre-encoded table warns once", {
 })
 
 test_that("a table occurring twice dedupes to one frame leaf", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1653,7 +1649,7 @@ test_that("a table occurring twice dedupes to one frame leaf", {
 })
 
 test_that("an ALTREP sibling of a table falls back to R_Serialize", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1665,7 +1661,7 @@ test_that("an ALTREP sibling of a table falls back to R_Serialize", {
 })
 
 test_that("a pre-encoded table respects the codec depth bound", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1694,7 +1690,7 @@ test_that("a pre-encoded table respects the codec depth bound", {
 })
 
 test_that("a frame declined at the stage writes Arrow values directly", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair(ident = c(2L, 0L)) # an R peer with no capabilities
   on.exit(channel_end(p))
@@ -1711,7 +1707,7 @@ test_that("a frame declined at the stage writes Arrow values directly", {
 })
 
 test_that("a stage-declined uint8 column keeps the direct Arrow landing", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair(ident = c(2L, 0L)) # an R peer with no capabilities
   on.exit(channel_end(p))
@@ -1727,7 +1723,7 @@ test_that("a stage-declined uint8 column keeps the direct Arrow landing", {
 })
 
 test_that("a stage-declined frame crosses without views", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair(ident = c(2L, 0L)) # an R peer with no capabilities
   on.exit(channel_end(p))
@@ -1740,7 +1736,7 @@ test_that("a stage-declined frame crosses without views", {
 })
 
 test_that("a released stream raises the pull failure", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1750,7 +1746,7 @@ test_that("a released stream raises the pull failure", {
 })
 
 test_that("a map output view exports zero-copy", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   skip_if_not_installed("bit64")
   p <- pool_pair()
@@ -1797,7 +1793,7 @@ test_that("a map output view exports zero-copy", {
 })
 
 test_that("a named or matrix map output borrows in the bare form, flat", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   skip_if_not_installed("bit64")
   p <- pool_pair()
@@ -1845,7 +1841,7 @@ test_that("a named or matrix map output borrows in the bare form, flat", {
 })
 
 test_that("the copy-path map output types convert or decline", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- pool_pair()
   on.exit(pool_end(p))
@@ -1878,7 +1874,7 @@ test_that("the copy-path map output types convert or decline", {
 })
 
 test_that("a double keeps NaN as a value on the borrow and the copy", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- pool_pair()
   on.exit(pool_end(p))
@@ -1912,7 +1908,7 @@ test_that("a double keeps NaN as a value on the borrow and the copy", {
 })
 
 test_that("an export outlives its map view and a prepared re-run", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- pool_pair()
   on.exit(pool_end(p))
@@ -1952,7 +1948,7 @@ test_that("an export outlives its map view and a prepared re-run", {
 })
 
 test_that("a received bare vector view borrows in the bare form", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1976,7 +1972,7 @@ test_that("a received bare vector view borrows in the bare form", {
 })
 
 test_that("a character vector exports as large_string on every path", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -1995,7 +1991,7 @@ test_that("a character vector exports as large_string on every path", {
 })
 
 test_that("a map view column re-sends by value beside a remote leaf", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -2012,7 +2008,7 @@ test_that("a map view column re-sends by value beside a remote leaf", {
 })
 
 test_that("the export call validates its arguments", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   arr <- nanoarrow::nanoarrow_allocate_array()
   expect_error(
@@ -2026,7 +2022,7 @@ test_that("the export call validates its arguments", {
 })
 
 test_that("a cleared array extptr fails the export pre-fill", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -2040,7 +2036,7 @@ test_that("a cleared array extptr fails the export pre-fill", {
 })
 
 test_that("the export borrows fixed-width views across the NA forms", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -2061,11 +2057,10 @@ test_that("the export borrows fixed-width views across the NA forms", {
 })
 
 test_that("a frame column's export borrows its tail bitmap verbatim", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
-  # standalone: sending past other live views trips the Linux churn fallback
   df <- data.frame(x = runif(6000))
   df$x[[13]] <- NA
   mizu_send(p$host, nanoarrow::as_nanoarrow_array_stream(df))
@@ -2076,7 +2071,7 @@ test_that("a frame column's export borrows its tail bitmap verbatim", {
 })
 
 test_that("the string borrow gates on the wire encodings", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -2098,7 +2093,7 @@ test_that("the string borrow gates on the wire encodings", {
 })
 
 test_that("a view nested past the path cap takes the copy path", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -2114,7 +2109,7 @@ test_that("a view nested past the path cap takes the copy path", {
 })
 
 test_that("a list-view column takes the copy path", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -2169,7 +2164,7 @@ test_that("a dead producer degrades only its own columns to the copy path", {
 })
 
 test_that("arrow_ptype keeps dictionary and int64 column forms", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   skip_if_not_installed("bit64")
   sch <- nanoarrow::infer_nanoarrow_schema(
@@ -2183,7 +2178,7 @@ test_that("arrow_ptype keeps dictionary and int64 column forms", {
 })
 
 test_that("a clean large_string column crosses past the gate", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   x <- paste0("s", seq_len(6000))
   tab <- arrow::arrow_table(
@@ -2196,7 +2191,7 @@ test_that("a clean large_string column crosses past the gate", {
 })
 
 test_that("a clean bool column crosses past the gate", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   x <- rep(c(TRUE, FALSE), 2500)
   p <- channel_pair()
@@ -2206,7 +2201,7 @@ test_that("a clean bool column crosses past the gate", {
 })
 
 test_that("a column with a run of 64+ nulls crosses", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   x <- rep(c(2.5, rep(NA_real_, 65)), 80)
   p <- channel_pair()
@@ -2216,7 +2211,7 @@ test_that("a column with a run of 64+ nulls crosses", {
 })
 
 test_that("a sliced table crosses with its column offsets", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   df <- data.frame(
     x = c(1.5, rep(c(2.5, NA), 4000)),
@@ -2232,7 +2227,7 @@ test_that("a sliced table crosses with its column offsets", {
 })
 
 test_that("a factor with a single level crosses", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   f <- factor(rep("a", 8000), levels = "a")
   p <- channel_pair()
@@ -2242,7 +2237,7 @@ test_that("a factor with a single level crosses", {
 })
 
 test_that("dictionary index widths round-trip", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   f <- factor(rep(c("a", "b", NA), 3000), levels = c("a", "b"))
   p <- channel_pair()
@@ -2265,7 +2260,7 @@ test_that("dictionary index widths round-trip", {
 })
 
 test_that("dictionary declines name the reason", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -2292,7 +2287,7 @@ test_that("dictionary declines name the reason", {
 })
 
 test_that("a binary column declines", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("nanoarrow")
   sch <- nanoarrow::na_struct(list(v = nanoarrow::na_binary()))
@@ -2322,7 +2317,7 @@ test_that("a binary column declines", {
 })
 
 test_that("a nested table below the gate crosses directly", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   df <- data.frame(s = rep(c("alpha", "beta"), 50), n = runif(100))
   p <- channel_pair()
@@ -2332,7 +2327,7 @@ test_that("a nested table below the gate crosses directly", {
 })
 
 test_that("a zero-column table declines", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("nanoarrow")
   mk <- function() {
@@ -2355,7 +2350,7 @@ test_that("a zero-column table declines", {
 })
 
 test_that("frame schema declines name the reason", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -2409,7 +2404,7 @@ test_that("frame schema declines name the reason", {
 })
 
 test_that("frame batch declines name the reason", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -2541,7 +2536,7 @@ test_that("frame batch declines name the reason", {
 })
 
 test_that("unknown null counts and string-view columns cross", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -2566,7 +2561,7 @@ test_that("unknown null counts and string-view columns cross", {
 })
 
 test_that("sliced multi-batch validity and unknown null counts cross exact", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   check <- function(lens, offs) {
     batches <- vector("list", 4L)
@@ -2614,7 +2609,7 @@ test_that("sliced multi-batch validity and unknown null counts cross exact", {
 })
 
 test_that("float16 specials cross exactly", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -2629,7 +2624,7 @@ test_that("float16 specials cross exactly", {
 })
 
 test_that("matching dictionaries across batches cross", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -2648,7 +2643,7 @@ test_that("matching dictionaries across batches cross", {
 })
 
 test_that("the export degrades a column whose root header changed", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   x <- runif(50000)
   p <- channel_pair()
@@ -2681,7 +2676,7 @@ test_that("the export degrades a column whose root header changed", {
 })
 
 test_that("the export degrades a remote column whose path has no entry", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   x <- runif(50000)
   fx <- remote_leaf_pair(x)
@@ -2701,7 +2696,7 @@ test_that("the export degrades a remote column whose path has no entry", {
 })
 
 test_that("the bail converts int64- and uint64-index dictionary tables", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("nanoarrow")
   skip_if_not_installed("bit64")
@@ -2731,7 +2726,7 @@ test_that("the bail converts int64- and uint64-index dictionary tables", {
 })
 
 test_that("delta dictionary batches rebuild factors on the union of levels", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("nanoarrow")
   b1 <- arrow::record_batch(data.frame(v = factor(c("a", "b"))))

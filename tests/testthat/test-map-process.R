@@ -52,7 +52,7 @@ test_that("a map's chunks spread across the workers", {
   # counters mirror into the region at park: a row read mid-drain can lag
   expect_true(wait_until(mizu_pool_info(p)[["parked"]] == 2L))
   st <- mizu_pool_stats(p)
-  expect_true(all(st[["workers"]][["tasks"]] > 0)) # both workers claimed chunks
+  expect_true(all(st[["workers"]][["tasks"]] > 0))
   expect_true(mizu_pool_stop(p))
   unlink(rdv, recursive = TRUE)
 })
@@ -204,7 +204,7 @@ test_that("worker death fails a blob-path map with the chunk's exact range", {
   ))
   if (!(victim > 0)) {
     stop("no victim pid")
-  } # a failed gate must never reach kill(-1)
+  }
   kill_hard(victim)
   e <- tryCatch(
     mizu:::map_collect(st, deadline = mizu:::mono_time() + 30),
@@ -347,7 +347,7 @@ test_that("worker death on the template path never exposes partial output", {
   ))
   if (!(victim > 0)) {
     stop("no victim pid")
-  } # a failed gate must never reach kill(-1)
+  }
   kill_hard(victim)
   # completed writes landed in the output area, but the map errors as a
   # whole: nothing is ever gathered, and durably written elements from
@@ -422,7 +422,7 @@ test_that("a map queued behind a doomed worker fails as died, not a hang", {
   expect_true(wait_until(
     mizu_pool_dump(p)[["workers"]][["in_flight"]][1L] != -1L
   ))
-  x <- seq_len(40) + 0 # non-ALTREP doubles: the region path
+  x <- seq_len(40) + 0
   st <- mizu:::map_stage(
     p,
     x,
@@ -452,7 +452,7 @@ test_that("a runner's announce lost to a help beat still fails as died", {
   # to its deadline instead of raising mizu_error_worker_died
   p <- mizu_pool(n_workers = 1L)
   expect_true(wait_until(mizu_pool_info(p)[["parked"]] == 1L))
-  x <- seq_len(40) + 0 # non-ALTREP doubles: the region path
+  x <- seq_len(40) + 0
   st <- mizu:::map_stage(
     p,
     x,
@@ -548,7 +548,6 @@ test_that("a nested map fans out over the deque and peers steal it", {
   )
   expect_identical(mizu_collect(t, timeout = 30), as.list(1:16 * 10L))
   expect_true(wait_until(mizu_pool_info(p)[["parked"]] == 2L))
-  # the outer worker's chunks were stolen by its idle peer
   expect_gte(sum(mizu_pool_stats(p)[["workers"]][["steals"]]), 1)
   expect_true(mizu_pool_stop(p))
   unlink(rdv, recursive = TRUE)
@@ -665,12 +664,12 @@ test_that("a map submitted into a busy pool regains freed workers", {
   # first worker to free claims runner 0 and its first help beat re-homes
   # runner 1 onto its own deque — where the second worker steals it on
   # freeing, instead of finding an empty ring and parking for the rest of
-  # the map (the pre-fix nested swallow serialized the map on one worker,
+  # the map (a nested swallow would serialize the map on one worker,
   # leaving the other at a single task)
   pin1 <- mizu_submit(p, Sys.sleep(0.3))
   pin2 <- mizu_submit(p, Sys.sleep(1))
   expect_true(wait_until(mizu_pool_info(p)[["parked"]] == 0L))
-  x <- seq_len(40) + 0 # non-ALTREP doubles: the region path
+  x <- seq_len(40) + 0
   st <- mizu:::map_stage(
     p,
     x,
@@ -705,7 +704,7 @@ test_that("killing the re-homer leaves no wedge: the survivor drains", {
   pin1 <- mizu_submit(p, Sys.sleep(1))
   pin2 <- mizu_submit(p, Sys.sleep(5))
   expect_true(wait_until(mizu_pool_info(p)[["parked"]] == 0L))
-  x <- seq_len(8) + 0 # non-ALTREP doubles: the region path
+  x <- seq_len(8) + 0
   st <- mizu:::map_stage(
     p,
     x,
@@ -734,7 +733,7 @@ test_that("killing the re-homer leaves no wedge: the survivor drains", {
   ))
   if (!(victim > 0)) {
     stop("no victim pid")
-  } # a failed gate must never reach kill(-1)
+  }
   kill_hard(victim)
   # the re-homer died mid-runner: its unpublished batch history is lost
   # and collect raises — the regression under test is no wedge, not
@@ -833,7 +832,7 @@ test_that("a mid-map worker death reports the gap between survivor batches", {
   ))
   if (!(victim > 0)) {
     stop("no victim pid")
-  } # a failed gate must never reach kill(-1)
+  }
   kill_hard(victim)
   e <- tryCatch(
     mizu:::map_collect(st, deadline = mizu:::mono_time() + 30),

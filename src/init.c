@@ -44,9 +44,6 @@ SEXP mizu_tune_malloc(void) {
   return R_NilValue;
 }
 
-/* The entry-point prototypes live in mizu.h, sectioned by defining TU, so
-   each definition compiles against its registration-time signature. */
-
 static const R_CallMethodDef CallEntries[] = {
   {"mizu_onload_probe",           (DL_FUNC) &mizu_onload_probe,              0},
   {"mizu_tune_malloc",            (DL_FUNC) &mizu_tune_malloc,               0},
@@ -199,9 +196,6 @@ static const R_CallMethodDef CallEntries[] = {
   {NULL, NULL, 0}
 };
 
-/* The private precious root (mizu.h): one preserved VECSXP whose slots hold
-   every mutable or cached package-level SEXP. Preserved first at load,
-   released last at unload. */
 SEXP mizu_precious;
 
 static void mizu_priv_init(void) {

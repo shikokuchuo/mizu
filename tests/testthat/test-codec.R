@@ -1,8 +1,3 @@
-# The compact codec (src/codec.c): the self-describing stream framing ahead of
-# R_Serialize on the INLINE / ARENA / SHM_RAW tiers. Round-trips are exact for
-# the supported subset; anything else declines (NULL from the write surface)
-# and falls back to R_Serialize at the staging call sites.
-
 codec_rt <- function(x) {
   b <- .Call(mizu:::mizu_codec_write_call, x)
   if (is.null(b)) {
@@ -91,7 +86,6 @@ test_that("S4 objects round-trip with the bit, slots, and class intact", {
   a <- methods::new("reiSlots", x = c(1.5, 2.5), id = "a")
   expect_identical(codec_rt(a), a)
   expect_identical(codec_rt(list(a, 1L)), list(a, 1L))
-  # a non-slot attribute rides along
   b <- a
   attr(b, "note") <- "n"
   expect_identical(codec_rt(b), b)
@@ -206,14 +200,13 @@ test_that("a data.frame's automatic row.names write as the compact form", {
 
 test_that("the subset declines cleanly: NULL from the write surface", {
   expect_null(.Call(mizu:::mizu_codec_write_call, 1:5)) # ALTREP
-  expect_null(.Call(mizu:::mizu_codec_write_call, globalenv())) # environment
+  expect_null(.Call(mizu:::mizu_codec_write_call, globalenv()))
   # a closure over a local environment (the function-factory case)
   loc <- local({
     y <- 1
     eval(quote(function(x) x + y))
   })
   expect_null(.Call(mizu:::mizu_codec_write_call, loc))
-  # a byte-compiled closure body
   expect_null(.Call(
     mizu:::mizu_codec_write_call,
     compiler::cmpfun(eval(quote(function(x) x + 1)))
@@ -223,7 +216,6 @@ test_that("the subset declines cleanly: NULL from the write surface", {
   src <- eval(quote(function(x) f(x)), globalenv())
   body(src) <- structure(body(src), note = 1)
   expect_null(.Call(mizu:::mizu_codec_write_call, src))
-  # a language node with a non-srcref attribute still declines
   expect_null(.Call(
     mizu:::mizu_codec_write_call,
     structure(quote(f(x)), note = 1)
