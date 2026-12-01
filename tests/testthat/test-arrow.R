@@ -32,6 +32,7 @@ test_that("a frame stages as one region past the gate, views at receive", {
 })
 
 test_that("the Arrow send path errors plainly without nanoarrow", {
+  skip_on_covr()
   skip_if_no_child_mizu()
   # Real absence, not a mock: the child prunes every library carrying
   # nanoarrow off its path, site libraries included (include.site = FALSE —

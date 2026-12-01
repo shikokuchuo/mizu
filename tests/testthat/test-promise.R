@@ -266,6 +266,7 @@ test_that("the channel async verbs validate their arguments", {
 })
 
 test_that("the async verbs error informatively without later/promises installed", {
+  skip_on_covr()
   skip_if_no_promises()
   skip_if_no_child_mizu()
   # isolation needs later/promises out of .Library (include.site = FALSE
