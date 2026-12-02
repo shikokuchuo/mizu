@@ -71,6 +71,7 @@
   and
   [`as.promise()`](https://rstudio.github.io/promises/reference/is.promise.html),
   particularly when many tasks are awaiting collection.
+- Fixed pool task promises failing on retry after an interruption.
 
 ## mizu 0.1.1
 

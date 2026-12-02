@@ -20,9 +20,9 @@ converts a received frame back to Arrow, zero-copy per borrowable column
 — and the event-driven surface: `src/notify_r.c` bridging the core’s
 notify endpoints to later’s `execLaterNative2`, with `R/promise.R`’s
 promises/handlers on top). The Python binding is **pymizu** (sibling
-repo `../pymizu`, outside this workspace — editing its files needs the
-file open in an editor or the folder added as a workspace root). 64-bit
-only; Linux needs kernel \>= 5.3 (`pidfd_open`, no fallback).
+repo `../pymizu`, normally added alongside this workspace for cross-repo
+work). 64-bit only; Linux needs kernel \>= 5.3 (`pidfd_open`, no
+fallback).
 
 ### Commands
 
@@ -31,6 +31,7 @@ R CMD INSTALL .                       # build + install
 Rscript -e 'devtools::build_readme()' # regenerate README.md from README.Rmd — edit the .Rmd, never README.md directly
 Rscript dev/vignettes/precompile.R    # regenerate vignettes/{name}.qmd from dev/vignettes/_{name}.qmd — edit the _-prefixed source, never vignettes/ directly
 bash tools/vendor-libmizu.sh           # re-vendor src/vendor/libmizu/ (the core)
+bash tools/test-hooks.sh                # clean-copy hook suite + release hook-absence proof
 ```
 
 ``` r
@@ -54,6 +55,15 @@ devtools::document() # redocument package
 # Run complete R CMD check
 devtools::check()
 ```
+
+`tools/test-hooks.sh` copies the tree, builds with `MIZU_TEST_HOOKS=1`
+into a separate library, runs the full suite and the allocation
+controls, then rebuilds release objects and rejects any `mizu_test_*`
+symbol. The guarded seams are the post-announce longjmp injector and
+direct task decoder;
+[`mizu_pool_dump()`](https://shikokuchuo.net/mizu/dev/reference/mizu_pool_dump.md)’s
+per-task `waiter` word is the stale-announce oracle. Ordinary release
+installs define neither the hooks nor their registrations.
 
 Cross-process tests spawn fresh `Rscript` children that
 [`library(mizu)`](https://shikokuchuo.net/mizu/) from the *installed*
@@ -158,21 +168,22 @@ crosses as a remote leaf (a recorded uint64 column additionally needs
 `MIZU_CAP_MIZL_U64V`). A frame with any remote leaf is no longer
 self-contained: the stage keeps the pulled batches (they own the matched
 buffers, hence the export’s loan) and pins the pulled-state extptr
-through `mizu_r_pin` until the consumer is done. The nested frame leaf
-never matches (`mizu_arrow_stage_held` is called without the pass). The
-hook passes the caps word as a parameter — the channel `rh->peer_caps`,
-the pool this build’s `MIZU_R_CAPS` (pymizu’s precedent: a task frame is
-same-language by construction) — and the pulled state rides an extptr
-finalizer on both paths (the bails’ R calls run while batches are
-C-owned, so the finalizer is the longjmp backstop; the core borrows the
-ArrowArray structs and the batch-pointer array until close, so no
-`R_alloc` accumulates in the worker’s lifetime `.Call`). The R-side
-namespace and helper lookups are cached on first use (`arrow_ns()`). A
-nested ArrowTabular (a list element, a task argument, the spliced task
-expression) instead rides the codec’s frame leaf (below). Conversion
-warnings fire after the write half; at a pool publish they fire on the
-worker and are invisible to the submitter (a documented limit). The
-receive is
+through `mizu_r_pin` until the consumer is done. The nested `SC_FRAME`
+leaf never matches (`mizu_arrow_stage_held` is called without the pass).
+The hook passes the caps word as a parameter — the channel
+`rh->peer_caps`, the pool this build’s `MIZU_R_CAPS` (pymizu’s
+precedent: a task frame is same-language by construction) — and the
+pulled state rides an extptr finalizer on both paths (the bails’ R calls
+run while batches are C-owned, so the finalizer is the longjmp backstop;
+the core borrows the ArrowArray structs and the batch-pointer array
+until close, so no `R_alloc` accumulates in the worker’s lifetime
+`.Call`). The R-side namespace and helper lookups are cached on first
+use (`arrow_ns()`). A nested ArrowTabular (a list element, a task
+argument, the spliced task expression) instead rides one of the codec’s
+Arrow leaves (`SC_FRAME` for a staged region or the self-contained
+`SC_IX` stream; below). Conversion warnings fire after the write half;
+at a pool publish they fire on the worker and are invisible to the
+submitter (a documented limit). The receive is
 [`mizu_as_arrow()`](https://shikokuchuo.net/mizu/dev/reference/mizu_as_arrow.md),
 taking a data frame (a struct stream) or a bare atomic vector (a
 one-array stream; names / dim / dimnames dropped, so a matrix exports
@@ -298,7 +309,7 @@ Cross-cutting invariants (shared by channel and pool):
   ahead of SHM_VEC up to `MIZU_ZC_FLOOR_RAW` (256 KiB — the arena copy
   has no region machinery to amortize) and at any size under churn (the
   arena is churn-immune), the pool only below `MIZU_ZC_FLOOR` (its raw
-  spill is a region too, so the view’s no-copy receive wins from 64
+  spill is a region too, so the view’s no-copy receive wins from 32
   KiB); a declined reservation (arena full below the gate, churn, region
   failure) degrades to the serialized tiers, `INLINE` (complete
   serialized stream), `ARENA` (channel-only spill arena), `SHM_RAW` (a
@@ -316,49 +327,51 @@ Cross-cutting invariants (shared by channel and pool):
   R_Unserialize’s read table) is the fixed cost it removes. The writer
   rejects ALTREP anywhere in the graph, so a codec stream carries no
   view identifier and pins no retain entry (`mizu_keeperless`, core-side
-  — the collect-side keeperless-wake gate keys on it) — the two
-  exceptions are a data.frame’s automatic row.names (R \>= 4.6’s
-  expanded ALTREP 1:n writes the compact `c(NA, -n)` the reader’s
-  `Rf_setAttrib` restores) and the frame leaf: its stream stamps
-  `aux = 0`, the checkout’s retain riding the retain table. A nested
-  ArrowTabular crosses as a frame leaf (`mizu_frame_tier`, called from
-  the two same-language codec sites once the plain pass declines — the
-  channel’s and pool’s foreign branches return first): the `SC_FRAME`
-  tag (0x28 = `SC_HASTAG | SC_VEC`, unwritable by the plain writer,
-  loud-rejected by a stale reader’s flag validation), a u8 name length,
-  the staged region’s name — at most one per payload, its stream always
-  INLINE (the core’s single-checkout rule), sized at
-  `MIZU_IX_ZC_RESERVE`. The record walk proves the tree in-subset before
-  any pull (a RecordBatchReader is consumed by pulling, and duplicate
-  occurrences of one table dedupe to one candidate); first-past-the-gate
-  selection stages the frame region ahead of any stream byte; every
-  other table converts to its value (the conversion bail materializes
-  nanoarrow’s lazy top-level columns — the plain codec’s framing beats
-  R_Serialize below the gate — while a list column’s lazy elements still
-  emit through `*_GET_REGION` in the write walk, never expanded on the
-  sender; an unstaged frame converts too, never a partial stream); the
-  resolve is `mizu_view_resolve_id` off `scr_body`, no new view export.
-  A nested table in a zc-eligible tree (a sibling leaf past the zc
-  floor) is claimed by `mizu_zc_eligible` ahead of the codec and still
-  rides a serialized layout leaf. Closures cross with the environment by
-  reference (global/base/empty by kind byte, a package namespace by name
-  — base’s `..getNamespace` on read: R_Unserialize’s own discipline, so
-  a namespace that will not load substitutes `.GlobalEnv`, it does not
-  fail), attributes trailing formals/body so the reader constructs with
-  `R_mkClosure` first; keep.source srcrefs are dropped on write via a
-  stripped copy (`mizu_strip_srcref()` for closures, `mizu_strip_lang()`
-  for language trees, both in map.c — the srcfile cannot cross
-  processes; identical()‘s ignore.srcref discipline). Environments,
-  ALTREP, closures over local environments, bytecode bodies, language
-  nodes with non-srcref attributes, and over-deep graphs fall back to
-  R_Serialize. The gp/LEVELS word is not carried (identical() never
-  compares it); attributes travel as (name, value) pairs via
-  `R_getAttributes`/`Rf_setAttrib`, class last through `Rf_classgets`.
-  `SHM_VEC` (a spill region holding a view-layout object — atomic
-  vector, string vector, or list tree — wrapped ALTREP at receive: no
-  copy, no parse), `REF` (the `/mizu_` identifier of an object already
-  in shm, resolved to a view). int64 is a native wire type
-  (`MIZU_TYPE_INT64` = 32, outside SEXPTYPE space; bit64’s exact
+  — the collect-side keeperless-wake gate keys on it) — the exceptions
+  are a data.frame’s automatic row.names (R \>= 4.6’s expanded ALTREP
+  1:n writes the compact `c(NA, -n)` the reader’s `Rf_setAttrib`
+  restores) and an `SC_FRAME` leaf: its stream stamps `aux = 0`, the
+  checkout’s retain riding the retain table. `SC_IX` (0x29) instead
+  carries a complete self-contained ‘I’ stream and no region reference.
+  A nested ArrowTabular crosses as an `SC_FRAME` or `SC_IX` leaf
+  (`mizu_frame_tier`, called from the two same-language codec sites once
+  the plain pass declines — the channel’s and pool’s foreign branches
+  return first): the `SC_FRAME` tag (0x28 = `SC_HASTAG | SC_VEC`,
+  unwritable by the plain writer, loud-rejected by a stale reader’s flag
+  validation), a u8 name length, the staged region’s name — at most one
+  per payload, its stream always INLINE (the core’s single-checkout
+  rule), sized at `MIZU_IX_ZC_RESERVE`. The record walk proves the tree
+  in-subset before any pull (a RecordBatchReader is consumed by pulling,
+  and duplicate occurrences of one table dedupe to one candidate);
+  first-past-the-gate selection stages the `SC_FRAME` region ahead of
+  any stream byte; every other frameable table crosses as a pre-encoded
+  `SC_IX` leaf, while a table the core cannot open converts to its value
+  (the conversion bail materializes nanoarrow’s lazy top-level columns —
+  the plain codec’s framing beats R_Serialize below the gate — while a
+  list column’s lazy elements still emit through `*_GET_REGION` in the
+  write walk, never expanded on the sender; no path emits a partial
+  stream); the resolve is `mizu_view_resolve_id` off `scr_body`, no new
+  view export. A nested table in a zc-eligible tree (a sibling leaf past
+  the zc floor) is claimed by `mizu_zc_eligible` ahead of the codec and
+  still rides a serialized layout leaf. Closures cross with the
+  environment by reference (global/base/empty by kind byte, a package
+  namespace by name — base’s `..getNamespace` on read: R_Unserialize’s
+  own discipline, so a namespace that will not load substitutes
+  `.GlobalEnv`, it does not fail), attributes trailing formals/body so
+  the reader constructs with `R_mkClosure` first; keep.source srcrefs
+  are dropped on write via a stripped copy (`mizu_strip_srcref()` for
+  closures, `mizu_strip_lang()` for language trees, both in map.c — the
+  srcfile cannot cross processes; identical()‘s ignore.srcref
+  discipline). Environments, ALTREP, closures over local environments,
+  bytecode bodies, language nodes with non-srcref attributes, and
+  over-deep graphs fall back to R_Serialize. The gp/LEVELS word is not
+  carried (identical() never compares it); attributes travel as (name,
+  value) pairs via `R_getAttributes`/`Rf_setAttrib`, class last through
+  `Rf_classgets`. `SHM_VEC` (a spill region holding a view-layout object
+  — atomic vector, string vector, or list tree — wrapped ALTREP at
+  receive: no copy, no parse), `REF` (the `/mizu_` identifier of an
+  object already in shm, resolved to a view). int64 is a native wire
+  type (`MIZU_TYPE_INT64` = 32, outside SEXPTYPE space; bit64’s exact
   REALSXP + `class = "integer64"` layout, constructed without bit64 —
   bit64 stays in Suggests): class-only integer64 stages on the raw tiers
   and SHM_VEC, `mizu_raw_type()` is the single per-stage raw gate
@@ -522,7 +535,22 @@ Cross-cutting invariants (shared by channel and pool):
   `mizu_stop*()`), never a bare `Rf_eval` of
   [`stop()`](https://rdrr.io/r/base/stop.html). Verify on a copy of the
   tree (the build litters `src/`) with `rchk.sh` from the
-  `ghcr.io/r-hub/containers/rchk` image.
+  `ghcr.io/r-hub/containers/rchk` image. `.github/workflows/rchk.yaml`
+  runs this gate on package C changes and uploads the raw log;
+  `tools/rchk_gate.py` requires a nonzero analysis summary and rejects
+  every package finding block. It allows only the exact R-internal
+  `strptime_internal`, `bcEval_loop` and `RunGenCollect` “too many
+  states” lines — no message-only or package-wide suppression.
+  `python3 tools/test_rchk_gate.py` tests the parser.
+
+The tracked `dev/san/mizu-m1san/` lane builds pinned R-devel under clang
+ASan/UBSan and runs either the CRAN-mode suite or the full `NOT_CRAN`
+suite with `MIZU_TEST_HOOKS=1`; its runner fails on test failures and
+sanitizer diagnostics. See its README for the docker commands and
+Linux-versus-CRAN coverage limits. `.github/workflows/sanitizers.yaml`
+exposes both modes manually and uploads logs. Each new memory-safety
+canary must also be run against the unfixed source to prove it fails
+there.
 
 Process model: children are spawned through a static `Rscript` runner
 (`R/spawn.R`, `inst/scripts/mizu-child.R`); the entry expression and
@@ -686,9 +714,10 @@ caching its task words (the scan never re-reads the extptrs —
 parallel preserved VECSXP, four verbs — `mizu_pool_notify_enroll` fuses
 the conflict check (linear, or a throwaway open-addressing table past
 the T×W crossover), the per-slot announces, the endpoint arm (once per
-arm cycle; a fence when already armed) and the terminal probe, probing
-terminal FIRST so a task that already published settles from the call
-site without ever arming (returns TRUE, nothing registered; the post-arm
+arm cycle; a fence when already armed) and the terminal probe,
+announcing first, then probing terminal before any notify / endpoint /
+registry allocation so a task that already published settles from the
+call site without arming (returns TRUE, nothing registered; the post-arm
 re-check is the parker transplant); `mizu_pool_notify_scan` is the
 per-wake drain step (re-arm the edge the waking publish cleared, then up
 to `max` settled waiters in registry order, unlinked with announces
@@ -889,12 +918,23 @@ CI logs against the baselines and outcome records in
 `dev/bench/notes.md` (best-known table on top — swap only on a new best,
 dated per row; dated run log at the bottom — append new records there)
 and asserts nothing about the numbers (CI runner timing is too variable;
-oldrel-2 jobs run on slow runners). For a real regression read, A/B
-`dev/bench/mizu-bench.R` back-to-back against the previous build
-(absolutes drift with host load; A/B isolations are recorded in the log
-only, never the best-known table). Local builds carry `-flto` from the
-user’s `~/.R/Makevars` (`LTO = -flto`) — strip it for a no-LTO
-comparison with an `R_MAKEVARS_USER` override setting `LTO =` empty.
+oldrel-2 jobs run on slow runners). For a real regression read, drive
+focused single-measurement row commands with
+`python3 ../libmizu/tools/paired_ab.py` (alternating AB/BA pairs, every
+raw sample plus central-tendency / spread summaries in JSON). Use
+freshly installed release arms with identical compiler / LTO settings;
+record real candidate results and their raw JSON path in the log only,
+never the best-known table. `python3 ../libmizu/tools/test_paired_ab.py`
+validates the driver itself on known-neutral and known-costly
+experiments. `dev/bench/task-decode-alloc.R` counts codec-local direct
+allocating C calls under the `MIZU_TEST_HOOKS` build: `NULL` is the
+known zero-allocation constant-task control and an ordinary global
+closure is the positive control. First-use symbol interning and
+allocations inside `Rf_eval` are outside this measurement. This
+instrumentation is for the Phase 2 decode comparison; it never rides the
+release timing objects. Local builds carry `-flto` from the user’s
+`~/.R/Makevars` (`LTO = -flto`) — strip it for a no-LTO comparison with
+an `R_MAKEVARS_USER` override setting `LTO =` empty.
 
 Conventions:
 

@@ -78,6 +78,7 @@
 <li>Faster sends of large payloads and of Arrow tables with missing values or factor columns, and faster first reads of large zero-copy views on Linux.</li>
 <li>Faster by-value sends of Arrow tables, including nested tables and sends that cannot use a shared-memory frame region.</li>
 <li>Faster resolution of pool task promises with <code><a href="../reference/mizu_collect_all_async.html">mizu_collect_async()</a></code> and <code><a href="https://rstudio.github.io/promises/reference/is.promise.html" class="external-link">as.promise()</a></code>, particularly when many tasks are awaiting collection.</li>
+<li>Fixed pool task promises failing on retry after an interruption.</li>
 </ul></div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="0.1.1" id="mizu-011">mizu 0.1.1<a class="anchor" aria-label="anchor" href="#mizu-011"></a></h2><p class="text-muted">CRAN release: 2026-11-08</p>
