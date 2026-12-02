@@ -11,7 +11,7 @@
 #include <string.h>
 #include "mizu.h"
 
-typedef void (*mizu_eln2_fn)(void (*)(void *), void *, double, int);
+typedef uint64_t (*mizu_eln2_fn)(void (*)(void *), void *, double, int);
 
 typedef struct mizu_r_notify_s {
   struct mizu_r_notify_s *next;   /* the live-record registry (unload fini) */
@@ -428,6 +428,32 @@ static void ent_withdraw(mizu_pool *p, const ntfy_ent *e) {
   }
 }
 
+/* Error handlers can reenter enrollment before the outer unwind cleanup.
+   Leave any announce a newer registered entry still needs; skip identifies
+   the unwinding entry itself, not another consumer of the same word. */
+static void ent_withdraw_shared(mizu_pool *p, const ntfy_ent *e,
+                                mizu_r_notify *rec, const ntfy_ent *skip) {
+  const uint64_t *w = ent_words(e);
+  for (uint32_t i = 0; i < e->n; i++) {
+    if (w[i] == 0) continue;
+    int held = 0;
+    for (R_xlen_t j = 0; rec != NULL && j < rec->n && !held; j++) {
+      if (&rec->ents[j] == skip) continue;
+      const uint64_t *other = ent_words(&rec->ents[j]);
+      for (uint32_t k = 0; k < rec->ents[j].n; k++) {
+        if (other[k] == w[i]) {
+          held = 1;
+          break;
+        }
+      }
+    }
+    if (held) continue;
+    mizu_task t = { w[i] };
+    if (mizu_pool_task_state(p, &t) != MIZU_RS_FREE)
+      (void) mizu_pool_task_notify(p, &t, 1, 0);
+  }
+}
+
 /* Unlink entry i: words freed, the tail shifted down. The arm stands on
    empty (a settle or a timeout detach never disarms) — only the scan's
    empty-entry branch drops it, on a wake that finds nothing enrolled. */
@@ -550,7 +576,119 @@ void mizu_r_notify_refuse(mizu_r_handle *h, const mizu_task *ts, size_t n) {
    flight, and that signal's drain re-arms and scans the whole
    registry). The arm is sticky — it survives the registry emptying and
    drops only on a wake that finds nothing enrolled — so the fence path
-   is the common one. */
+   is the common one. Any unwind after the first announce withdraws it,
+   removes a partially registered entry and rolls back a fresh arm cycle. */
+typedef struct {
+  mizu_r_handle *h;
+  mizu_pool *p;
+  SEXP state;
+  SEXP w;
+  uint64_t *words;
+  R_xlen_t live;
+  ntfy_ent ent;
+  int was_armed;
+  int announced;
+  int registered;
+  int words_owned;
+} ntfy_enroll_ctx;
+
+static SEXP ntfy_enroll_run(void *d) {
+  ntfy_enroll_ctx *c = (ntfy_enroll_ctx *) d;
+  mizu_r_handle *h = c->h;
+  mizu_pool *p = c->p;
+  ntfy_ent *ent = &c->ent;
+  const R_xlen_t n = (R_xlen_t) ent->n;
+  c->announced = 1;
+  if (c->live == n) {
+    if (mizu_pool_task_notify(p, (const mizu_task *) c->words, (size_t) n, 1) !=
+        MIZU_OK)
+      ntfy_pool_raise(p);
+  } else {
+    for (R_xlen_t i = 0; i < n; i++) {
+      if (c->words[i] == 0) continue;
+      mizu_task t = { c->words[i] };
+      if (mizu_pool_task_notify(p, &t, 1, 1) != MIZU_OK) ntfy_pool_raise(p);
+    }
+  }
+#ifdef MIZU_TEST_HOOKS
+  mizu_test_notify_post_announce();
+#endif
+  if (ent_done(p, ent)) {
+    ent_withdraw(p, ent);
+    c->announced = 0;
+    return Rf_ScalarLogical(1);
+  }
+  /* the reserve is the allocating step, ahead of the R-side arm: a raise
+     here leaves the record as found — never marked armed with the core
+     arm still to run, a mismatch the once-per-cycle arm below would not
+     heal */
+  mizu_r_notify *rec = h->notify != NULL ? h->notify :
+    mizu_r_notify_alloc(h, 1);
+  ntfy_reg_reserve(rec);
+  mizu_r_notify_ensure_armed(h, c->state, 1);
+  if (!c->was_armed) {
+    if (mizu_pool_notify_arm(p, 1) != MIZU_OK) ntfy_pool_raise(p);
+  } else {
+    /* already armed: the word either stands, or a publish cleared it with
+       its signal in flight, and that signal's drain re-arms and scans the
+       whole registry (only the new entry is re-checked below). The fence
+       keeps the announce -> re-check pairing the core arm provided: the
+       announce stores above must order before the re-check's state loads
+       against the publisher's CAS -> waiter_slot load. */
+    atomic_thread_fence(memory_order_seq_cst);
+  }
+  if (n > 1) {
+    ent->words = malloc((size_t) n * sizeof(uint64_t));
+    if (ent->words == NULL) {
+      ent->words = c->words;
+      Rf_error("mizu: allocation failure");
+    }
+    c->words_owned = 1;
+    memcpy(ent->words, c->words, (size_t) n * sizeof(uint64_t));
+  }
+  rec->ents[rec->n] = *ent;
+  SET_VECTOR_ELT(rec->ws, rec->n, c->w);
+  rec->n++;
+  rec->nwords += (size_t) n;
+  c->registered = 1;
+  c->words_owned = 0;
+  if (ent_done(p, &rec->ents[rec->n - 1])) {
+    ent_withdraw(p, &rec->ents[rec->n - 1]);
+    c->announced = 0;
+    ntfy_reg_drop(h, rec->n - 1);
+    c->registered = 0;
+    return Rf_ScalarLogical(1);
+  }
+  return Rf_ScalarLogical(0);
+}
+
+static void ntfy_enroll_clean(void *d, Rboolean jump) {
+  if (!jump) return;
+  ntfy_enroll_ctx *c = (ntfy_enroll_ctx *) d;
+  mizu_r_notify *rec = c->h->notify;
+  ntfy_ent *ent = &c->ent;
+  ntfy_ent *skip = NULL;
+  R_xlen_t index = -1;
+  if (c->registered && rec != NULL) {
+    for (R_xlen_t i = 0; i < rec->n; i++) {
+      if (VECTOR_ELT(rec->ws, i) != c->w) continue;
+      index = i;
+      ent = skip = &rec->ents[i];
+      break;
+    }
+    /* A reentrant detach already withdrew and freed the entry. */
+    if (index < 0) c->announced = 0;
+  }
+  if (c->announced) ent_withdraw_shared(c->p, ent, rec, skip);
+  if (index >= 0) {
+    ntfy_reg_drop(c->h, index);
+  } else if (c->words_owned) {
+    free(c->ent.words);
+  }
+  if (!c->was_armed && (rec == NULL || rec->n == 0))
+    mizu_r_notify_disarm(c->h);
+}
+
 SEXP mizu_pool_notify_enroll(SEXP pool_xp, SEXP state, SEXP w, SEXP tasks,
                              SEXP mode_sexp, SEXP wrap) {
   mizu_r_handle *h = mizu_r_handle_get(pool_xp, mizu_ntfy_pool_tag, "pool");
@@ -578,69 +716,13 @@ SEXP mizu_pool_notify_enroll(SEXP pool_xp, SEXP state, SEXP w, SEXP tasks,
   if (held >= 0) ntfy_refuse_enroll(mode, h->notify->ents[held].mode);
   /* a map whose runners were all dropped: nothing can publish */
   if (live == 0) return Rf_ScalarLogical(1);
-  ntfy_ent ent = { mode, (uint32_t) n, words[0], n > 1 ? words : NULL,
-                   mode == NTFY_MAP ? wrap : R_NilValue };
-  if (live == n) {
-    if (mizu_pool_task_notify(p, (const mizu_task *) words, (size_t) n, 1) !=
-        MIZU_OK)
-      ntfy_pool_raise(p);
-  } else {
-    for (R_xlen_t i = 0; i < n; i++) {
-      if (words[i] == 0) continue;
-      mizu_task t = { words[i] };
-      if (mizu_pool_task_notify(p, &t, 1, 1) != MIZU_OK) ntfy_pool_raise(p);
-    }
-  }
-  if (ent_done(p, &ent)) {
-    ent_withdraw(p, &ent);
-    return Rf_ScalarLogical(1);
-  }
-  const int was_armed = h->notify != NULL && h->notify->armed;
-  /* the reserve is the allocating step, ahead of the R-side arm: a raise
-     here leaves the record as found — never marked armed with the core
-     arm still to run, a mismatch the once-per-cycle arm below would not
-     heal */
-  mizu_r_notify *rec = h->notify != NULL ? h->notify :
-    mizu_r_notify_alloc(h, 1);
-  ntfy_reg_reserve(rec);
-  mizu_r_notify_ensure_armed(h, state, 1);
-  if (!was_armed) {
-    if (mizu_pool_notify_arm(p, 1) != MIZU_OK) {
-      ent_withdraw(p, &ent);
-      /* roll a fresh arm cycle back: its preserved state env must not pin
-         the pool handle past this raise */
-      mizu_r_notify_disarm(h);
-      ntfy_pool_raise(p);
-    }
-  } else {
-    /* already armed: the word either stands, or a publish cleared it with
-       its signal in flight, and that signal's drain re-arms and scans the
-       whole registry (only the new entry is re-checked below). The fence
-       keeps the announce -> re-check pairing the core arm provided: the
-       announce stores above must order before the re-check's state loads
-       against the publisher's CAS -> waiter_slot load. */
-    atomic_thread_fence(memory_order_seq_cst);
-  }
-  if (n > 1) {
-    ent.words = malloc((size_t) n * sizeof(uint64_t));
-    if (ent.words == NULL) {
-      ent.words = words;
-      ent_withdraw(p, &ent);
-      if (!was_armed) mizu_r_notify_disarm(h);
-      Rf_error("mizu: allocation failure");
-    }
-    memcpy(ent.words, words, (size_t) n * sizeof(uint64_t));
-  }
-  rec->ents[rec->n] = ent;
-  SET_VECTOR_ELT(rec->ws, rec->n, w);
-  rec->n++;
-  rec->nwords += (size_t) n;
-  if (ent_done(p, &rec->ents[rec->n - 1])) {
-    ent_withdraw(p, &rec->ents[rec->n - 1]);
-    ntfy_reg_drop(h, rec->n - 1);
-    return Rf_ScalarLogical(1);
-  }
-  return Rf_ScalarLogical(0);
+  ntfy_enroll_ctx c = {
+    .h = h, .p = p, .state = state, .w = w, .words = words, .live = live,
+    .ent = { mode, (uint32_t) n, words[0], n > 1 ? words : NULL,
+             mode == NTFY_MAP ? wrap : R_NilValue },
+    .was_armed = h->notify != NULL && h->notify->armed
+  };
+  return R_UnwindProtect(ntfy_enroll_run, &c, ntfy_enroll_clean, &c, NULL);
 }
 
 /* The task waiters' batch collect: claim every word in one core call,

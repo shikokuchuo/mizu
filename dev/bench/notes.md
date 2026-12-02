@@ -2429,3 +2429,19 @@ an in-process channel pair, every column a remote leaf, median of 40:
 
 The eager open walked every offset of a string column that then crossed
 by reference. What remains is Arrow's own stream export (about 0.06 ms).
+
+## 2026-12-02 — rchk single-receive sink (Phase 0A, uncommitted)
+
+R 4.6.2, Apple clang 21 with the usual `-flto`, M4 Pro. The single-receive
+veneer uses the existing sink API and the handle's protected slot, removing
+rchk's two address-taken out-parameter reports without a per-call allocation.
+Twenty alternating AB/BA pairs per row, 100k round trips per sample. The paired
+difference is within its spread on both rows; there is no best-known update.
+
+| row | baseline median | candidate median | paired difference median (IQR) | paired ratio median |
+|---|---:|---:|---:|---:|
+| public channel receive | 0.745 us | 0.750 us | 0.010 (0.025) us | 1.013 |
+| notify channel receive | 0.620 us | 0.630 us | 0.010 (0.020) us | 1.016 |
+
+Status: full candidate suite 6361 pass / 0 fail / 0 warn; rchk analyzed 1395
+functions with zero package findings.

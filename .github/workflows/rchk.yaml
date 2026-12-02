@@ -1,0 +1,51 @@
+name: rchk
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**/*.c'
+      - 'src/**/*.h'
+      - 'src/Makevars*'
+      - 'tools/rchk_gate.py'
+      - 'tools/test_rchk_gate.py'
+      - '.github/workflows/rchk.yaml'
+  pull_request:
+    paths:
+      - 'src/**/*.c'
+      - 'src/**/*.h'
+      - 'src/Makevars*'
+      - 'tools/rchk_gate.py'
+      - 'tools/test_rchk_gate.py'
+      - '.github/workflows/rchk.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bcheck:
+    runs-on: ubuntu-latest
+    # The daily R-devel image is intentional: rchk tracks R's internal API.
+    # The raw log is uploaded, and the parser requires proof analysis ran.
+    container:
+      image: ghcr.io/r-hub/containers/rchk:latest
+      options: --shm-size=2g
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the log gate
+        run: python3 tools/test_rchk_gate.py
+      - name: Run rchk on the clean checkout
+        shell: bash
+        run: |
+          set -o pipefail
+          /opt/R/devel-rchk/bin/rchk.sh 2>&1 | tee rchk.log
+      - name: Require zero package findings
+        run: python3 tools/rchk_gate.py rchk.log
+      - name: Upload the raw report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rchk-log
+          path: rchk.log
+          if-no-files-found: error

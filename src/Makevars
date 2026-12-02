@@ -17,6 +17,11 @@ OBJECTS = arrow.o bounded.o codec.o condition.o entity.o init.o interop.o livene
           vendor/libmizu/spill.o vendor/libmizu/tune.o vendor/libmizu/wait_linux.o \
           vendor/libmizu/wait_macos.o vendor/libmizu/wait_win32.o
 
+ifeq ($(MIZU_TEST_HOOKS),1)
+PKG_CFLAGS += -DMIZU_TEST_HOOKS
+OBJECTS += test_hooks.o
+endif
+
 .PHONY: all clean
 
 all: $(SHLIB)

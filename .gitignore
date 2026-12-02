@@ -17,7 +17,12 @@ compile_commands.json
 .posit/
 # Python
 .pytest_cache/
+__pycache__/
 # pkgdown
 docs/
+# Benchmark records
+dev/bench/raw/
+# Sanitizer logs
+dev/san/out/
 # OS
 .DS_Store

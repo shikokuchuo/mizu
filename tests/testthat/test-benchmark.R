@@ -798,7 +798,7 @@ test_that("int64 reports the raw tiers against the legacy paths", {
   }
   # class-only integer64 takes the raw memcpy tiers; one extra attribute
   # keeps the attributed tier per size (the "legacy" column): the codec
-  # stream below the zc floor (4 KiB), SHM_VEC with an attrs section above
+  # stream below the zc floor (32 KiB), SHM_VEC with an attrs section above
   # it. The raw tiers: arena RAWSPILL up to 256 KiB, SHM_VEC past it. Lent
   # views pile up per phase as in the large-vector rows above
   for (kb in c(4, 128, 1024, 8192)) {

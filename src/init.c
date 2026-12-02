@@ -193,6 +193,11 @@ static const R_CallMethodDef CallEntries[] = {
   {"mizu_zc_gc_boundary_set",     (DL_FUNC) &mizu_zc_gc_boundary_set_call,   1},
   {"mizu_pool_zc_info",           (DL_FUNC) &mizu_pool_zc_info,              1},
   {"mizu_arrow_export",           (DL_FUNC) &mizu_arrow_export_call,         3},
+#ifdef MIZU_TEST_HOOKS
+  {"mizu_test_notify_longjmp",    (DL_FUNC) &mizu_test_notify_longjmp,       1},
+  {"mizu_codec_read_task_call",   (DL_FUNC) &mizu_codec_read_task_call,      1},
+  {"mizu_codec_read_task_alloc_call", (DL_FUNC) &mizu_codec_read_task_alloc_call, 1},
+#endif
   {NULL, NULL, 0}
 };
 

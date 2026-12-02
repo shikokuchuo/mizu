@@ -86,6 +86,23 @@
 #include <string.h>
 #include <stdint.h>
 
+#ifdef MIZU_TEST_HOOKS
+/* Count direct decoder allocation calls only in the hook build. Warm controls
+   exclude first-use symbol interning; Rf_eval's own allocations are outside
+   this codec-local measurement. */
+#define Rf_allocVector(t, n) mizu_test_alloc_vector((t), (n))
+#define Rf_cons(a, b) mizu_test_cons((a), (b))
+#define Rf_lcons(a, b) mizu_test_lcons((a), (b))
+#define R_mkClosure(f, b, e) mizu_test_mk_closure((f), (b), (e))
+#define Rf_mkCharLenCE(p, n, ce) mizu_test_mk_char_len_ce((p), (n), (ce))
+#define Rf_allocS4Object() mizu_test_alloc_s4_object()
+#define Rf_setAttrib(x, n, v) mizu_test_set_attrib((x), (n), (v))
+#define Rf_classgets(x, v) mizu_test_classgets((x), (v))
+#define Rf_ScalarString(v) mizu_test_scalar_string((v))
+#define Rf_mkString(v) mizu_test_mk_string((v))
+#define Rf_lang3(a, b, c) mizu_test_lang3((a), (b), (c))
+#endif
+
 /* Node types (low nibble of the tag byte). */
 enum {
   SC_NIL = 0, SC_SYM, SC_LGL, SC_INT, SC_REAL, SC_CPLX, SC_RAW, SC_STR,

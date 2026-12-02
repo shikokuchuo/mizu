@@ -951,6 +951,83 @@ test_that("a timed-out collection releases its tasks for re-enrollment", {
   expect_identical(mizu_collect(ts[[2L]], 5), 2L)
 })
 
+test_that("a post-announce unwind withdraws and allows re-enrollment", {
+  skip_if_no_test_hooks()
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  ctrl <- p[["ctrl"]]
+  t <- mizu_submit(ctrl, 1L)
+  st <- mizu:::notify_pool_state(ctrl)
+  w <- new.env()
+  .Call(mizu:::mizu_test_notify_longjmp, TRUE)
+  expect_error(
+    .Call(
+      mizu:::mizu_pool_notify_enroll,
+      ctrl,
+      st,
+      w,
+      list(t),
+      0L,
+      NULL
+    ),
+    "test: post-announce longjmp"
+  )
+  expect_identical(mizu_pool_dump(ctrl)[["tasks"]][["waiter"]], -1L)
+  expect_identical(.Call(mizu:::mizu_pool_notify_count, ctrl), 0L)
+  expect_identical(
+    .Call(mizu:::mizu_pool_notify_enroll, ctrl, st, w, list(t), 0L, NULL),
+    FALSE
+  )
+  expect_identical(mizu_pool_dump(ctrl)[["tasks"]][["waiter"]], 0L)
+  expect_identical(.Call(mizu:::mizu_pool_notify_count, ctrl), 1L)
+  expect_identical(.Call(mizu:::mizu_pool_notify_remove, ctrl, w), TRUE)
+  expect_identical(mizu_pool_dump(ctrl)[["tasks"]][["waiter"]], -1L)
+})
+
+test_that("an unwind preserves a calling handler's nested enrollment", {
+  skip_if_no_test_hooks()
+  skip_if_no_promises()
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  ctrl <- p[["ctrl"]]
+  t <- mizu_submit(ctrl, 1L)
+  st <- mizu:::notify_pool_state(ctrl)
+  nested <- NULL
+  nested_w <- new.env()
+  .Call(mizu:::mizu_test_notify_longjmp, TRUE)
+  expect_error(
+    withCallingHandlers(
+      .Call(
+        mizu:::mizu_pool_notify_enroll,
+        ctrl,
+        st,
+        new.env(),
+        list(t),
+        0L,
+        NULL
+      ),
+      error = function(e) {
+        nested <<- .Call(
+          mizu:::mizu_pool_notify_enroll,
+          ctrl,
+          st,
+          nested_w,
+          list(t),
+          0L,
+          NULL
+        )
+      }
+    ),
+    "test: post-announce longjmp"
+  )
+  expect_identical(nested, FALSE)
+  expect_identical(mizu_pool_dump(ctrl)[["tasks"]][["waiter"]], 0L)
+  expect_identical(.Call(mizu:::mizu_pool_notify_count, ctrl), 1L)
+  expect_identical(.Call(mizu:::mizu_pool_notify_find, t), nested_w)
+  expect_identical(.Call(mizu:::mizu_pool_notify_remove, ctrl, nested_w), TRUE)
+  expect_identical(mizu_pool_dump(ctrl)[["tasks"]][["waiter"]], -1L)
+})
+
 test_that("an already-terminal task settles from the call site, never enrolled", {
   skip_if_no_promises()
   p <- pool_pair()

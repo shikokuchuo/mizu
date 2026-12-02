@@ -757,6 +757,22 @@ SEXP mizu_unserialize_call(SEXP);
 SEXP mizu_codec_write_call(SEXP);
 SEXP mizu_codec_read_call(SEXP);
 SEXP mizu_codec_cycle_call(void);
+#ifdef MIZU_TEST_HOOKS
+SEXP mizu_codec_read_task_call(SEXP);
+SEXP mizu_codec_read_task_alloc_call(SEXP);
+void mizu_test_alloc_count_reset(void);
+SEXP mizu_test_alloc_vector(SEXPTYPE, R_xlen_t);
+SEXP mizu_test_cons(SEXP, SEXP);
+SEXP mizu_test_lcons(SEXP, SEXP);
+SEXP mizu_test_mk_closure(SEXP, SEXP, SEXP);
+SEXP mizu_test_mk_char_len_ce(const char *, int, cetype_t);
+SEXP mizu_test_alloc_s4_object(void);
+SEXP mizu_test_set_attrib(SEXP, SEXP, SEXP);
+SEXP mizu_test_classgets(SEXP, SEXP);
+SEXP mizu_test_scalar_string(SEXP);
+SEXP mizu_test_mk_string(const char *);
+SEXP mizu_test_lang3(SEXP, SEXP, SEXP);
+#endif
 /* interop.c */
 SEXP mizu_interop_write_call(SEXP);
 SEXP mizu_interop_read_call(SEXP);
@@ -867,6 +883,10 @@ SEXP mizu_pool_notify_find(SEXP);
 SEXP mizu_pool_notify_count(SEXP);
 SEXP mizu_pool_notify_flush(SEXP);
 void mizu_r_notify_refuse(mizu_r_handle *h, const mizu_task *ts, size_t n);
+#ifdef MIZU_TEST_HOOKS
+void mizu_test_notify_post_announce(void);
+SEXP mizu_test_notify_longjmp(SEXP);
+#endif
 /* map.c */
 SEXP mizu_map_eligible(SEXP);
 SEXP mizu_map_stage(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
