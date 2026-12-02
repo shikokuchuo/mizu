@@ -1,0 +1,36 @@
+name: sanitizers
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Suite mode (CRAN skips or full suite with C fault hooks)
+        type: choice
+        options: [hooks, cran]
+        default: hooks
+
+permissions:
+  contents: read
+
+jobs:
+  mizu-m1san:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the pinned R-devel ASan/UBSan image
+        run: docker build -t mizu-m1san dev/san/mizu-m1san
+      - name: Run the package-C sanitizer suite
+        run: |
+          mkdir -p dev/san/out
+          docker run --rm --shm-size=2g \
+            -e MIZU_SAN_MODE="${{ inputs.mode }}" \
+            -v "$GITHUB_WORKSPACE:/mizu-ro:ro" \
+            -v "$GITHUB_WORKSPACE/dev/san/out:/out" \
+            mizu-m1san bash /mizu-ro/dev/san/mizu-m1san/run-in-container.sh
+      - name: Upload sanitizer logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mizu-m1san-${{ inputs.mode }}
+          path: dev/san/out/
+          if-no-files-found: error

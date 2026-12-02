@@ -372,15 +372,35 @@ SEXP mizu_channel_send_batch_call(SEXP xp, SEXP xs) {
   return Rf_ScalarInteger((int) b.accepted);
 }
 
+/* Single receive through the sink form: the product anchors directly in the
+   handle's existing prot slot, so no address-taken local hides it from rchk
+   and no per-call VECSXP allocation is needed. */
+static void chan_recv_sink(void *ctx, size_t i, void *obj) {
+  mizu_r_handle *h = (mizu_r_handle *) ctx;
+  (void) i;
+  SET_VECTOR_ELT(h->prot, h->decline_slot, (SEXP) obj);
+}
+
+static inline mizu_status chan_recv1(mizu_r_handle *h, mizu_channel *c,
+                                     double ms) {
+  size_t count = 0;
+  return mizu_channel_recv_batch_fn(c, 1, &count, chan_recv_sink, h, ms);
+}
+
+static inline SEXP chan_recv1_value(mizu_r_handle *h) {
+  SEXP out = VECTOR_ELT(h->prot, h->decline_slot);
+  SET_VECTOR_ELT(h->prot, h->decline_slot, R_NilValue);
+  return out;
+}
+
 SEXP mizu_channel_recv_call(SEXP xp, SEXP timeout) {
   mizu_r_handle *h = chan_get(xp);
   mizu_channel *c = (mizu_channel *) h->core;
   mizu_r_recv_begin(h);
-  void *obj = NULL;
-  mizu_status st = mizu_channel_recv(c, &obj, mizu_timeout_ms(mizu_r_timeout_arg(timeout)));
+  mizu_status st = chan_recv1(h, c, mizu_timeout_ms(mizu_r_timeout_arg(timeout)));
   if (st == MIZU_ERR) chan_err_raise(h, c);
   if (st != MIZU_OK) return status_sentinel(st);
-  return (SEXP) obj;
+  return chan_recv1_value(h);
 }
 
 /* Up to n messages; waits only for the first, then drains already-published
@@ -439,15 +459,14 @@ SEXP mizu_channel_recv_notify(SEXP xp, SEXP n_sexp) {
   if (n == NA_INTEGER || n < 0) Rf_error("mizu: n must be non-negative");
   mizu_r_recv_begin(h);
   if (n == 0) {
-    void *obj = NULL;
-    mizu_status st = mizu_channel_recv(c, &obj, 0);
+    mizu_status st = chan_recv1(h, c, 0);
     if (st == MIZU_ERR) {
       SEXP decline = VECTOR_ELT(h->prot, h->decline_slot);
       if (decline != R_NilValue) return decline;
       chan_raise(c);
     }
     if (st != MIZU_OK) return status_sentinel(st);
-    return (SEXP) obj;
+    return chan_recv1_value(h);
   }
   /* the batch form, sized from availability as mizu_channel_recv_batch */
   size_t cap = (size_t) n;

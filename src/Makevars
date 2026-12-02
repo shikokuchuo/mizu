@@ -1,4 +1,8 @@
-PKG_CFLAGS = -pthread
+# Empty expansions in release builds; MIZU_TEST_HOOKS=1 selects the _1 forms.
+MIZU_HOOKS_1_CFLAGS = -DMIZU_TEST_HOOKS
+MIZU_HOOKS_1_OBJECTS = test_hooks.o
+
+PKG_CFLAGS = -pthread $(MIZU_HOOKS_$(MIZU_TEST_HOOKS)_CFLAGS)
 PKG_LIBS = -pthread
 
 # The R-side sources (including the first-class view layer: view.o and
@@ -15,7 +19,8 @@ OBJECTS = arrow.o bounded.o codec.o condition.o entity.o init.o interop.o livene
           vendor/libmizu/parker.o vendor/libmizu/pool.o vendor/libmizu/preamble.o \
           vendor/libmizu/rng_jump.o vendor/libmizu/shm.o vendor/libmizu/shm_rw.o \
           vendor/libmizu/spill.o vendor/libmizu/tune.o vendor/libmizu/wait_linux.o \
-          vendor/libmizu/wait_macos.o vendor/libmizu/wait_win32.o
+          vendor/libmizu/wait_macos.o vendor/libmizu/wait_win32.o \
+          $(MIZU_HOOKS_$(MIZU_TEST_HOOKS)_OBJECTS)
 
 .PHONY: all clean
 

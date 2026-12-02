@@ -6,6 +6,23 @@ codec_rt <- function(x) {
   .Call(mizu:::mizu_codec_read_call, b)
 }
 
+test_that("the direct task decoder is available in the hook build", {
+  skip_if_no_test_hooks()
+  task <- .Call(mizu:::mizu_codec_write_call, list(NULL, list()))
+  expect_true(.Call(mizu:::mizu_codec_read_task_call, task))
+  expect_identical(.Call(mizu:::mizu_codec_read_task_alloc_call, task), 0)
+  f <- evalq(function(x) x + 1, globalenv())
+  closure_task <- .Call(mizu:::mizu_codec_write_call, list(f, list(1L)))
+  expect_gt(.Call(mizu:::mizu_codec_read_task_alloc_call, closure_task), 0)
+  expect_false(.Call(
+    mizu:::mizu_codec_read_task_call,
+    .Call(
+      mizu:::mizu_codec_write_call,
+      list(1L)
+    )
+  ))
+})
+
 test_that("atomic vectors round-trip byte-exactly", {
   expect_identical(codec_rt(1L), 1L)
   expect_identical(codec_rt(seq_len(1000) + 0), seq_len(1000) + 0)

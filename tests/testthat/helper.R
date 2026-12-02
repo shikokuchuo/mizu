@@ -1,3 +1,7 @@
+skip_if_no_test_hooks <- function() {
+  testthat::skip_if_not(is.loaded("mizu_test_notify_longjmp", PACKAGE = "mizu"))
+}
+
 # Forward-slashed tempfile safe to embed in child code via deparse()
 tfile <- function() gsub("\\\\", "/", tempfile())
 
