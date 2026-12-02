@@ -15,7 +15,7 @@
 
 set -euo pipefail
 
-PIN="09669c0e6239a8eee3f2a5577672318888baab6d"  # libmizu: Concatenate large_utf8 columns in mizu_arrow_col_utf8 (#15)
+PIN="90659b65347aec6763f40e85fb2721ca9f1a2720"  # libmizu: Snapshot read headers and add paired A/B driver (#16)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 DEST="$(cd "$(dirname "$0")/.." && pwd)/src/vendor/libmizu"
