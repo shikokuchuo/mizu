@@ -29,8 +29,7 @@ hook_so=$(find "$work/lib-hooks/mizu/libs" -maxdepth 1 -type f \
 nm "$hook_so" | grep 'mizu_test_notify_post_announce' >/dev/null
 nm "$hook_so" | grep 'mizu_pool_stop_test_hook' >/dev/null
 nm "$hook_so" | grep 'mizu_arrow_rows' >/dev/null
-nm "$hook_so" | grep 'mizu_assert_fail' >/dev/null
-nm "$hook_so" | grep 'mizu_r_assert_fail' >/dev/null
+strings "$hook_so" | grep -F 'assertion failed:' >/dev/null
 
 # --preclean, separate objects and unset opt-ins prevent a stale flag build.
 env -u MIZU_DEBUG -u MIZU_TEST_HOOKS \
@@ -39,8 +38,9 @@ release_so=$(find "$work/lib-release/mizu/libs" -maxdepth 1 -type f \
   \( -name 'mizu.so' -o -name 'mizu.dll' \) | head -1)
 if nm "$release_so" | grep -E \
     'mizu_test_|mizu_pool_stop_test_hook|mizu_arrow_rows|mizu_(r_)?assert' \
-    >/dev/null; then
-  echo 'release library contains hook or assertion symbols' >&2
+    >/dev/null || \
+    strings "$release_so" | grep -F 'assertion failed:' >/dev/null; then
+  echo 'release library contains hook or assertion code' >&2
   exit 1
 fi
 nm "$release_so" | grep -E '[[:space:]]_?mizu_arrow_write$' >/dev/null
