@@ -30,8 +30,9 @@ fallback).
 R CMD INSTALL .                       # build + install
 Rscript -e 'devtools::build_readme()' # regenerate README.md from README.Rmd — edit the .Rmd, never README.md directly
 Rscript dev/vignettes/precompile.R    # regenerate vignettes/{name}.qmd from dev/vignettes/_{name}.qmd — edit the _-prefixed source, never vignettes/ directly
-bash tools/vendor-libmizu.sh           # re-vendor src/vendor/libmizu/ (the core)
-bash tools/test-hooks.sh                # vendor tests + clean-copy hook suite + release hook-absence proof
+bash tools/vendor-libmizu.sh            # re-vendor src/vendor/libmizu/ (the core)
+python3 tools/verify_vendor_libmizu.py  # verify every vendored source/fixture digest, any CWD
+MIZU_DEBUG=1 bash tools/test-hooks.sh    # vendor tests + clean-copy debug/hook suite + release proof
 ```
 
 ``` r
@@ -56,16 +57,25 @@ devtools::document() # redocument package
 devtools::check()
 ```
 
-`tools/test-hooks.sh` tests the vendor script’s local-ref / dirty-tree
-gates and fixture digests, copies the tree, builds with
-`MIZU_TEST_HOOKS=1` into a separate library, runs the full suite and the
-allocation controls, then rebuilds release objects and rejects any
-`mizu_test_*` symbol. The guarded seams cover notify unwind / endpoint
-failures and state, direct task decoding and allocation counts, empty
-paths, and read-header mutation;
+`tools/test_vendor_libmizu.py` tests the vendor script’s local-ref /
+dirty-tree gates and the verifier’s modified / missing / unrecorded-file
+detection. `tools/verify_vendor_libmizu.py` checks every source, header
+and interop fixture against `VENDOR` from the repository root without
+regenerating it or needing a sibling checkout. `tools/test-hooks.sh`
+copies the tree, builds with `MIZU_DEBUG=1 MIZU_TEST_HOOKS=1` into a
+separate library, runs the full suite and the allocation controls, then
+explicitly undefines both for a release rebuild. It positively checks
+debug/hook symbols and rejects `mizu_test_*`,
+`mizu_pool_stop_test_hook`, `mizu_arrow_rows` and assertion helpers from
+release while requiring production `mizu_arrow_write`. The guarded seams
+cover notify unwind / endpoint failures and state, direct task decoding
+and allocation counts, empty paths, and read-header mutation;
 [`mizu_pool_dump()`](https://shikokuchuo.net/mizu/dev/reference/mizu_pool_dump.md)’s
 per-task `waiter` word is the stale-announce oracle. Ordinary release
-installs define neither the hooks nor their registrations.
+installs define neither `MIZU_DEBUG` nor `MIZU_TEST_HOOKS`;
+`src/mizu_assert.h` provides the pure-C `MIZU_R_ASSERT` (abort with
+file/line under debug, no condition evaluation otherwise), safe for
+listener and unwind paths.
 
 Cross-process tests spawn fresh `Rscript` children that
 [`library(mizu)`](https://shikokuchuo.net/mizu/) from the *installed*
@@ -111,10 +121,10 @@ upstream and land here by re-running the script (default: the pinned
 ref):
 
 - `src/vendor/libmizu/` — the whole core (mizu.h + mizu_ext.h +
-  internal.h + all TUs except `bytes.c` — upstream’s C reference
-  binding, which this binding replaces — and `ext.c`: the exported FFI
-  half of mizu_ext.h, whose dual-form inlines every TU here carries —
-  nothing references either’s symbols), zero substitutions
+  mizu_attr.h + internal.h + all TUs except `bytes.c` — upstream’s C
+  reference binding, which this binding replaces — and `ext.c`: the
+  exported FFI half of mizu_ext.h, whose dual-form inlines every TU here
+  carries — nothing references either’s symbols), zero substitutions
   (`tools/vendor-libmizu.sh`; the namespaces coincide by design). The
   package’s own TUs compile against `mizu_ext.h` — never `internal.h`,
   which only the vendored core TUs and the view layer include (the view
@@ -546,13 +556,13 @@ Cross-cutting invariants (shared by channel and pool):
   `python3 tools/test_rchk_gate.py` tests the parser.
 
 The tracked `dev/san/mizu-m1san/` lane builds pinned R-devel under clang
-ASan/UBSan and runs either the CRAN-mode suite or the full `NOT_CRAN`
-suite with `MIZU_TEST_HOOKS=1`; its runner fails on test failures and
-sanitizer diagnostics. See its README for the docker commands and
-Linux-versus-CRAN coverage limits. `.github/workflows/sanitizers.yaml`
-exposes both modes manually and uploads logs. Each new memory-safety
-canary must also be run against the unfixed source to prove it fails
-there.
+ASan/UBSan with `MIZU_DEBUG=1` and runs either the CRAN-mode suite or
+the full `NOT_CRAN` suite with `MIZU_TEST_HOOKS=1`; its runner fails on
+test failures and sanitizer diagnostics. See its README for the docker
+commands and Linux-versus-CRAN coverage limits.
+`.github/workflows/sanitizers.yaml` exposes both modes manually and
+uploads logs. Each new memory-safety canary must also be run against the
+unfixed source to prove it fails there.
 
 Process model: children are spawned through a static `Rscript` runner
 (`R/spawn.R`, `inst/scripts/mizu-child.R`); the entry expression and
