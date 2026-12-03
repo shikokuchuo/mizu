@@ -2445,3 +2445,24 @@ difference is within its spread on both rows; there is no best-known update.
 
 Status: full candidate suite 6361 pass / 0 fail / 0 warn; rchk analyzed 1395
 functions with zero package findings.
+
+## 2026-12-03 — preliminary snapshot and notify enrollment
+
+A/B isolation, log only: `a703b6b` against the preliminary working tree.
+R 4.6.2, Apple clang 21 with the usual `-flto`, M4 Pro; freshly installed
+identical release arms. Twenty alternating AB/BA pairs per row, one raw
+measurement per invocation, covering the channel / pool snapshot paths and the
+arm-free terminal, burst-drain and batch-collect forms. Every paired
+difference sits within its spread; there is no best-known update.
+
+| row | baseline median | candidate median | paired difference median (IQR) | paired ratio median |
+|---|---:|---:|---:|---:|
+| channel round trip | 0.8877 us | 0.8884 us | -0.0031 (0.0621) us | 0.997 |
+| pool collect | 1.1132 us | 1.1134 us | 0.0203 (0.1286) us | 1.019 |
+| batch collect | 0.2165 us | 0.2129 us | -0.0084 (0.0199) us | 0.961 |
+| async burst drain | 0.2351 us | 0.2356 us | 0.0049 (0.0410) us | 1.021 |
+| already-terminal async enrollment | 89.9438 us | 89.7284 us | -0.0865 (1.6385) us | 0.999 |
+
+Status: hook suite 6411 pass and release suite 6367 pass / 0 fail / 0 warn;
+the new R snapshot, view and pre-announce regressions fail on `a703b6b` for
+the intended reasons.

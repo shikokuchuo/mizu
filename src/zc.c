@@ -970,11 +970,8 @@ int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
   return 1;
 }
 
-SEXP mizu_zc_ref_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
+SEXP mizu_zc_ref_read(const unsigned char *payload, uint32_t len,
                      int *gone, mizu_zc_cache *oc) {
-  const uint32_t len = hdr->len;
-  if (len == 0 || len >= MIZU_VIEW_IDENTIFIER_MAX)
-    Rf_error("mizu: corrupt payload slot");
   char buf[MIZU_VIEW_IDENTIFIER_MAX];
   memcpy(buf, payload, len);
   buf[len] = '\0';
@@ -1042,8 +1039,8 @@ static void mizu_zc_wire_rel(void *arg) {
    producer recycle a referenced region whose claims then resolve onto new
    data. A fresh split mapping per region (never the view layer's resolve
    cache: a loan holds no view, so the cache's same-cycle GC order
-   guarantee does not cover it). A gone or unparseable region is skipped:
-   the lazy reader raises there. */
+   guarantee does not cover it). A gone, unparseable or non-layout region is
+   skipped: the lazy reader raises there. */
 struct mizl_loan_ctx {
   mizu_zc_rel *rel;
   char (*names)[MIZU_NAME_MAX];
@@ -1064,6 +1061,14 @@ static void mizu_zc_mizl_loan(const char *id, int len, void *ctx) {
     if (strcmp(c->names[i], name) == 0) return;
   mizu_shm *loan = mizu_zc_open(name);
   if (loan == NULL) return;
+  uint32_t magic;
+  memcpy(&magic, loan->addr, sizeof magic);
+  if (magic != MIZU_MAGIC_VEC && magic != MIZU_MAGIC_STR &&
+      magic != MIZU_MAGIC_LIST) {
+    mizu_shm_close_stack(loan, 0);
+    free(loan);
+    return;
+  }
   mizu_zc_ref(loan);
   mizu_zc_rel *rel = c->rel;
   if (rel->nloans == rel->loans_cap) {

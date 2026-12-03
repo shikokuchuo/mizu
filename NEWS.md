@@ -19,6 +19,8 @@
 * Faster by-value sends of Arrow tables, including nested tables and sends that cannot use a shared-memory frame region.
 * Faster resolution of pool task promises with `mizu_collect_async()` and `as.promise()`, particularly when many tasks are awaiting collection.
 * Fixed pool task promises failing on retry after an interruption.
+* Fixed `mizu_recv()` and `mizu_collect()` reading corrupt data when a peer changes a message during the read. Zero-copy views now reject more forms of corrupted shared memory.
+* Fixed asynchronous pool collects leaving valid tasks uncollectible after an invalid task or a setup error.
 
 # mizu 0.1.1
 

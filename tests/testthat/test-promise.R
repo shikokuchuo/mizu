@@ -951,6 +951,68 @@ test_that("a timed-out collection releases its tasks for re-enrollment", {
   expect_identical(mizu_collect(ts[[2L]], 5), 2L)
 })
 
+test_that("pre-announce enrollment validates every task before settling", {
+  skip_if_no_test_hooks()
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  ctrl <- p[["ctrl"]]
+  t1 <- mizu_submit(ctrl, 1L)
+  t2 <- mizu_submit(ctrl, 2L)
+  pool_step(p)
+  pool_step(p)
+  expect_identical(mizu_collect(t2, 5), 2L)
+  st <- mizu:::notify_pool_state(ctrl)
+  enroll <- function(tasks, mode) {
+    .Call(
+      mizu:::mizu_pool_notify_enroll,
+      ctrl,
+      st,
+      new.env(),
+      tasks,
+      mode,
+      NULL
+    )
+  }
+  expect_identical(enroll(list(t1), 0L), TRUE)
+  expect_identical(.Call(mizu:::mizu_test_pool_notify_state, ctrl), 0L)
+  expect_error(
+    enroll(list(t1, t2), 1L),
+    "collected or invalidated",
+    class = "mizu_error"
+  )
+  expect_identical(.Call(mizu:::mizu_test_pool_notify_state, ctrl), 0L)
+  expect_identical(mizu_pool_dump(ctrl)[["tasks"]][["waiter"]], -1L)
+  expect_identical(mizu_collect(t1, 5), 1L)
+})
+
+test_that("an endpoint failure rolls back the fresh arm and announces", {
+  skip_if_no_test_hooks()
+  skip_if_no_promises()
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  ctrl <- p[["ctrl"]]
+  t <- mizu_submit(ctrl, 1L)
+  st <- mizu:::notify_pool_state(ctrl)
+  w <- new.env()
+  .Call(mizu:::mizu_test_notify_endpoint_failure_set, TRUE)
+  expect_error(
+    .Call(mizu:::mizu_pool_notify_enroll, ctrl, st, w, list(t), 0L, NULL),
+    "test: endpoint failure"
+  )
+  expect_identical(mizu_pool_dump(ctrl)[["tasks"]][["waiter"]], -1L)
+  expect_identical(.Call(mizu:::mizu_pool_notify_count, ctrl), 0L)
+  expect_identical(.Call(mizu:::mizu_test_pool_notify_state, ctrl), 1L)
+  expect_identical(
+    .Call(mizu:::mizu_pool_notify_enroll, ctrl, st, w, list(t), 0L, NULL),
+    FALSE
+  )
+  expect_identical(.Call(mizu:::mizu_test_pool_notify_state, ctrl), 2L)
+  expect_identical(mizu_pool_dump(ctrl)[["tasks"]][["waiter"]], 0L)
+  expect_identical(.Call(mizu:::mizu_pool_notify_remove, ctrl, w), TRUE)
+  expect_identical(mizu_pool_dump(ctrl)[["tasks"]][["waiter"]], -1L)
+  mizu_cancel(t)
+})
+
 test_that("a post-announce unwind withdraws and allows re-enrollment", {
   skip_if_no_test_hooks()
   p <- pool_pair()

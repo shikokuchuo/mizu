@@ -284,12 +284,13 @@ void mizu_vec_sink(void *ctx, size_t i, void *obj) {
    a separate decision"), the result slot staying published-but-unread for
    the task finalizer — with the same stash for the collect veneers to
    signal in place of the core's generic read-failure record. */
-typedef void *(*mizu_read_impl_fn)(const mizu_slot_hdr *,
+typedef void *(*mizu_read_impl_fn)(const mizu_slot_hdr *, uint32_t,
                                    const unsigned char *, size_t,
                                    mizu_read_ctx *);
 typedef struct {
   mizu_read_impl_fn fn;
   const mizu_slot_hdr *hdr;
+  uint32_t kind;
   const unsigned char *payload;
   size_t limit;
   mizu_read_ctx *ctx;
@@ -300,7 +301,7 @@ typedef struct {
 
 static SEXP mizu_read_catch_body(void *d) {
   mizu_read_catch_s *c = (mizu_read_catch_s *) d;
-  c->out = c->fn(c->hdr, c->payload, c->limit, c->ctx);
+  c->out = c->fn(c->hdr, c->kind, c->payload, c->limit, c->ctx);
   return R_NilValue;
 }
 
@@ -318,10 +319,12 @@ static void mizu_read_toplevel_run(void *d) {
 /* The stash is a SET_VECTOR_ELT only: nothing allocates between the catch
    and the store. */
 static void *mizu_read_guard(mizu_read_impl_fn fn,
-                             const mizu_slot_hdr *hdr,
+                             const mizu_slot_hdr *hdr, uint32_t kind,
                              const unsigned char *payload, size_t limit,
                              mizu_read_ctx *ctx, int consume) {
-  mizu_read_catch_s c = { fn, hdr, payload, limit, ctx, NULL, 0, R_NilValue };
+  mizu_read_catch_s c = {
+    fn, hdr, kind, payload, limit, ctx, NULL, 0, R_NilValue
+  };
   /* the catch is R_ToplevelExec, not R_tryCatchError: it restores the
      protect stack across the jump at context cost only (~0.1 us against
      ~6-9 us for the handler form — this is a hot verb) */
@@ -343,29 +346,30 @@ static void *mizu_read_guard(mizu_read_impl_fn fn,
 /* The transport has already resolved an arena-referencing frame to its byte
    range (payload, limit), so the ARENA / channel RAWSPILL kinds below read
    resolved bytes — the arena base never leaves the transport. */
-static void *mizu_r_read_channel_impl(const mizu_slot_hdr *hdr,
+static void *mizu_r_read_channel_impl(const mizu_slot_hdr *hdr, uint32_t kind,
                                       const unsigned char *payload,
                                       size_t limit,
                                       mizu_read_ctx *ctx) {
-  if (hdr->kind == MIZU_KIND_ARENA) {
+#ifdef MIZU_TEST_HOOKS
+  mizu_test_read_kind_mutation(hdr);
+#endif
+  if (kind == MIZU_KIND_ARENA) {
     /* resolved stream bytes; limit is the arena-validated length */
     return (void *) mizu_stream_read(payload, limit, ctx, 1);
   }
-  if (hdr->kind == MIZU_KIND_RAWSPILL) {
+  if (kind == MIZU_KIND_RAWSPILL) {
     /* resolved RAWVEC bytes (the pool's region framing of this kind is
        read in mizu_payload_read) */
     int type = (int) hdr->aux;
     size_t elt = mizu_view_sizeof_elt(type);
-    /* one read: the slot is peer-writable, so the bound and the limit
-       must be one snapshot (chan_read's discipline) */
-    uint32_t len = hdr->len;
+    const uint32_t len = hdr->len;
     if (elt == 0 || len > limit || len % elt != 0)
       Rf_error("mizu: corrupt payload slot");
     SEXP y = mizu_wire_alloc(type, (R_xlen_t) (len / elt));
     memcpy(mizu_vec_ptr(y), payload, len);
     return (void *) y;
   }
-  return mizu_payload_read(hdr, payload, (uint32_t) limit, ctx, 1);
+  return mizu_payload_read(hdr, kind, payload, (uint32_t) limit, ctx, 1);
 }
 
 /* The registered read_fn: the contained form of the above (CONSUME on a
@@ -377,14 +381,15 @@ static void *mizu_r_read_channel_impl(const mizu_slot_hdr *hdr,
 void *mizu_r_read_channel(const mizu_slot_hdr *hdr,
                           const unsigned char *payload, size_t limit,
                           mizu_read_ctx *ctx) {
-  switch (hdr->kind) {
+  const uint32_t kind = hdr->kind;
+  switch (kind) {
   case MIZU_KIND_NIL:
   case MIZU_KIND_STR1:
   case MIZU_KIND_RAWVEC:
   case MIZU_KIND_RAWSPILL:
-    return mizu_r_read_channel_impl(hdr, payload, limit, ctx);
+    return mizu_r_read_channel_impl(hdr, kind, payload, limit, ctx);
   default:
-    return mizu_read_guard(mizu_r_read_channel_impl, hdr, payload, limit,
+    return mizu_read_guard(mizu_r_read_channel_impl, hdr, kind, payload, limit,
                            ctx, 1);
   }
 }
@@ -561,17 +566,20 @@ void mizu_r_batch_anchor_push(SEXP v) {
    veneer branches on (a task value that is itself a condition stays bare).
    The product is unprotected: the core's claim tail allocates nothing before
    the verb returns it (in a batch collect the anchor above roots it). */
-static void *mizu_r_read_pool_impl(const mizu_slot_hdr *hdr,
+static void *mizu_r_read_pool_impl(const mizu_slot_hdr *hdr, uint32_t kind,
                                    const unsigned char *payload,
                                    size_t limit, mizu_read_ctx *ctx) {
+#ifdef MIZU_TEST_HOOKS
+  mizu_test_read_kind_mutation(hdr);
+#endif
   switch (ctx->outcome) {
   case MIZU_RS_OK:
     /* no consume_foreign: a foreign worker's result is an 'I' stream the
        dispatch reads; another language's private frame is corruption
        here — raise in place rather than consume */
-    return mizu_payload_read(hdr, payload, (uint32_t) limit, ctx, 0);
+    return mizu_payload_read(hdr, kind, payload, (uint32_t) limit, ctx, 0);
   case MIZU_RS_ERR: {
-    SEXP cond = mizu_payload_read(hdr, payload, (uint32_t) limit, ctx, 0);
+    SEXP cond = mizu_payload_read(hdr, kind, payload, (uint32_t) limit, ctx, 0);
     if (cond == NULL) return NULL;              /* ctx->gone set */
     return mizu_caught(cond);
   }
@@ -601,15 +609,17 @@ static void *mizu_r_read_pool_impl(const mizu_slot_hdr *hdr,
 void *mizu_r_read_pool(const mizu_slot_hdr *hdr, const unsigned char *payload,
                        size_t limit, mizu_read_ctx *ctx) {
   void *v;
-  switch (hdr->kind) {
+  const uint32_t kind = hdr->kind;
+  switch (kind) {
   case MIZU_KIND_NIL:
   case MIZU_KIND_STR1:
   case MIZU_KIND_RAWVEC:
   case MIZU_KIND_RAWSPILL:
-    v = mizu_r_read_pool_impl(hdr, payload, limit, ctx);
+    v = mizu_r_read_pool_impl(hdr, kind, payload, limit, ctx);
     break;
   default:
-    v = mizu_read_guard(mizu_r_read_pool_impl, hdr, payload, limit, ctx, 0);
+    v = mizu_read_guard(mizu_r_read_pool_impl, hdr, kind, payload, limit,
+                        ctx, 0);
   }
   if (mizu_r_batch_anchor != NULL && v != NULL)
     mizu_r_batch_anchor_push((SEXP) v);
@@ -878,9 +888,9 @@ static SEXP pool_task_body(void *data) {
     }
   }
   SEXP expr = R_NilValue, args = R_NilValue;
-  /* one read of the entry length — the slot header is peer-writable */
+  const uint32_t kind = c->hdr->kind;
   const uint32_t entry_len = c->hdr->len;
-  if (c->hdr->kind == MIZU_KIND_INLINE && entry_len <= c->limit &&
+  if (kind == MIZU_KIND_INLINE && entry_len <= c->limit &&
       mizu_codec_read_task(c->payload, (size_t) entry_len,
                            &expr, &args)) {
     PROTECT(expr);
@@ -888,9 +898,10 @@ static SEXP pool_task_body(void *data) {
   } else {
     /* a spilled private frame reads from the bytes the dispatch already
        resolved — a second open would be a cache probe at best */
-    SEXP pl = c->hdr->kind == MIZU_KIND_SHM_RAW && bytes != NULL ?
+    SEXP pl = kind == MIZU_KIND_SHM_RAW && bytes != NULL ?
       mizu_stream_read(bytes, blen, c->ctx, 0) :
-      mizu_payload_read(c->hdr, c->payload, (uint32_t) c->limit, c->ctx, 0);
+      mizu_payload_read(c->hdr, kind, c->payload, (uint32_t) c->limit,
+                        c->ctx, 0);
     if (c->ctx->gone) {
       c->died = 1;
       return R_NilValue;

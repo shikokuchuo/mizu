@@ -9,7 +9,7 @@ R CMD INSTALL .                       # build + install
 Rscript -e 'devtools::build_readme()' # regenerate README.md from README.Rmd — edit the .Rmd, never README.md directly
 Rscript dev/vignettes/precompile.R    # regenerate vignettes/{name}.qmd from dev/vignettes/_{name}.qmd — edit the _-prefixed source, never vignettes/ directly
 bash tools/vendor-libmizu.sh           # re-vendor src/vendor/libmizu/ (the core)
-bash tools/test-hooks.sh                # clean-copy hook suite + release hook-absence proof
+bash tools/test-hooks.sh                # vendor tests + clean-copy hook suite + release hook-absence proof
 ```
 
 ```R
@@ -33,7 +33,7 @@ devtools::document() # redocument package
 devtools::check()
 ```
 
-`tools/test-hooks.sh` copies the tree, builds with `MIZU_TEST_HOOKS=1` into a separate library, runs the full suite and the allocation controls, then rebuilds release objects and rejects any `mizu_test_*` symbol. The guarded seams are the post-announce longjmp injector and direct task decoder; `mizu_pool_dump()`'s per-task `waiter` word is the stale-announce oracle. Ordinary release installs define neither the hooks nor their registrations.
+`tools/test-hooks.sh` tests the vendor script's local-ref / dirty-tree gates and fixture digests, copies the tree, builds with `MIZU_TEST_HOOKS=1` into a separate library, runs the full suite and the allocation controls, then rebuilds release objects and rejects any `mizu_test_*` symbol. The guarded seams cover notify unwind / endpoint failures and state, direct task decoding and allocation counts, empty paths, and read-header mutation; `mizu_pool_dump()`'s per-task `waiter` word is the stale-announce oracle. Ordinary release installs define neither the hooks nor their registrations.
 
 Cross-process tests spawn fresh `Rscript` children that `library(mizu)` from the *installed* library. Under a bare `load_all()` they skip via `skip_if_no_child_mizu()`; with a stale installed copy the children run different code than the test process. **After changing `src/` or `R/`, run `R CMD INSTALL .` before the test suite.**
 

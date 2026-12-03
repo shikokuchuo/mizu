@@ -372,15 +372,14 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
 
 // Read -----------------------------------------------------------------------
 
-SEXP mizu_payload_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
-                       uint32_t inline_max, mizu_read_ctx *ctx,
-                       int consume_foreign) {
+SEXP mizu_payload_read(const mizu_slot_hdr *hdr, uint32_t kind,
+                       const unsigned char *payload, uint32_t inline_max,
+                       mizu_read_ctx *ctx, int consume_foreign) {
   mizu_zc_cache *zoc = &((mizu_r_handle *) ctx->binding_ctx)->zoc;
-  switch (hdr->kind) {
+  switch (kind) {
   case MIZU_KIND_NIL:
     return R_NilValue;
   case MIZU_KIND_STR1: {
-    /* one read of each: the slot is peer-writable (RAWVEC's discipline) */
     const uint64_t aux = hdr->aux;
     const uint32_t len = hdr->len;
     if (aux == MIZU_STR1_NA) {
@@ -399,7 +398,6 @@ SEXP mizu_payload_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
     return y;
   }
   case MIZU_KIND_INLINE: {
-    /* one read: the slot is peer-writable */
     const uint32_t len = hdr->len;
     if (len > inline_max || len == 0)
       Rf_error("mizu: corrupt payload slot");
@@ -408,9 +406,7 @@ SEXP mizu_payload_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
   case MIZU_KIND_RAWVEC: {
     int type = (int) hdr->aux;
     size_t elt = mizu_view_sizeof_elt(type);
-    /* one read: the slot is peer-writable, so the bound and the limit
-       must be one snapshot */
-    uint32_t len = hdr->len;
+    const uint32_t len = hdr->len;
     if (elt == 0 || len > inline_max || len % elt != 0)
       Rf_error("mizu: corrupt payload slot");
     SEXP y = mizu_wire_alloc(type, (R_xlen_t) (len / elt));
@@ -422,20 +418,19 @@ SEXP mizu_payload_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
     return ctx->gone ? NULL : v;
   }
   case MIZU_KIND_REF: {
-    /* the identifier caps at 1024 below, but the slot only carries
-       inline_max — bound the read to the slot first, as the other inline
-       kinds do */
-    if (hdr->len > inline_max)
+    const uint32_t len = hdr->len;
+    if (len == 0 || len > inline_max || len >= MIZU_VIEW_IDENTIFIER_MAX)
       Rf_error("mizu: corrupt payload slot");
-    SEXP v = mizu_zc_ref_read(hdr, payload, &ctx->gone, zoc);
+#ifdef MIZU_TEST_HOOKS
+    mizu_test_read_len_mutation(hdr);
+#endif
+    SEXP v = mizu_zc_ref_read(payload, len, &ctx->gone, zoc);
     return ctx->gone ? NULL : v;
   }
   case MIZU_KIND_RAWSPILL: {
     /* pool framing: the region name in the payload, its length and the
        SEXPTYPE packed in aux (the channel's arena framing of the same
        kind is resolved by the transport, never reaching here) */
-    /* one read of each: the slot is peer-writable, so the bound, the
-       alloc and the memcpy must agree (RAWVEC's discipline) */
     const uint64_t aux = hdr->aux;
     const uint32_t len = hdr->len;
     int type = mizu_aux_type(aux);
@@ -452,16 +447,14 @@ SEXP mizu_payload_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
     return y;
   }
   case MIZU_KIND_SHM_RAW: {
-    if (hdr->len == 0 || hdr->len >= MIZU_NAME_MAX)
+    const uint32_t name_len = hdr->len;
+    const uint64_t aux = hdr->aux;
+    if (name_len == 0 || name_len >= MIZU_NAME_MAX)
       Rf_error("mizu: corrupt payload slot");
-    mizu_shm *shm = mizu_read_region(ctx, payload, hdr->len);
+    mizu_shm *shm = mizu_read_region(ctx, payload, name_len);
     if (shm == NULL) return NULL;         /* ctx->gone set */
-    /* aux is the exact stream length: a recycled region is larger than the
-       stream it carries, and the slack bytes are a previous payload's. One
-       read — the slot is peer-writable */
-    uint64_t aux = hdr->aux;
-    size_t len = aux != 0 && aux <= (uint64_t) shm->size ?
-      (size_t) aux : shm->size;
+    if (aux > (uint64_t) shm->size) Rf_error("mizu: corrupt payload slot");
+    size_t len = aux != 0 ? (size_t) aux : shm->size;
     return mizu_stream_read((unsigned char *) shm->addr, len, ctx,
                             consume_foreign);
   }

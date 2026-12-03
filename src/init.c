@@ -195,8 +195,13 @@ static const R_CallMethodDef CallEntries[] = {
   {"mizu_arrow_export",           (DL_FUNC) &mizu_arrow_export_call,         3},
 #ifdef MIZU_TEST_HOOKS
   {"mizu_test_notify_longjmp",    (DL_FUNC) &mizu_test_notify_longjmp,       1},
+  {"mizu_test_notify_endpoint_failure_set", (DL_FUNC) &mizu_test_notify_endpoint_failure_set, 1},
+  {"mizu_test_pool_notify_state", (DL_FUNC) &mizu_test_pool_notify_state,    1},
   {"mizu_codec_read_task_call",   (DL_FUNC) &mizu_codec_read_task_call,      1},
   {"mizu_codec_read_task_alloc_call", (DL_FUNC) &mizu_codec_read_task_alloc_call, 1},
+  {"mizu_test_view_walk_empty_path", (DL_FUNC) &mizu_test_view_walk_empty_path, 1},
+  {"mizu_test_view_path_entry_empty", (DL_FUNC) &mizu_test_view_path_entry_empty, 1},
+  {"mizu_test_read_mutation",     (DL_FUNC) &mizu_test_read_mutation,         1},
 #endif
   {NULL, NULL, 0}
 };

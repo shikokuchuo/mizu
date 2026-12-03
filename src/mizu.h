@@ -447,9 +447,9 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
    decline condition on the handle and fail the read with MIZU_READ_CONSUME,
    so the slot is consumed before the veneer signals it; without it (the
    pool), raise in place. */
-SEXP mizu_payload_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
-                       uint32_t inline_max, mizu_read_ctx *ctx,
-                       int consume_foreign);
+SEXP mizu_payload_read(const mizu_slot_hdr *hdr, uint32_t kind,
+                       const unsigned char *payload, uint32_t inline_max,
+                       mizu_read_ctx *ctx, int consume_foreign);
 /* The one first-byte dispatch of the serialize tiers (the codec registry
    in DESIGN.md): 'I' the interchange stream, 'R' the compact codec, 'B' /
    'X' / 'A' R native streams, anything else ('P', pickle, or unlisted) the
@@ -547,7 +547,7 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
 int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps);
 SEXP mizu_zc_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
                   int *gone, mizu_zc_cache *oc);
-SEXP mizu_zc_ref_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
+SEXP mizu_zc_ref_read(const unsigned char *payload, uint32_t len,
                       int *gone, mizu_zc_cache *oc);
 SEXP mizu_zc_lookup_wrap(mizu_zc_cache *oc, const unsigned char *name,
                          uint32_t len);
@@ -886,6 +886,9 @@ void mizu_r_notify_refuse(mizu_r_handle *h, const mizu_task *ts, size_t n);
 #ifdef MIZU_TEST_HOOKS
 void mizu_test_notify_post_announce(void);
 SEXP mizu_test_notify_longjmp(SEXP);
+void mizu_test_notify_endpoint_failure(void);
+SEXP mizu_test_notify_endpoint_failure_set(SEXP);
+SEXP mizu_test_pool_notify_state(SEXP);
 #endif
 /* map.c */
 SEXP mizu_map_eligible(SEXP);
@@ -932,5 +935,13 @@ SEXP mizu_map_rng_seek(SEXP, SEXP);
 SEXP mizu_map_rng_install(SEXP);
 /* zc.c */
 SEXP mizu_zc_view_name_call(SEXP);
+/* test_hooks.c */
+#ifdef MIZU_TEST_HOOKS
+SEXP mizu_test_view_walk_empty_path(SEXP);
+SEXP mizu_test_view_path_entry_empty(SEXP);
+SEXP mizu_test_read_mutation(SEXP);
+void mizu_test_read_kind_mutation(const mizu_slot_hdr *);
+void mizu_test_read_len_mutation(const mizu_slot_hdr *);
+#endif
 
 #endif /* MIZU_H */
