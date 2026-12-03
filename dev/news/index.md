@@ -2,6 +2,7 @@
 
 ## mizu (development version)
 
+- Faster `[` subsetting of received atomic vector views.
 - [`mizu_as_arrow()`](https://shikokuchuo.net/mizu/dev/reference/mizu_as_arrow.md)
   now also accepts an atomic vector, exported as a single Arrow array; a
   matrix exports flat, in column-major order.
