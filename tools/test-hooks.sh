@@ -9,6 +9,8 @@ work=$(mktemp -d "$base/mizu-test-hooks.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/source" "$work/lib-hooks" "$work/lib-release"
 
+python3 "$root/tools/test_vendor_libmizu.py"
+
 tar --exclude=.git --exclude=.posit --exclude='*.o' --exclude='*.so' \
   --exclude='*.dll' -C "$root" -cf - . | tar -C "$work/source" -xf -
 

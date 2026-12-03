@@ -2442,6 +2442,7 @@ static SEXP mizu_view_list_Serialized_state(SEXP x) {
    chain (the caller's region wrap — shm_ptr below, or an embedder's). */
 SEXP mizu_view_walk_path(unsigned char *base, int64_t region_size,
                     const int32_t *path, int path_len, SEXP keeper) {
+  if (path_len <= 0) Rf_error("mizu: empty view path");
 
   /* Root view (index = -1): uniform chain shape with mizu_view_open_list. */
   SEXP root_view = PROTECT(mizu_view_make_extptr(
@@ -2519,9 +2520,9 @@ SEXP mizu_view_resolve_id(const char *id, SEXP keeper) {
 // Remote-leaf (MIZL directory tag 33) reader ------------------------------------
 
 /* The resolved leaf's descriptor for a bare-name reference: length and
-   attrs-blob size off the (already validated) header, and whether the form
-   records known-NA-free — an MIZH header pair does; a bare MIZS root and
-   an MIZL root do not. */
+   attrs-blob size off the root header, whose magic is re-checked against peer
+   rewrites, and whether the form records known-NA-free — an MIZH header pair
+   does; a bare MIZS root and an MIZL root do not. */
 static void mizu_view_root_descriptor(const unsigned char *base,
                                       int64_t *length, int64_t *attrs,
                                       int *na_free) {
@@ -2540,12 +2541,14 @@ static void mizu_view_root_descriptor(const unsigned char *base,
     memcpy(length, base + 8, 8);
     *attrs = attrs32;
     *na_free = 0;
-  } else {   /* MIZU_MAGIC_LIST */
+  } else if (magic == MIZU_MAGIC_LIST) {
     int32_t n;
     memcpy(&n, base + 4, 4);
     memcpy(attrs, base + 16, 8);
     *length = n;
     *na_free = 0;
+  } else {
+    Rf_error("mizu: invalid or corrupted shared memory region");
   }
 }
 
@@ -2556,6 +2559,7 @@ int mizu_view_path_entry(const unsigned char *base, int64_t region_size,
                          const int32_t *path, int path_len,
                          const unsigned char **leaf_base,
                          mizu_mizl_entry *out) {
+  if (path_len <= 0) return -1;
   const unsigned char *cur = base;
   int64_t cur_size = region_size;
   for (int k = 0; k < path_len - 1; k++) {

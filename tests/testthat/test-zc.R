@@ -546,6 +546,42 @@ test_that("a REF slot with len past inline_max is rejected before reading", {
   channel_end(p)
 })
 
+test_that("R read hooks dispatch from one header kind", {
+  skip_if_no_test_hooks()
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  mizu_send(p[["host"]], 42L)
+  .Call(mizu:::mizu_test_read_mutation, 1L)
+  expect_identical(mizu_recv(p[["peer"]], 5), 42L)
+  expect_identical(.Call(mizu:::mizu_test_read_mutation, 0L), 1L)
+})
+
+test_that("pool read hooks dispatch from one header kind", {
+  skip_if_no_test_hooks()
+  pp <- pool_pair()
+  on.exit(pool_end(pp), add = TRUE)
+  t <- mizu_submit(pp[["ctrl"]], 42L)
+  pool_step(pp)
+  .Call(mizu:::mizu_test_read_mutation, 1L)
+  expect_identical(mizu_collect(t, 5), 42L)
+  expect_identical(.Call(mizu:::mizu_test_read_mutation, 0L), 1L)
+})
+
+test_that("REF reads keep the validated identifier length", {
+  skip_if_no_test_hooks()
+  p <- channel_pair(slot_size = 64L, arena_size = 0)
+  on.exit(channel_end(p))
+  x <- runif(10000)
+  mizu_send(p[["host"]], x)
+  y <- mizu_recv(p[["peer"]], 5)
+  mizu_send(p[["peer"]], y)
+  .Call(mizu:::mizu_test_read_mutation, 2L)
+  z <- mizu_recv(p[["host"]], 5)
+  expect_true(is_view(z))
+  expect_identical(.Call(mizu:::mizu_test_read_mutation, 0L), 2L)
+  expect_identical(as.numeric(z), x)
+})
+
 test_that("pool results cross as views; a held result pins the worker's region", {
   skip_on_cran() # the worker's region release rides a finalizer at gc()
   p <- pool_pair()
@@ -1171,6 +1207,20 @@ test_that("remote-leaf path walk rejections name the failure", {
   channel_end(fx[["p"]])
 })
 
+test_that("view path helpers reject an empty path before indexing it", {
+  skip_if_no_test_hooks()
+  fx <- remote_leaf_pair(runif(50000))
+  expect_error(
+    .Call(mizu:::mizu_test_view_walk_empty_path, fx[["rw"]]),
+    "empty view path"
+  )
+  expect_identical(
+    .Call(mizu:::mizu_test_view_path_entry_empty, fx[["rw"]]),
+    -1L
+  )
+  channel_end(fx[["p"]])
+})
+
 test_that("a remote leaf's resolved region is re-validated on open", {
   x <- runif(50000)
 
@@ -1334,6 +1384,31 @@ test_that("the wrap-time remote-leaf walk rejects corrupt entries", {
     reflow("invalid element data")
   )
   channel_end(p)
+})
+
+test_that("the wrap-time loan validates layout magic without an unpaired unref", {
+  skip_on_cran()
+  x <- runif(50000)
+  fx <- remote_leaf_pair(x, wrap = FALSE)
+  poke_remote(fx, len = length(x))
+  before <- rc_of(fx[["ya"]])[1L]
+
+  mizu_send(fx[["p"]][["peer"]], fx[["yb"]])
+  good <- mizu_recv(fx[["p"]][["host"]], 5)
+  expect_all_true(is_view(good))
+  expect_identical(rc_of(fx[["ya"]])[1L], before + 1L)
+
+  rwa <- .Call(mizu:::mizu_region_open, fx[["id"]], TRUE)
+  .Call(mizu:::mizu_poke, rwa, 0, as.raw(0L))
+  mizu_send(fx[["p"]][["peer"]], fx[["yb"]])
+  bad <- mizu_recv(fx[["p"]][["host"]], 5)
+  expect_all_true(is_view(bad))
+  expect_identical(rc_of(fx[["ya"]])[1L], before + 1L)
+
+  rm(good, bad)
+  invisible(gc())
+  expect_identical(rc_of(fx[["ya"]])[1L], before)
+  channel_end(fx[["p"]])
 })
 
 test_that("the wrap-time remote-leaf walk validates nested regions", {
@@ -2721,6 +2796,24 @@ test_that("a tree view with a remote leaf re-sends by reference (REF loan walk)"
   )
   expect_identical(back[[1]][], x)
   expect_identical(back[[2]][], tree[[2]][])
+})
+
+test_that("a remote-leaf descriptor rejects a rewritten root magic", {
+  p <- channel_pair()
+  x <- runif(70000)
+  mizu_send(p[["host"]], x)
+  v <- mizu_recv(p[["peer"]], 5)
+  rw <- .Call(
+    mizu:::mizu_region_open,
+    .Call(mizu:::mizu_zc_view_name, v),
+    TRUE
+  )
+  .Call(mizu:::mizu_poke, rw, 0, as.raw(0L))
+  expect_error(
+    mizu_send(p[["peer"]], list(v, runif(70000))),
+    "invalid or corrupted shared memory region"
+  )
+  channel_end(p)
 })
 
 test_that("an over-deep view chain declines the identifier, values cross", {

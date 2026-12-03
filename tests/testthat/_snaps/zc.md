@@ -3,7 +3,7 @@
     Code
       mizu_recv(p[["host"]], 5)
     Condition
-      Error in `doTryCatch()`:
+      Error:
       ! mizu: corrupt payload slot
 
 # .onLoad validates and applies the mizu.gc_boundary option

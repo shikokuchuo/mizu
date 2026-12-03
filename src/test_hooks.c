@@ -4,6 +4,9 @@
 #include "mizu.h"
 
 static int notify_longjmp_armed;
+static int notify_endpoint_failure_armed;
+static int read_mutation;
+static int read_mutation_seen;
 static uint64_t alloc_count;
 
 void mizu_test_alloc_count_reset(void) { alloc_count = 0; }
@@ -43,6 +46,44 @@ SEXP mizu_test_notify_longjmp(SEXP on) {
   return Rf_ScalarLogical(old);
 }
 
+void mizu_test_notify_endpoint_failure(void) {
+  if (!notify_endpoint_failure_armed) return;
+  notify_endpoint_failure_armed = 0;
+  Rf_error("mizu test: endpoint failure");
+}
+
+SEXP mizu_test_notify_endpoint_failure_set(SEXP on) {
+  if (TYPEOF(on) != LGLSXP || XLENGTH(on) != 1 || LOGICAL(on)[0] == NA_LOGICAL)
+    Rf_error("mizu test: expected one non-NA logical");
+  const int old = notify_endpoint_failure_armed;
+  notify_endpoint_failure_armed = LOGICAL(on)[0];
+  return Rf_ScalarLogical(old);
+}
+
+SEXP mizu_test_read_mutation(SEXP mode) {
+  if (TYPEOF(mode) != INTSXP || XLENGTH(mode) != 1 || INTEGER(mode)[0] < 0 ||
+      INTEGER(mode)[0] > 2)
+    Rf_error("mizu test: expected read mutation mode 0, 1 or 2");
+  const int old = INTEGER(mode)[0] == 0 ? read_mutation_seen : read_mutation;
+  if (INTEGER(mode)[0] == 0) read_mutation_seen = 0;
+  read_mutation = INTEGER(mode)[0];
+  return Rf_ScalarInteger(old);
+}
+
+void mizu_test_read_kind_mutation(const mizu_slot_hdr *hdr) {
+  if (read_mutation != 1) return;
+  read_mutation = 0;
+  read_mutation_seen = 1;
+  ((mizu_slot_hdr *) (uintptr_t) hdr)->kind = UINT32_MAX;
+}
+
+void mizu_test_read_len_mutation(const mizu_slot_hdr *hdr) {
+  if (read_mutation != 2) return;
+  read_mutation = 0;
+  read_mutation_seen = 2;
+  ((mizu_slot_hdr *) (uintptr_t) hdr)->len = 0;
+}
+
 SEXP mizu_codec_read_task_call(SEXP bytes) {
   if (TYPEOF(bytes) != RAWSXP) Rf_error("mizu: expected a raw vector");
   SEXP expr, args;
@@ -68,4 +109,24 @@ SEXP mizu_codec_read_task_alloc_call(SEXP bytes) {
     UNPROTECT(2);
   }
   return Rf_ScalarReal(task ? (double) alloc_count : NA_REAL);
+}
+
+/* path + 1 gives unfixed builds a valid zero at path[-1], exposing the
+   missing guard without relying on an out-of-bounds read. */
+SEXP mizu_test_view_walk_empty_path(SEXP xp) {
+  mizu_shm *shm = mizu_region(xp);
+  int32_t path[2] = {0, 0};
+  return mizu_view_walk_path((unsigned char *) shm->addr, (int64_t) shm->size,
+                             path + 1, 0, xp);
+}
+
+SEXP mizu_test_view_path_entry_empty(SEXP xp) {
+  mizu_shm *shm = mizu_region(xp);
+  int32_t path[2] = {0, 0};
+  const unsigned char *leaf;
+  mizu_mizl_entry out;
+  return Rf_ScalarInteger(mizu_view_path_entry(
+    (const unsigned char *) shm->addr, (int64_t) shm->size, path + 1, 0, &leaf,
+    &out
+  ));
 }
