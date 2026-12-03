@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="698285d4a74a5046b9b2ab2564da480601f6e2f8"  # libmizu: Harden payload reads and pool coordination (#17)
+PIN="f8da7a2b09e4537776de53ef56bec599f0fcff03"  # libmizu: Hoist submitter geometry division (#18)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 DEST="$(cd "$(dirname "$0")/.." && pwd)/src/vendor/libmizu"
