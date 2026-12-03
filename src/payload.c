@@ -17,6 +17,11 @@ _Static_assert(MIZU_VIEW_FLAG_S4 == MIZU_HDR_FLAG_S4,
                "view/core S4 flag drift");
 _Static_assert(MIZU_VIEW_ELEM_S4 == MIZU_MIZL_S4,
                "view/core directory S4 bit drift");
+_Static_assert(MIZU_TYPE_LGL == LGLSXP && MIZU_TYPE_INT == INTSXP &&
+               MIZU_TYPE_REAL == REALSXP && MIZU_TYPE_CPLX == CPLXSXP &&
+               MIZU_TYPE_STR == STRSXP && MIZU_TYPE_VEC == VECSXP &&
+               MIZU_TYPE_RAW == RAWSXP,
+               "R SEXPTYPEs keep their wire tags");
 /* The MIZU_CE_* encoding constants are R's cetype_t, hoisted to the wire
    contract. */
 _Static_assert(MIZU_CE_NATIVE == CE_NATIVE, "CE_NATIVE drift");

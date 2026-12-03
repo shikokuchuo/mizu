@@ -1122,9 +1122,13 @@ SEXP mizu_pool_info_call(SEXP xp) {
 
   /* pending running ok err cancel died lost (MIZU_RS_PENDING ..
      MIZU_RS_LOST) */
-  SEXP tasks = Rf_allocVector(INTSXP, 7);
+  enum { MIZU_R_RS_STATES = MIZU_RS_LOST - MIZU_RS_PENDING + 1 };
+  _Static_assert(MIZU_R_RS_STATES == 7, "result-state summary covers every state");
+  _Static_assert(sizeof(st.tasks_by_state) / sizeof(st.tasks_by_state[0]) ==
+                 MIZU_RS_LOST + 1, "result-state summary indexes the core array");
+  SEXP tasks = Rf_allocVector(INTSXP, MIZU_R_RS_STATES);
   SET_VECTOR_ELT(out, 11, tasks);
-  for (int s = 0; s < 7; s++)
+  for (int s = 0; s < MIZU_R_RS_STATES; s++)
     INTEGER(tasks)[s] = (int) st.tasks_by_state[s + MIZU_RS_PENDING];
 
   SEXP dq = Rf_allocVector(REALSXP, (R_xlen_t) st.max_workers);

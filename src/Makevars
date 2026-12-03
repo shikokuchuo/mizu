@@ -1,8 +1,11 @@
-# Empty expansions in release builds; MIZU_TEST_HOOKS=1 selects the _1 forms.
+# Empty expansions in release builds; the opt-ins compose independently.
 MIZU_HOOKS_1_CFLAGS = -DMIZU_TEST_HOOKS
 MIZU_HOOKS_1_OBJECTS = test_hooks.o
+MIZU_DEBUG_1_CFLAGS = -DMIZU_DEBUG
 
-PKG_CFLAGS = -pthread $(MIZU_HOOKS_$(MIZU_TEST_HOOKS)_CFLAGS)
+PKG_CFLAGS = -pthread -D_GNU_SOURCE \
+             $(MIZU_DEBUG_$(MIZU_DEBUG)_CFLAGS) \
+             $(MIZU_HOOKS_$(MIZU_TEST_HOOKS)_CFLAGS)
 PKG_LIBS = -pthread
 
 # The R-side sources (including the first-class view layer: view.o and
@@ -28,7 +31,8 @@ all: $(SHLIB)
 
 # R's makefiles track no header dependencies: without this, editing a header
 # recompiles nothing and one mizu.so links objects built from two headers.
-$(OBJECTS): mizu.h arrow.h view.h vendor/libmizu/mizu.h vendor/libmizu/mizu_ext.h \
+$(OBJECTS): mizu.h mizu_assert.h arrow.h view.h vendor/libmizu/mizu.h \
+            vendor/libmizu/mizu_ext.h vendor/libmizu/mizu_attr.h \
             vendor/libmizu/internal.h
 
 clean:

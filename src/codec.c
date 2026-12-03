@@ -107,9 +107,10 @@
 enum {
   SC_NIL = 0, SC_SYM, SC_LGL, SC_INT, SC_REAL, SC_CPLX, SC_RAW, SC_STR,
   SC_VEC, SC_EXPR, SC_LIST, SC_LANG, SC_MISSING, SC_UNBOUND, SC_CLOS,
-  SC_S4
+  SC_S4, SC_NTYPES
 };
 /* Tag flags (high nibble). */
+#define SC_TYPE_MASK 0x0f
 #define SC_HASATTR 0x10
 #define SC_HASTAG  0x20
 #define SC_HASS4   0x40
@@ -121,6 +122,16 @@ enum {
    nibble mask. */
 #define SC_FRAME (SC_HASTAG | SC_VEC)
 #define SC_IX    (SC_HASTAG | SC_EXPR)
+_Static_assert(SC_NTYPES <= SC_TYPE_MASK + 1,
+               "codec node types fit the low tag nibble");
+_Static_assert(SC_FRAME == 0x28 && SC_IX == 0x29 &&
+               (SC_FRAME & SC_TYPE_MASK) == SC_VEC &&
+               (SC_IX & SC_TYPE_MASK) == SC_EXPR &&
+               (SC_FRAME & SC_TYPE_MASK) != SC_LIST &&
+               (SC_FRAME & SC_TYPE_MASK) != SC_LANG &&
+               (SC_IX & SC_TYPE_MASK) != SC_LIST &&
+               (SC_IX & SC_TYPE_MASK) != SC_LANG,
+               "frame leaves keep bytes the plain writer never emits");
 /* Closure environment reference kinds (the byte after an SC_CLOS tag):
    global / base / empty by kind, a package namespace by name — the
    by-reference discipline of R's own serializer, the only environments
@@ -830,7 +841,7 @@ static SEXP scr_body(mizu_scr *r, uint32_t tag, unsigned depth) {
     UNPROTECT(1);
     return out;
   }
-  uint32_t ty = tag & 0x0f;
+  uint32_t ty = tag & SC_TYPE_MASK;
   /* flags the writer never produces on these types are corruption */
   if ((tag & SC_HASTAG) && ty != SC_LIST && ty != SC_LANG)
     Rf_error("mizu: corrupt payload stream");
@@ -917,7 +928,7 @@ static SEXP scr_body(mizu_scr *r, uint32_t tag, unsigned depth) {
       if (tag & SC_HASTAG) SET_TAG(last, scr_node(r, depth + 1));
       SETCAR(last, scr_node(r, depth + 1));
       tag = scr_u8(r);
-      uint32_t ty = tag & 0x0f;
+      uint32_t ty = tag & SC_TYPE_MASK;
       if (ty != SC_LIST && ty != SC_LANG) {
         SETCDR(last, scr_body(r, tag, depth + 1));
         break;
@@ -1013,14 +1024,14 @@ int mizu_codec_read_task(const unsigned char *buf, size_t len, SEXP *expr,
   if (len < 2 || buf[0] != MIZU_CODEC_MAGIC) return 0;
   mizu_scr r = { buf + 1, buf + len };
   uint32_t tag = scr_u8(&r);
-  if ((tag & 0x0f) != SC_VEC ||
+  if ((tag & SC_TYPE_MASK) != SC_VEC ||
       (tag & (SC_HASATTR | SC_HASTAG | SC_HASS4)))
     return 0;
   if (scr_u64(&r) != 2) return 0;
   *expr = PROTECT(scr_node(&r, 1));
   const unsigned char *save = r.p;
   uint32_t atag = scr_u8(&r);
-  if ((atag & 0x0f) == SC_VEC &&
+  if ((atag & SC_TYPE_MASK) == SC_VEC &&
       !(atag & (SC_HASATTR | SC_HASTAG | SC_HASS4)) && scr_u64(&r) == 0) {
     *args = mizu_empty_args();
   } else {

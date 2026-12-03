@@ -862,19 +862,22 @@ static SEXP pool_task_body(void *data) {
     return R_NilValue;
   }
   if (bytes != NULL) {
-    if (blen >= 3 && bytes[0] == MIZU_INTEROP_MAGIC &&
-        bytes[2] == MIZU_IX_TAG_TASK) {
+    if (blen >= MIZU_IX_TASK_OFF_TAG + 1 && bytes[0] == MIZU_INTEROP_MAGIC &&
+        bytes[MIZU_IX_TASK_OFF_TAG] == MIZU_IX_TAG_TASK) {
       /* the misroute guard: the target byte at stream offset 3 is
          checked without a cursor — one byte compare between a torn or
          mis-stamped task stream and executing code written for another
          language. Fails with the neutral error stream, never executes */
-      if (blen >= 4 && bytes[3] != MIZU_LANG_R) {
+      if (blen >= MIZU_IX_TASK_OFF_TARGET + 1 &&
+          bytes[MIZU_IX_TASK_OFF_TARGET] != MIZU_LANG_R) {
         *c->identp = MIZU_IDENT(MIZU_LANG_BYTES, 0);
         Rf_error("mizu: task language mismatch (the task targets language "
-                 "%u, this worker is R)", (unsigned) bytes[3]);
+                 "%u, this worker is R)",
+                 (unsigned) bytes[MIZU_IX_TASK_OFF_TARGET]);
       }
       /* the kind byte at stream offset 4: kind 2 is the map runner */
-      if (blen >= 5 && bytes[4] == 2) {
+      if (blen >= MIZU_IX_TASK_OFF_KIND + 1 &&
+          bytes[MIZU_IX_TASK_OFF_KIND] == MIZU_IX_TASK_RUNNER) {
         return pool_task_runner(c, bytes, blen);
       }
       return pool_task_spec(c, bytes, blen);

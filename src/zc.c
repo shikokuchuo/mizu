@@ -800,9 +800,9 @@ static SEXP mizu_zc_wrap0(mizu_shm *shm, SEXP name_xp, SEXP rel_xp,
   case MIZU_MAGIC_VEC: {
     int32_t type;
     int64_t length, attrs_size;
-    memcpy(&type, base + 4, 4);
-    memcpy(&length, base + 8, 8);
-    memcpy(&attrs_size, base + 16, 8);
+    memcpy(&type, base + MIZU_MIZH_TYPE_OFF, 4);
+    memcpy(&length, base + MIZU_MIZH_COUNT_OFF, 8);
+    memcpy(&attrs_size, base + MIZU_MIZH_ATTRS_OFF, 8);
     size_t elt = mizu_view_sizeof_elt(type);
     if (elt == 0 || length < 0 || attrs_size < 0 ||
         length > (region_size - (int64_t) MIZU_HEADER_SIZE) / (int64_t) elt ||
@@ -844,9 +844,9 @@ static SEXP mizu_zc_wrap0(mizu_shm *shm, SEXP name_xp, SEXP rel_xp,
   case MIZU_MAGIC_STR: {
     int32_t attrs_size;
     int64_t n, str_size;
-    memcpy(&attrs_size, base + 4, 4);
-    memcpy(&n, base + 8, 8);
-    memcpy(&str_size, base + 16, 8);
+    memcpy(&attrs_size, base + MIZU_MIZS_ATTRS_OFF, 4);
+    memcpy(&n, base + MIZU_MIZS_COUNT_OFF, 8);
+    memcpy(&str_size, base + MIZU_MIZS_STR_SIZE_OFF, 8);
     if (n < 0 || str_size < 0 || attrs_size < 0 ||
         str_size > region_size - (int64_t) MIZU_HEADER_SIZE ||
         attrs_size > region_size - (int64_t) MIZU_HEADER_SIZE - str_size ||

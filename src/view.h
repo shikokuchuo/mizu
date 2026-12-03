@@ -83,6 +83,10 @@ typedef struct mizu_view_list_s {
   int32_t index;             /* -1 = root, >= 0 = sub-list */
 } mizu_view_list;
 
+_Static_assert(offsetof(mizu_view_vec, owned) == 0 &&
+               offsetof(mizu_view_list, owned) == 0,
+               "owned view metadata starts with its release record");
+
 // serialize.c -----------------------------------------------------------------
 
 size_t mizu_view_serialize_count(SEXP object);
