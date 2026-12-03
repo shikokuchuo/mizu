@@ -1891,7 +1891,7 @@ static size_t mizs_size(SEXP x) {
 /* The block write reports its exact size, so no separate sizing walk;
    header fields are written last, once both sizes are known. The string
    block carries its own validity bitmap — no header section. */
-static void mizs_write(unsigned char *base, SEXP x, int foreign) {
+static size_t mizs_write(unsigned char *base, SEXP x, int foreign) {
 
   R_xlen_t n = XLENGTH(x);
 
@@ -1917,6 +1917,7 @@ static void mizs_write(unsigned char *base, SEXP x, int foreign) {
   memcpy(base + MIZU_VIEW_FLAGS_OFF, &flags, 4);
 
   UNPROTECT(1);
+  return MIZU_HEADER_SIZE + str_size + attrs_size;
 }
 
 /* Shared size dispatcher for the host (mizu_view_create) and embedder
@@ -1979,14 +1980,7 @@ size_t mizu_view_layout_write(unsigned char *base, SEXP x, int foreign) {
     UNPROTECT(1);
     return total;
   }
-  if (type == STRSXP) {
-    mizs_write(base, x, foreign);
-    int32_t as32;
-    int64_t sd;
-    memcpy(&as32, base + MIZU_MIZS_ATTRS_OFF, 4);
-    memcpy(&sd, base + MIZU_MIZS_STR_SIZE_OFF, 8);
-    return MIZU_HEADER_SIZE + (size_t) sd + (size_t) as32;
-  }
+  if (type == STRSXP) return mizs_write(base, x, foreign);
   return mizh_write(base, x, foreign);
 }
 
