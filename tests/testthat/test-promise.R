@@ -982,6 +982,14 @@ test_that("pre-announce enrollment validates every task before settling", {
   )
   expect_identical(.Call(mizu:::mizu_test_pool_notify_state, ctrl), 0L)
   expect_identical(mizu_pool_dump(ctrl)[["tasks"]][["waiter"]], -1L)
+  t3 <- mizu_submit(ctrl, 3L)
+  expect_error(
+    enroll(list(t3, t2), 2L),
+    "collected or invalidated",
+    class = "mizu_error"
+  )
+  expect_identical(mizu_pool_dump(ctrl)[["tasks"]][["waiter"]], c(-1L, -1L))
+  mizu_cancel(t3)
   expect_identical(mizu_collect(t1, 5), 1L)
 })
 
@@ -1195,22 +1203,26 @@ test_that("a map waiter's dropped runners announce only the live tasks", {
     NULL
   ))
   expect_identical(.Call(mizu:::mizu_pool_notify_count, ctrl), 0L)
-  # a live runner announces alone; dropped words carry no announce
-  t <- mizu_submit(ctrl, 1L)
+  t1 <- mizu_submit(ctrl, 1L)
+  t2 <- mizu_submit(ctrl, 2L)
   w <- new.env()
   expect_false(.Call(
     mizu:::mizu_pool_notify_enroll,
     ctrl,
     st,
     w,
-    list(t, NULL),
+    list(t1, NULL, t2, NULL),
     3L,
     NULL
   ))
   expect_identical(.Call(mizu:::mizu_pool_notify_count, ctrl), 1L)
-  expect_identical(.Call(mizu:::mizu_pool_notify_find, t), w)
+  expect_identical(.Call(mizu:::mizu_pool_notify_find, t1), w)
+  expect_identical(.Call(mizu:::mizu_pool_notify_find, t2), w)
+  expect_identical(mizu_pool_dump(ctrl)[["tasks"]][["waiter"]], c(0L, 0L))
   expect_true(.Call(mizu:::mizu_pool_notify_remove, ctrl, w))
-  mizu_cancel(t)
+  expect_identical(mizu_pool_dump(ctrl)[["tasks"]][["waiter"]], c(-1L, -1L))
+  mizu_cancel(t1)
+  mizu_cancel(t2)
 })
 
 test_that("collect_any_async settles an already-terminal task from the call site", {

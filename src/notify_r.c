@@ -417,7 +417,7 @@ static int ent_done(mizu_pool *p, const ntfy_ent *e) {
 
 static int ent_pre_done(mizu_pool *p, const ntfy_ent *e) {
   const uint64_t *w = ent_words(e);
-  int any = 0, all = 1;
+  int any = 0;
   for (uint32_t i = 0; i < e->n; i++) {
     if (w[i] == 0) continue;
     mizu_task t = { w[i] };
@@ -427,15 +427,15 @@ static int ent_pre_done(mizu_pool *p, const ntfy_ent *e) {
       mizu_stop("mizu_error", "mizu: task handle already collected or invalidated");
     }
     const int terminal = st != MIZU_RS_PENDING && st != MIZU_RS_RUNNING;
+    if (e->mode == NTFY_ALL && !terminal) return 0;
     any |= terminal;
-    all &= terminal;
   }
   switch (e->mode) {
   case NTFY_TASK:
   case NTFY_ANY:
     return any;
   case NTFY_ALL:
-    return all;
+    return 1;
   default:
     return mizu_map_runners_done(e->wrap, p, w, e->n);
   }
@@ -612,6 +612,7 @@ typedef struct {
   SEXP state;
   SEXP w;
   uint64_t *words;
+  uint64_t *announce;
   R_xlen_t live;
   ntfy_ent ent;
   int was_armed;
@@ -627,17 +628,9 @@ static SEXP ntfy_enroll_run(void *d) {
   ntfy_ent *ent = &c->ent;
   const R_xlen_t n = (R_xlen_t) ent->n;
   c->announced = 1;
-  if (c->live == n) {
-    if (mizu_pool_task_notify(p, (const mizu_task *) c->words, (size_t) n, 1) !=
-        MIZU_OK)
-      ntfy_pool_raise(p);
-  } else {
-    for (R_xlen_t i = 0; i < n; i++) {
-      if (c->words[i] == 0) continue;
-      mizu_task t = { c->words[i] };
-      if (mizu_pool_task_notify(p, &t, 1, 1) != MIZU_OK) ntfy_pool_raise(p);
-    }
-  }
+  if (mizu_pool_task_notify(p, (const mizu_task *) c->announce,
+                            (size_t) c->live, 1) != MIZU_OK)
+    ntfy_pool_raise(p);
 #ifdef MIZU_TEST_HOOKS
   mizu_test_notify_post_announce();
 #endif
@@ -750,9 +743,16 @@ SEXP mizu_pool_notify_enroll(SEXP pool_xp, SEXP state, SEXP w, SEXP tasks,
   ntfy_ent ent = { mode, (uint32_t) n, words[0], n > 1 ? words : NULL,
                    mode == NTFY_MAP ? wrap : R_NilValue };
   if (ent_pre_done(p, &ent)) return Rf_ScalarLogical(1);
+  uint64_t *announce = words;
+  if (live < n) {
+    announce = (uint64_t *) R_alloc(live, sizeof(uint64_t));
+    R_xlen_t j = 0;
+    for (R_xlen_t i = 0; i < n; i++)
+      if (words[i] != 0) announce[j++] = words[i];
+  }
   ntfy_enroll_ctx c = {
-    .h = h, .p = p, .state = state, .w = w, .words = words, .live = live,
-    .ent = ent,
+    .h = h, .p = p, .state = state, .w = w, .words = words,
+    .announce = announce, .live = live, .ent = ent,
     .was_armed = h->notify != NULL && h->notify->armed
   };
   return R_UnwindProtect(ntfy_enroll_run, &c, ntfy_enroll_clean, &c, NULL);

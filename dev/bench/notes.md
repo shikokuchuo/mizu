@@ -2466,3 +2466,50 @@ difference sits within its spread; there is no best-known update.
 Status: hook suite 6411 pass and release suite 6367 pass / 0 fail / 0 warn;
 the new R snapshot, view and pre-announce regressions fail on `a703b6b` for
 the intended reasons.
+
+## 2026-12-03 — sparse-map pending enrollment batch
+
+A/B isolation, log only: `e7674a1` against the working tree. R 4.6.2, Apple
+clang 21 with the usual `-flto`, M4 Pro; freshly installed identical release
+arms. Twenty alternating AB/BA pairs per row, 5000 pending enrollments per
+sample with detach outside the timed region, using the new
+`dev/bench/notify-enroll.R`. The dense row has 64 tasks; the sparse row has 32
+live tasks in 64 runner slots. Sparse maps now announce their compacted live
+words in one core call rather than one call per runner. Every paired difference
+sits within its spread; there is no best-known update.
+
+| row | baseline median | candidate median | paired difference median (IQR) | paired ratio median |
+|---|---:|---:|---:|---:|
+| pending single enrollment | 0.4331 us | 0.4146 us | -0.0077 (0.0292) us | 0.982 |
+| pending dense enrollment | 0.9386 us | 0.9390 us | -0.0000 (0.0316) us | 1.000 |
+| pending sparse-map enrollment | 0.8238 us | 0.8080 us | -0.0140 (0.0323) us | 0.983 |
+
+Status: hook suite 6414 pass and release suite 6370 pass / 0 fail / 0 warn.
+
+## 2026-12-03 — enrollment pre-probe evaluation
+
+A/B isolation, log only: the sparse-map batch working tree against two
+candidates, full pre-probe removal and a `collect_all`-only early exit. R 4.6.2,
+Apple clang 21 with the usual `-flto`, M4 Pro; freshly installed identical
+release arms. Twenty alternating AB/BA pairs per row, 5000 enrollments per
+sample. `dev/bench/notify-enroll.R` adds terminal forms over published but
+uncollected tasks; pending forms detach outside the timed region.
+
+| candidate / row | baseline median | candidate median | paired difference median (IQR) | paired ratio median |
+|---|---:|---:|---:|---:|
+| removal, pending single | 0.4234 us | 0.4154 us | -0.0039 (0.0263) us | 0.990 |
+| removal, pending dense | 0.9357 us | 0.8774 us | -0.0612 (0.0353) us | 0.934 |
+| removal, pending sparse | 0.8210 us | 0.7748 us | -0.0474 (0.0424) us | 0.942 |
+| removal, terminal single | 0.4076 us | 0.4420 us | 0.0347 (0.0347) us | 1.086 |
+| removal, terminal dense | 0.8382 us | 1.1052 us | 0.2696 (0.0355) us | 1.321 |
+| removal, terminal sparse | 0.7524 us | 0.9122 us | 0.1588 (0.0520) us | 1.209 |
+| ALL early exit, pending dense | 0.9539 us | 0.8917 us | -0.0661 (0.0258) us | 0.932 |
+| ALL early exit, terminal dense | 0.8519 us | 0.8661 us | 0.0160 (0.0289) us | 1.019 |
+
+Full removal is rejected: its pending gains are outweighed by clear terminal
+regressions. The retained ALL early exit returns at the first nonterminal word,
+which proves the collection cannot settle; the core's all-or-nothing announce
+still validates every remaining handle. Its pending improvement exceeds the
+paired spread and its terminal difference sits within it. No best-known update.
+
+Status: hook suite 6416 pass and release suite 6370 pass / 0 fail / 0 warn.
