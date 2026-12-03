@@ -1,9 +1,9 @@
 # mizu-m1san
 
 `Dockerfile` builds pinned R-devel r90804 with clang ASan+UBSan, the Linux
-stand-in for CRAN's M1-SAN check (Apple clang on macOS). Unlike the old local
-scaffold, the runner propagates test failures and fails on sanitizer
-diagnostics instead of merely counting them.
+stand-in for CRAN's M1-SAN check (Apple clang on macOS). Both modes compile
+with `MIZU_DEBUG=1`. Unlike the old local scaffold, the runner propagates test
+failures and fails on sanitizer diagnostics instead of merely counting them.
 
 ```sh
 docker build -t mizu-m1san dev/san/mizu-m1san  # about 30 min, once

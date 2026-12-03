@@ -9,7 +9,13 @@ static int read_mutation;
 static int read_mutation_seen;
 static uint64_t alloc_count;
 
-void mizu_test_alloc_count_reset(void) { alloc_count = 0; }
+void mizu_test_alloc_count_reset(void) {
+  alloc_count = 0;
+#ifdef MIZU_DEBUG
+  MIZU_ASSERT(mizu_self_pid() > 0);
+  MIZU_R_ASSERT(mizu_self_pid() > 0);
+#endif
+}
 
 #define COUNTED_CALL(name, call) \
   SEXP name { alloc_count++; return call; }

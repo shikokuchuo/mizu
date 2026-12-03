@@ -15,6 +15,7 @@
 
 #include "vendor/libmizu/mizu.h"
 #include "vendor/libmizu/mizu_ext.h"
+#include "mizu_assert.h"
 #include "view.h"
 #include <stdatomic.h>
 
@@ -46,15 +47,6 @@ SEXP R_mkClosure(SEXP formals, SEXP body, SEXP env);
 #define MIZU_DBL_I64      0x1p63
 #define MIZU_DBL_U64      0x1p64
 #define MIZU_RNG_CMRG_KIND 10407
-
-/* Cold-call annotation for raise-only helpers: keeps their call sites from
-   perturbing the hot verbs' code layout (the cold-recorder
-   record in dev/bench/notes.md). */
-#if defined(__GNUC__) || defined(__clang__)
-#define MIZU_COLD __attribute__((cold))
-#else
-#define MIZU_COLD
-#endif
 
 // The R binding's per-handle context ----------------------------------------------
 

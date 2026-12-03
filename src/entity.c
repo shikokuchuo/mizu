@@ -6,10 +6,14 @@
 #include <stdlib.h>
 #include "mizu.h"
 
+_Static_assert(MIZU_ENTITY_OFFSET(MIZU_ENTITY_PEER) -
+               MIZU_ENTITY_OFFSET(MIZU_ENTITY_HOST) == sizeof(mizu_entity),
+               "fixed-layout entities occupy one wire block");
+
 static _Atomic uint32_t *mizu_entity_epoch(mizu_shm *shm, int entity) {
   if (entity != MIZU_ENTITY_HOST && entity != MIZU_ENTITY_PEER)
     Rf_error("mizu: invalid entity");
-  if (shm->size < MIZU_ENTITY_OFFSET(entity) + 64)
+  if (shm->size < MIZU_ENTITY_OFFSET(entity) + sizeof(mizu_entity))
     Rf_error("mizu: region too small for an entity block");
   return (_Atomic uint32_t *) ((char *) shm->addr + MIZU_ENTITY_OFFSET(entity));
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build the deterministic test hooks in a clean copy, run the full suite and
-# allocation controls, then prove a separate release build has no hook code.
+# Build debug + deterministic test hooks in a clean copy, run the full suite
+# and allocation controls, then prove a separate release build has neither.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -14,7 +14,7 @@ python3 "$root/tools/test_vendor_libmizu.py"
 tar --exclude=.git --exclude=.posit --exclude='*.o' --exclude='*.so' \
   --exclude='*.dll' -C "$root" -cf - . | tar -C "$work/source" -xf -
 
-MIZU_TEST_HOOKS=1 R CMD INSTALL --preclean --clean \
+MIZU_DEBUG=1 MIZU_TEST_HOOKS=1 R CMD INSTALL --preclean --clean \
   --library="$work/lib-hooks" "$work/source"
 export R_LIBS="$work/lib-hooks${R_LIBS:+:$R_LIBS}"
 export NOT_CRAN=true
@@ -27,15 +27,23 @@ Rscript "$work/source/dev/bench/task-decode-alloc.R"
 hook_so=$(find "$work/lib-hooks/mizu/libs" -maxdepth 1 -type f \
   \( -name 'mizu.so' -o -name 'mizu.dll' \) | head -1)
 nm "$hook_so" | grep 'mizu_test_notify_post_announce' >/dev/null
+nm "$hook_so" | grep 'mizu_pool_stop_test_hook' >/dev/null
+nm "$hook_so" | grep 'mizu_arrow_rows' >/dev/null
+nm "$hook_so" | grep 'mizu_assert_fail' >/dev/null
+nm "$hook_so" | grep 'mizu_r_assert_fail' >/dev/null
 
-# --preclean and the separate source objects prevent a flag-only stale build.
-R CMD INSTALL --preclean --clean --library="$work/lib-release" "$work/source"
+# --preclean, separate objects and unset opt-ins prevent a stale flag build.
+env -u MIZU_DEBUG -u MIZU_TEST_HOOKS \
+  R CMD INSTALL --preclean --clean --library="$work/lib-release" "$work/source"
 release_so=$(find "$work/lib-release/mizu/libs" -maxdepth 1 -type f \
   \( -name 'mizu.so' -o -name 'mizu.dll' \) | head -1)
-if nm "$release_so" | grep 'mizu_test_' >/dev/null; then
-  echo 'release library contains mizu_test_* hook symbols' >&2
+if nm "$release_so" | grep -E \
+    'mizu_test_|mizu_pool_stop_test_hook|mizu_arrow_rows|mizu_(r_)?assert' \
+    >/dev/null; then
+  echo 'release library contains hook or assertion symbols' >&2
   exit 1
 fi
+nm "$release_so" | grep -E '[[:space:]]_?mizu_arrow_write$' >/dev/null
 R_LIBS="$work/lib-release${R_LIBS:+:$R_LIBS}" Rscript -e \
   'library(mizu); stopifnot(!is.loaded("mizu_test_notify_longjmp", PACKAGE = "mizu"), !is.loaded("mizu_codec_read_task_call", PACKAGE = "mizu"), !is.loaded("mizu_codec_read_task_alloc_call", PACKAGE = "mizu"))'
-echo 'test hooks: suite and allocation controls passed; release objects are hook-free'
+echo 'debug + test hooks: suite and allocation controls passed; release objects are clean'

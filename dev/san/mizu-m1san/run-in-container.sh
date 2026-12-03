@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run inside mizu-m1san. MIZU_SAN_MODE=cran keeps CRAN's skip set; "hooks"
-# runs the full NOT_CRAN suite with the deterministic C fault injectors.
+# Run inside mizu-m1san with debug assertions. MIZU_SAN_MODE=cran keeps CRAN's
+# skip set; "hooks" runs the full NOT_CRAN suite with the C fault injectors.
 set -euo pipefail
 mode=${MIZU_SAN_MODE:-cran}
 if [[ $mode != cran && $mode != hooks ]]; then
@@ -11,6 +11,7 @@ rm -f /out/install.log /out/testthat.Rout
 cp -r /mizu-ro /mizu
 cd /mizu
 rm -f src/*.o src/*.so src/vendor/libmizu/*.o
+export MIZU_DEBUG=1
 if [[ $mode == hooks ]]; then
   export MIZU_TEST_HOOKS=1 NOT_CRAN=true
 fi
