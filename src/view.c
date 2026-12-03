@@ -499,8 +499,64 @@ static R_xlen_t mizu_view_raw_Get_region(SEXP x, R_xlen_t i, R_xlen_t n,
 }
 
 static R_xlen_t mizu_view_complex_Get_region(SEXP x, R_xlen_t i, R_xlen_t n,
-                                             Rcomplex *buf) {
+                                         Rcomplex *buf) {
   return mizu_view_vec_region(x, i, n, buf);
+}
+
+/* `[` gathers straight off the shared pages (data2 once materialized):
+   without this hook base R's ExtractSubset falls back to a per-element
+   Elt loop. indx arrives normalized by makeSubscript (no negatives or
+   zeros); NA and out-of-range yield NA. */
+static SEXP mizu_view_vec_Extract_subset(SEXP x, SEXP indx, SEXP call) {
+  (void) call;
+  SEXP d2 = R_altrep_data2(x);
+  const void *src;
+  R_xlen_t nx;
+  if (d2 != R_NilValue) {
+    src = DATAPTR_RO(d2);
+    nx = XLENGTH(d2);
+  } else {
+    mizu_view_vec *v = (mizu_view_vec *) R_ExternalPtrAddr(R_altrep_data1(x));
+    src = v->data;
+    nx = v->length;
+  }
+  const R_xlen_t n = XLENGTH(indx);
+  SEXP result = PROTECT(Rf_allocVector(TYPEOF(x), n));
+  void *dst = mizu_view_data_ptr(result);
+
+  /* range-test in the double domain, before the cast: casting NaN, Inf or
+     a huge value to R_xlen_t is undefined behaviour (NaN fails both
+     comparisons, Inf the upper one) */
+#define MIZU_VIEW_SUBSET(TYPE, NA_STMT) do { \
+    TYPE *out = (TYPE *) dst; \
+    const TYPE *s = (const TYPE *) src; \
+    if (TYPEOF(indx) == INTSXP) { \
+      const int *pi = (const int *) DATAPTR_RO(indx); \
+      for (R_xlen_t i = 0; i < n; i++) { \
+        const int ii = pi[i]; \
+        if (ii > 0 && ii <= nx) out[i] = s[ii - 1]; else { NA_STMT; } \
+      } \
+    } else { \
+      const double *pd = (const double *) DATAPTR_RO(indx); \
+      const double hi = (double) nx + 1.0; \
+      for (R_xlen_t i = 0; i < n; i++) { \
+        const double di = pd[i]; \
+        if (di > 0 && di < hi) out[i] = s[(R_xlen_t) (di - 1.0)]; else { NA_STMT; } \
+      } \
+    } \
+  } while (0)
+
+  switch (TYPEOF(x)) {
+  case REALSXP: MIZU_VIEW_SUBSET(double, out[i] = NA_REAL); break;
+  case INTSXP:  /* fall through */
+  case LGLSXP:  MIZU_VIEW_SUBSET(int, out[i] = NA_INTEGER); break;
+  case RAWSXP:  MIZU_VIEW_SUBSET(Rbyte, out[i] = 0); break;
+  case CPLXSXP: MIZU_VIEW_SUBSET(Rcomplex, out[i].r = NA_REAL; out[i].i = NA_REAL); break;
+  default: break;
+  }
+#undef MIZU_VIEW_SUBSET
+  UNPROTECT(1);
+  return result;
 }
 
 SEXP mizu_view_vec_wrap(const void *data, R_xlen_t length, int sexptype,
@@ -2819,6 +2875,7 @@ static R_altrep_class_t mizu_view_register_vec_class(mizu_view_make_class_fn mak
   R_set_altrep_Length_method(cls, mizu_view_vec_Length);
   R_set_altvec_Dataptr_method(cls, mizu_view_vec_Dataptr);
   R_set_altvec_Dataptr_or_null_method(cls, mizu_view_vec_Dataptr_or_null);
+  R_set_altvec_Extract_subset_method(cls, mizu_view_vec_Extract_subset);
   R_set_altrep_Serialized_state_method(cls, mizu_view_vec_Serialized_state);
   R_set_altrep_Unserialize_method(cls, mizu_view_Unserialize);
   return cls;

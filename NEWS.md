@@ -1,5 +1,6 @@
 # mizu (development version)
 
+* Faster `[` subsetting of received atomic vector views.
 * `mizu_as_arrow()` now also accepts an atomic vector, exported as a single Arrow array; a matrix exports flat, in column-major order.
 * `mizu_as_arrow()` exports the output of a `mizu_map()` collected with `.collect = "view"` without copying, and likewise received raw vectors.
 * `mizu_as_arrow()` now gives the same Arrow data whether or not a column is still backed by shared memory: `NaN` in a copied double column stays a value (it became a null), and a copied character column is a `large_string` (it was a `string`).
