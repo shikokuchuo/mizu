@@ -31,7 +31,7 @@ R CMD INSTALL .                       # build + install
 Rscript -e 'devtools::build_readme()' # regenerate README.md from README.Rmd — edit the .Rmd, never README.md directly
 Rscript dev/vignettes/precompile.R    # regenerate vignettes/{name}.qmd from dev/vignettes/_{name}.qmd — edit the _-prefixed source, never vignettes/ directly
 bash tools/vendor-libmizu.sh           # re-vendor src/vendor/libmizu/ (the core)
-bash tools/test-hooks.sh                # clean-copy hook suite + release hook-absence proof
+bash tools/test-hooks.sh                # vendor tests + clean-copy hook suite + release hook-absence proof
 ```
 
 ``` r
@@ -56,11 +56,13 @@ devtools::document() # redocument package
 devtools::check()
 ```
 
-`tools/test-hooks.sh` copies the tree, builds with `MIZU_TEST_HOOKS=1`
-into a separate library, runs the full suite and the allocation
-controls, then rebuilds release objects and rejects any `mizu_test_*`
-symbol. The guarded seams are the post-announce longjmp injector and
-direct task decoder;
+`tools/test-hooks.sh` tests the vendor script’s local-ref / dirty-tree
+gates and fixture digests, copies the tree, builds with
+`MIZU_TEST_HOOKS=1` into a separate library, runs the full suite and the
+allocation controls, then rebuilds release objects and rejects any
+`mizu_test_*` symbol. The guarded seams cover notify unwind / endpoint
+failures and state, direct task decoding and allocation counts, empty
+paths, and read-header mutation;
 [`mizu_pool_dump()`](https://shikokuchuo.net/mizu/dev/reference/mizu_pool_dump.md)’s
 per-task `waiter` word is the stale-announce oracle. Ordinary release
 installs define neither the hooks nor their registrations.
@@ -923,18 +925,19 @@ focused single-measurement row commands with
 `python3 ../libmizu/tools/paired_ab.py` (alternating AB/BA pairs, every
 raw sample plus central-tendency / spread summaries in JSON). Use
 freshly installed release arms with identical compiler / LTO settings;
-record real candidate results and their raw JSON path in the log only,
-never the best-known table. `python3 ../libmizu/tools/test_paired_ab.py`
-validates the driver itself on known-neutral and known-costly
-experiments. `dev/bench/task-decode-alloc.R` counts codec-local direct
-allocating C calls under the `MIZU_TEST_HOOKS` build: `NULL` is the
-known zero-allocation constant-task control and an ordinary global
-closure is the positive control. First-use symbol interning and
-allocations inside `Rf_eval` are outside this measurement. This
-instrumentation is for the Phase 2 decode comparison; it never rides the
-release timing objects. Local builds carry `-flto` from the user’s
-`~/.R/Makevars` (`LTO = -flto`) — strip it for a no-LTO comparison with
-an `R_MAKEVARS_USER` override setting `LTO =` empty.
+record real candidate results in the log only, never the best-known
+table, and never add raw JSON paths or other raw-sample references to
+the log. `python3 ../libmizu/tools/test_paired_ab.py` validates the
+driver itself on known-neutral and known-costly experiments.
+`dev/bench/task-decode-alloc.R` counts codec-local direct allocating C
+calls under the `MIZU_TEST_HOOKS` build: `NULL` is the known
+zero-allocation constant-task control and an ordinary global closure is
+the positive control. First-use symbol interning and allocations inside
+`Rf_eval` are outside this measurement. This instrumentation is for the
+Phase 2 decode comparison; it never rides the release timing objects.
+Local builds carry `-flto` from the user’s `~/.R/Makevars`
+(`LTO = -flto`) — strip it for a no-LTO comparison with an
+`R_MAKEVARS_USER` override setting `LTO =` empty.
 
 Conventions:
 

@@ -72,6 +72,14 @@
   [`as.promise()`](https://rstudio.github.io/promises/reference/is.promise.html),
   particularly when many tasks are awaiting collection.
 - Fixed pool task promises failing on retry after an interruption.
+- Fixed
+  [`mizu_recv()`](https://shikokuchuo.net/mizu/dev/reference/mizu_send.md)
+  and
+  [`mizu_collect()`](https://shikokuchuo.net/mizu/dev/reference/mizu_submit.md)
+  reading corrupt data when a peer changes a message during the read.
+  Zero-copy views now reject more forms of corrupted shared memory.
+- Fixed asynchronous pool collects leaving valid tasks uncollectible
+  after an invalid task or a setup error.
 
 ## mizu 0.1.1
 
