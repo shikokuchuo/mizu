@@ -2513,3 +2513,31 @@ still validates every remaining handle. Its pending improvement exceeds the
 paired spread and its terminal difference sits within it. No best-known update.
 
 Status: hook suite 6416 pass and release suite 6370 pass / 0 fail / 0 warn.
+
+## 2026-12-04 — Phase 1 release validation (ce4e1c9 + working tree)
+
+A/B isolation, log only: `ce4e1c9` against the current working tree. R 4.6.2,
+Apple clang 21 with the usual `-flto`, M4 Pro; freshly installed identical
+release arms with no debug or test hooks. Twenty alternating AB/BA pairs per
+row, two warmups per arm. Single-measurement in-process harnesses cover the
+channel and pool byte tiers, sync batch collect and the async batch anchor,
+layout shapes, interop writes, raw and Arrow recycle, and template gather.
+Every paired difference sits within its spread. No best-known update.
+
+| row | baseline median | candidate median | paired difference median (IQR) | paired ratio median |
+|---|---:|---:|---:|---:|
+| `channel_nil_receive` | 0.9232 us | 0.9292 us | +0.0115 (0.0543) us | 1.013 |
+| `pool_tiny_submit_collect` | 3.2869 us | 3.3118 us | +0.0232 (0.1219) us | 1.007 |
+| `channel_serialized_spill` | 87.5409 us | 88.5806 us | +0.5577 (6.2350) us | 1.006 |
+| `batch_collect` | 0.0492 us | 0.0494 us | +0.0006 (0.0030) us | 1.012 |
+| `async_burst_batch_anchor` | 0.0751 us | 0.0750 us | -0.0027 (0.0074) us | 0.965 |
+| `layout_small` | 12.2046 us | 12.1580 us | -0.1059 (0.6775) us | 0.991 |
+| `layout_nested` | 15.4511 us | 15.5894 us | -0.0027 (0.8127) us | 1.000 |
+| `layout_attributed` | 35.9138 us | 36.5678 us | +0.4229 (1.5862) us | 1.012 |
+| `interop_small` | 4.1306 us | 4.1753 us | +0.0621 (0.1729) us | 1.015 |
+| `interop_nested_spill` | 74.4156 us | 75.3862 us | +1.2815 (2.0644) us | 1.017 |
+| `channel_raw_recycle` | 88.8437 us | 90.5190 us | +1.0925 (4.1846) us | 1.012 |
+| `arrow_recycle` | 176.2290 us | 175.2706 us | -3.1654 (5.5220) us | 0.982 |
+| `map_template_gather` | 17.5834 us | 16.8925 us | -0.2261 (1.4373) us | 0.987 |
+
+Status: all thirteen focused rows completed; no repeatable slowdown.

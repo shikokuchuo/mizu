@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="9d745431ff412c5bb51d080a2e4c2b9753f89045"  # libmizu: Enforce build integrity and wire-layout invariants (#19)
+PIN="98ad2491983114064885e893dbc46f0ec068dcbd"  # libmizu: Centralize byte-stream staging and harden validation (#20)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

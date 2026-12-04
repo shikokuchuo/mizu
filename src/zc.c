@@ -260,7 +260,10 @@ static size_t mizu_zc_str_probe_budget(SEXP x, size_t budget) {
   size_t total = MIZU_HEADER_SIZE + mizu_view_str_geometry((size_t) n).data;
   for (R_xlen_t i = 0; i < n && total <= budget; i++) {
     SEXP s = mizu_view_str_elt(x, i, base);
-    if (s != NA_STRING) total += (size_t) LENGTH(s);
+    if (s != NA_STRING) {
+      if ((size_t) LENGTH(s) > SIZE_MAX - total) return SIZE_MAX;
+      total += (size_t) LENGTH(s);
+    }
   }
   return total;
 }
@@ -393,7 +396,7 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
     if (ALTREP(x) && !mizu_view_check(x) && !mizu_view_altrep_readable(x))
       return 0;
     const size_t probe = mizu_zc_str_probe(x);
-    if (probe <= gate) return 0;
+    if (probe == SIZE_MAX || probe <= gate) return 0;
     if (!ANY_ATTRIB(x)) {
       /* the probe's sum is the exact layout size here: header + geometry +
          packed bytes is mizs_size with zero attrs, and the writer's
@@ -463,8 +466,12 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
     }
     size_t bytes = 0;
     if (!mizu_interop_strings_utf8(x, &bytes)) { *reject = 1; return 0; }
-    const size_t body = mizu_view_str_geometry((size_t) XLENGTH(x)).data +
-      bytes;
+    const size_t fixed = mizu_view_str_geometry((size_t) XLENGTH(x)).data;
+    if (bytes > SIZE_MAX - fixed || fixed + bytes > SIZE_MAX - MIZU_HEADER_SIZE) {
+      *reject = 1;
+      return 0;
+    }
+    const size_t body = fixed + bytes;
     mizu_zc_sums_record(sums, body);
     if (ALTREP(x) && !mizu_view_altrep_readable(x)) return 0;
     return MIZU_HEADER_SIZE + body;
@@ -546,8 +553,10 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
     size_t bytes = 0;
     if (!mizu_interop_strings_utf8(x, &bytes)) return 0;
     const size_t gate = mizu_zc_gate(inline_max);
-    const size_t total = MIZU_HEADER_SIZE +
-      mizu_view_str_geometry((size_t) XLENGTH(x)).data + bytes;
+    const size_t fixed = mizu_view_str_geometry((size_t) XLENGTH(x)).data;
+    if (bytes > SIZE_MAX - fixed || fixed + bytes > SIZE_MAX - MIZU_HEADER_SIZE)
+      return 0;
+    const size_t total = MIZU_HEADER_SIZE + fixed + bytes;
     if (total <= gate) return 0;
     if (!ANY_ATTRIB(x)) {
       *out_total = total;
@@ -609,11 +618,16 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
         if (mizu_view_check(col)) { reject = 1; break; }
         size_t bytes = 0;
         if (!mizu_interop_strings_utf8(col, &bytes)) return 0;
-        const size_t body =
-          mizu_view_str_geometry((size_t) XLENGTH(col)).data + bytes;
+        const size_t fixed = mizu_view_str_geometry((size_t) XLENGTH(col)).data;
+        if (bytes > SIZE_MAX - fixed ||
+            fixed + bytes > SIZE_MAX - MIZU_HEADER_SIZE)
+          return 0;
+        const size_t body = fixed + bytes;
         mizu_zc_sums_record(&sums, body);
-        if (!(ALTREP(col) && !mizu_view_altrep_readable(col)))
+        if (!(ALTREP(col) && !mizu_view_altrep_readable(col))) {
+          if (MIZU_HEADER_SIZE + body > SIZE_MAX - total) return 0;
           total += MIZU_HEADER_SIZE + body;
+        }
       } else {
         /* ix_qualify_frame admits atomic and string columns only: the
            probe here never meets a string leaf, so nothing records */
@@ -680,8 +694,10 @@ int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps) {
 void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                   size_t total, mizu_handle *h, void *ctx, int foreign) {
   mizu_shm *shm = mizu_spill_get_raise(h, (size_t) total);
-  size_t used =
-    mizu_view_layout_write((unsigned char *) shm->addr, x, foreign);
+  size_t used = mizu_view_layout_write((unsigned char *) shm->addr, total, x,
+                                       foreign);
+  if (used > total || ((!foreign || TYPEOF(x) == STRSXP) && used != total))
+    Rf_error("mizu: layout write disagrees with its size pass");
   /* the aux code must match the layout's root sexptype: class-only
      integer64 stamped its MIZH root MIZU_VIEW_TYPE_INT64 */
   int type = mizu_view_is_int64_any(x) ? MIZU_TYPE_INT64 : (int) TYPEOF(x);

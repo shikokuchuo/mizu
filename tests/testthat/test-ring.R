@@ -185,6 +185,40 @@ test_that("a disabled arena sends every spill through a region", {
   expect_identical(mizu_recv(p[["peer"]], 5), x)
 })
 
+test_that("reservation failures and overflow never publish and the next send recovers", {
+  skip_if_no_test_hooks()
+  p <- channel_pair(arena_size = 0)
+  on.exit({
+    .Call(mizu:::mizu_test_stage_bytes_fail, 0L)
+    channel_end(p)
+  })
+  value <- list(structure(quote(a + b), pad = strrep("x", 2048)))
+  for (mode in 1:2) {
+    .Call(mizu:::mizu_test_stage_bytes_fail, mode)
+    expect_error(mizu_send(p$host, value), class = "mizu_error_shm")
+    expect_s3_class(mizu_recv(p$peer, 0), "mizu_timeout")
+    .Call(mizu:::mizu_test_stage_bytes_fail, 0L)
+    mizu_send(p$host, value)
+    expect_identical(mizu_recv(p$peer, 5), value)
+  }
+})
+
+test_that("a short serialized spill never publishes and the next send recovers", {
+  skip_if_no_test_hooks()
+  p <- channel_pair(arena_size = 0)
+  on.exit({
+    .Call(mizu:::mizu_test_view_fault, 0L)
+    channel_end(p)
+  })
+  value <- list(structure(quote(a + b), pad = strrep("x", 2048)))
+  .Call(mizu:::mizu_test_view_fault, 1L)
+  expect_error(mizu_send(p$host, value), "payload write mismatch", fixed = TRUE)
+  .Call(mizu:::mizu_test_view_fault, 0L)
+  expect_s3_class(mizu_recv(p$peer, 0), "mizu_timeout")
+  mizu_send(p$host, value)
+  expect_identical(mizu_recv(p$peer, 5), value)
+})
+
 test_that("in-flight spill exhausting the arena degrades, never errors", {
   p <- channel_pair(capacity = 16L, arena_size = 4096)
   x <- raw(1000)

@@ -1040,6 +1040,18 @@ test_that("the err framer writes class, message and call text, bounded", {
   expect_identical(e3[["message"]], strrep("é", 11L))
 })
 
+test_that("an over-budget err result is refused before publication", {
+  skip_if_no_test_hooks()
+  on.exit(.Call(mizu:::mizu_test_interop_fault, 0L))
+  cond <- errorCondition("boom", class = "custom_error")
+  .Call(mizu:::mizu_test_interop_fault, 10L)
+  expect_error(
+    ix_write_err_raw(cond, 48L),
+    "interop error stream exceeds its inline budget",
+    fixed = TRUE
+  )
+})
+
 test_that("a remote error re-frames keeping its origin fields", {
   hex <- "49011100000a00000056616c75654572726f7204000000626f6f6d00000000"
   expect_identical(ix_write_err(ix_read(hex)), hex)
@@ -1270,6 +1282,249 @@ test_that("the runner stream writes and rejects as a plain task", {
     .Call(mizu:::mizu_interop_runner_call, "nm", NA_real_, NULL, 2L, 1),
     error = TRUE
   )
+})
+
+test_that("interop writes enforce capacity without touching the tail", {
+  skip_if_no_test_hooks()
+  spec <- mizu_call("base::identity", list(a = 1L, b = "x"))
+  cases <- list(
+    list(1L, list(as.double(1:600), c("a", NA, "bc"))),
+    list(2L, spec),
+    list(3L, list(spec, list(1L, "x"))),
+    list(4L, list("/mizu_canary", c(7, 3)))
+  )
+  for (case in cases) {
+    probe <- .Call(mizu:::mizu_test_interop_fill, case[[1L]], case[[2L]], 0)
+    n <- as.integer(probe[[1L]][[1L]])
+    expect_gt(n, 0L)
+    for (cap in c(n, n - 1L, 0L)) {
+      got <- .Call(mizu:::mizu_test_interop_fill, case[[1L]], case[[2L]], cap)
+      expect_identical(got[[1L]][[1L]], as.double(n))
+      expect_identical(got[[1L]][[2L]], as.double(n))
+      bytes <- got[[1L]][[3L]]
+      expect_identical(bytes[seq_len(64L)], as.raw(rep(0xA5, 64L)))
+      if (cap == n) {
+        expect_identical(bytes[65:(64 + n)], got[[2]])
+      }
+      expect_identical(
+        bytes[(65 + cap):(128 + n)],
+        as.raw(rep(0xA5, 64L + n - cap))
+      )
+    }
+  }
+})
+
+test_that("interop vector and stream geometry reject overflow", {
+  skip_if_no_test_hooks()
+  geometry <- .Call(mizu:::mizu_test_interop_geometry, 2, 14L)
+  expect_identical(geometry[[1L]], TRUE)
+  expect_identical(geometry[[2L]], 16)
+  geometry <- .Call(mizu:::mizu_test_interop_geometry, 2^61, 14L)
+  expect_identical(geometry[[1L]], FALSE)
+  expect_identical(geometry[[2L]], NA_real_)
+
+  account <- .Call(mizu:::mizu_test_interop_account, 0, 2)
+  expect_identical(account[[1L]], TRUE)
+  expect_identical(account[[2L]], 2)
+  account <- .Call(
+    mizu:::mizu_test_interop_account,
+    2^64 - 2048,
+    2046
+  )
+  expect_identical(account[[1L]], TRUE)
+  account <- .Call(
+    mizu:::mizu_test_interop_account,
+    2^64 - 2048,
+    2047
+  )
+  expect_identical(account[[1L]], FALSE)
+  account <- .Call(mizu:::mizu_test_interop_account, 2^63, 2^63)
+  expect_identical(account[[1L]], FALSE)
+})
+
+test_that("injected interop declines never publish and the next verb recovers", {
+  skip_if_no_test_hooks()
+  fault <- function(mode) .Call(mizu:::mizu_test_interop_fault, mode)
+  hits <- function(mode) .Call(mizu:::mizu_test_interop_hits, mode)
+  on.exit(fault(0L), add = TRUE)
+
+  ch <- foreign_pair()
+  on.exit(channel_end(ch), add = TRUE)
+  for (mode in 1:2) {
+    before <- hits(mode)
+    fault(mode)
+    expect_error(mizu_send(ch$host, list(1L, 2L)), "inter")
+    expect_identical(hits(mode), before + 1L)
+    expect_s3_class(mizu_recv(ch$peer, 0), "mizu_timeout")
+    mizu_send(ch$host, 42L)
+    expect_identical(mizu_recv(ch$peer, 5), 42L)
+  }
+
+  spec <- mizu_call("base::identity", 1L)
+  p <- pool_pair()
+  on.exit(pool_end(p), add = TRUE)
+  for (mode in 1:2) {
+    before <- hits(mode)
+    fault(mode)
+    expect_error(mizu_submit_call(p$ctrl, spec), "inter")
+    expect_identical(hits(mode), before + 1L)
+    expect_identical(nrow(mizu_pool_dump(p$ctrl)$tasks), 0L)
+    t <- mizu_submit_call(p$ctrl, spec)
+    pool_step(p)
+    expect_identical(mizu_collect(t, 5), 1L)
+  }
+  for (mode in 1:2) {
+    before <- hits(mode)
+    fault(mode)
+    expect_error(
+      .Call(mizu:::mizu_interop_map_desc_call, spec, list(2L), 2L),
+      "inter"
+    )
+    expect_identical(hits(mode), before + 1L)
+    desc <- .Call(mizu:::mizu_interop_map_desc_call, spec, list(2L), 2L)
+    expect_gt(length(desc), 0L)
+  }
+  for (mode in 1:2) {
+    before <- hits(mode)
+    fault(mode)
+    expect_error(
+      .Call(mizu:::mizu_interop_runner_call, "/mizu_1_2", 1, NULL, 2L, 1),
+      "runner write failed"
+    )
+    expect_identical(hits(mode), before + 1L)
+    runner <- .Call(
+      mizu:::mizu_interop_runner_call,
+      "/mizu_1_2",
+      1,
+      NULL,
+      2L,
+      1
+    )
+    expect_gt(length(runner), 0L)
+  }
+})
+
+test_that("short interop rewrites do not publish channel values", {
+  skip_if_no_test_hooks()
+  p <- foreign_pair()
+  on.exit({
+    .Call(mizu:::mizu_test_interop_fault, 0L)
+    channel_end(p)
+  })
+  value <- as.list(seq_len(400L))
+  before <- .Call(mizu:::mizu_test_interop_hits, 4L)
+  .Call(mizu:::mizu_test_interop_fault, 4L)
+  expect_error(mizu_send(p$host, value), "payload write mismatch", fixed = TRUE)
+  expect_identical(.Call(mizu:::mizu_test_interop_hits, 4L), before + 1L)
+  expect_s3_class(mizu_recv(p$peer, 0), "mizu_timeout")
+  mizu_send(p$host, value)
+  expect_identical(mizu_recv(p$peer, 5), value)
+})
+
+test_that("an R longjmp during a reserved write does not publish and recovery reuses the checkout", {
+  skip_if_no_test_hooks()
+  p <- foreign_pair(arena_size = 0)
+  on.exit({
+    .Call(mizu:::mizu_test_interop_fault, 0L)
+    channel_end(p)
+  })
+  value <- as.list(seq_len(400L))
+  reuse <- .Call(mizu:::mizu_channel_stat, p$host)[["fl_hits"]]
+  before <- .Call(mizu:::mizu_test_interop_hits, 9L)
+  .Call(mizu:::mizu_test_interop_fault, 9L)
+  expect_error(
+    mizu_send(p$host, value),
+    "mizu test: payload writer longjmp",
+    fixed = TRUE
+  )
+  expect_identical(.Call(mizu:::mizu_test_interop_hits, 9L), before + 1L)
+  expect_s3_class(mizu_recv(p$peer, 0), "mizu_timeout")
+  mizu_send(p$host, value)
+  expect_identical(mizu_recv(p$peer, 5), value)
+  expect_identical(
+    .Call(mizu:::mizu_channel_stat, p$host)[["fl_hits"]],
+    reuse + 1
+  )
+})
+
+test_that("short task rewrites do not publish and checkout retry stays distinct", {
+  skip_if_no_test_hooks()
+  fault <- function(mode) .Call(mizu:::mizu_test_interop_fault, mode)
+  hits <- function(mode) .Call(mizu:::mizu_test_interop_hits, mode)
+  specs <- list(
+    mizu_call("base::identity", runif(5120L)),
+    do.call(mizu_call, c("base::list", as.list(seq_len(300L))))
+  )
+  check_task <- function(spec) {
+    p <- pool_pair()
+    on.exit({
+      fault(0L)
+      pool_end(p)
+    })
+    before <- hits(5L)
+    fault(5L)
+    expect_error(mizu_submit_call(p$ctrl, spec), "task write mismatch")
+    expect_identical(hits(5L), before + 1L)
+    expect_identical(nrow(mizu_pool_dump(p$ctrl)$tasks), 0L)
+    t <- mizu_submit_call(p$ctrl, mizu_call("base::identity", 42L))
+    pool_step(p)
+    expect_identical(mizu_collect(t, 5), 42L)
+  }
+  for (spec in specs) {
+    check_task(spec)
+  }
+
+  p <- pool_pair()
+  on.exit(
+    {
+      fault(0L)
+      pool_end(p)
+    },
+    add = TRUE
+  )
+  value <- runif(5120L)
+  before <- hits(3L)
+  fault(3L)
+  t <- mizu_submit_call(p$ctrl, mizu_call("base::identity", value))
+  expect_identical(hits(3L), before + 1L)
+  pool_step(p)
+  expect_identical(mizu_collect(t, 5), value)
+})
+
+test_that("short map descriptors and runners do not publish partial maps", {
+  skip_if_no_test_hooks()
+  fault <- function(mode) .Call(mizu:::mizu_test_interop_fault, mode)
+  hits <- function(mode) .Call(mizu:::mizu_test_interop_hits, mode)
+  run_map <- function(p) {
+    m <- mizu_map(p$ctrl, 1:3, mizu_call("base::sqrt"))
+    while (pool_step(p) == 1L) {
+      NULL
+    }
+    mizu_collect(m, 5)
+  }
+  check_map <- function(mode) {
+    p <- pool_pair()
+    on.exit({
+      fault(0L)
+      pool_end(p)
+    })
+    before <- hits(mode)
+    fault(mode)
+    expect_error(
+      mizu_map(p$ctrl, 1:3, mizu_call("base::sqrt")),
+      if (mode == 6L) {
+        "map descriptor write mismatch"
+      } else {
+        "map runner write mismatch"
+      }
+    )
+    expect_identical(hits(mode), before + 1L)
+    expect_identical(nrow(mizu_pool_dump(p$ctrl)$tasks), 0L)
+    expect_identical(run_map(p), as.list(sqrt(1:3)))
+  }
+  for (mode in 6:7) {
+    check_map(mode)
+  }
 })
 
 test_that("the stream read dispatches, declines and fails informatively", {

@@ -89,6 +89,10 @@ test_that("gather_into writes at a flat offset and guards its destination", {
     "invalid map gather range"
   )
   expect_error(
+    .Call(mizu:::mizu_map_gather_into, h, double(), 0),
+    "invalid map gather range"
+  )
+  expect_error(
     .Call(mizu:::mizu_map_gather_into, h, out, 1.5),
     "invalid map gather range"
   )
@@ -110,6 +114,36 @@ test_that("gather_into writes at a flat offset and guards its destination", {
   .Call(mizu:::mizu_map_gather_into, si[[2L]], out64, 1)
   expect_identical(out64, c(0, 11, 12, 0))
   .Call(mizu:::mizu_map_close, si[[2L]])
+})
+
+test_that("gather geometry rejects short destinations before copying", {
+  skip_if_no_test_hooks()
+  gather <- function(n, m, elt, cap, off) {
+    .Call(mizu:::mizu_test_map_gather, n, m, elt, cap, off)
+  }
+  canary <- as.raw(rep(0xA5, 80L))
+
+  exact <- gather(2, 2, 2, 4, 0)
+  want <- canary
+  want[9:16] <- as.raw(0:7)
+  expect_identical(exact[[1L]], TRUE)
+  expect_identical(exact[[2L]], want)
+
+  shifted <- gather(2, 2, 2, 6, 2)
+  want <- canary
+  want[13:20] <- as.raw(0:7)
+  expect_identical(shifted[[1L]], TRUE)
+  expect_identical(shifted[[2L]], want)
+
+  for (args in list(
+    list(2, 2, 2, 3, 0),
+    list(1, 1, 1, 0, 0),
+    list(2^32, 2^32, 8, 0, 0)
+  )) {
+    rejected <- do.call(gather, args)
+    expect_identical(rejected[[1L]], FALSE)
+    expect_identical(rejected[[2L]], canary)
+  }
 })
 
 test_that("mizu_map_close unlinks explicitly and idempotently", {

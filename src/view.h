@@ -16,6 +16,11 @@
 #define MIZU_VIEW_REF_SPAN_MAX    255               /* tag-33 span, per the
                                                        readers and the core's
                                                        identifier grammar */
+_Static_assert(MIZU_NAME_MAX + 2 + 11 * MIZU_VIEW_MAX_PATH <
+               MIZU_VIEW_FORMAT_BUFLEN,
+               "the longest formatted path fits its stack buffer");
+_Static_assert(MIZU_VIEW_FORMAT_BUFLEN <= MIZU_VIEW_IDENTIFIER_MAX,
+               "every formatted identifier fits the parser's input cap");
 
 /* External-pointer tag strings (installed once at init). */
 #define MIZU_VIEW_TAG_SHM   "mizu_view_shm"
@@ -90,8 +95,20 @@ _Static_assert(offsetof(mizu_view_vec, owned) == 0 &&
 // serialize.c -----------------------------------------------------------------
 
 size_t mizu_view_serialize_count(SEXP object);
-size_t mizu_view_serialize_into(unsigned char *dst, SEXP object);
+size_t mizu_view_serialize_into(unsigned char *dst, size_t capacity,
+                                SEXP object);
 SEXP mizu_view_unserialize_from(unsigned char *src, size_t size);
+
+#ifdef MIZU_TEST_HOOKS
+#define MIZU_TEST_VIEW_SHORT_SERIALIZE 1
+#define MIZU_TEST_VIEW_SHORT_STRINGS   2
+#define MIZU_TEST_VIEW_SHORT_INTEROP   3
+#define MIZU_TEST_VIEW_FAIL_WRITE      4
+#define MIZU_TEST_VIEW_FAIL_WRAP       5
+#define MIZU_TEST_VIEW_FAIL_RESULT     6
+int mizu_test_view_mode(void);
+void mizu_test_view_created(const mizu_shm *shm);
+#endif
 
 static inline size_t mizu_view_sizeof_elt(int type) {
   switch (type) {
@@ -206,15 +223,16 @@ static inline SEXP mizu_view_restore_tail(SEXP view, unsigned char *blob,
    take: an ALTREP node is rejected unless it is a view (rides the
    wire hooks) or mizu_view_altrep_readable (R's S4 data-part wrappers
    qualify; a compact 1:1e8 would materialize through DATAPTR_RO at
-   write). The write emits at most mizu_view_layout_size bytes (exactly
-   when foreign == 0) and zeroes header reserved bytes.
+   write). The write emits at most capacity bytes, raises before any
+   out-of-capacity contiguous write, and zeroes header reserved bytes.
    foreign: the cross-language staging mode — the oracle admits ALTREP
    atomic nodes (the write copies them through *_GET_REGION, never
    expanding the sender's vector) and the write builds the
    validity-bitmap section (mizu.h's [40-47]/[48-55] header words) fused
    after each atomic node's copy, returning the actual bytes used. */
 size_t mizu_view_layout_size(SEXP x, int foreign);
-size_t mizu_view_layout_write(unsigned char *base, SEXP x, int foreign);
+size_t mizu_view_layout_write(unsigned char *base, size_t capacity, SEXP x,
+                              int foreign);
 /* The size pass with the string leaves pre-measured: sums carries every
    STRSXP leaf's body size (the mizu_view_string_data_size the pass would
    compute) in the tree's pre-order, letting an eligibility walk that
@@ -344,9 +362,10 @@ void mizu_view_set_open_hook(mizu_view_open_hook_fn hook);
 /* Embedder attribute-blob hooks (optional; set once at embedder load, as
    a triple). When set, the layout writer offers every non-empty
    attribute set to `size` first: a nonzero return is the blob's encoded
-   size and `write` emits exactly those bytes for the same object (a
-   decline there is a bug, never a fallback); a zero `size` return
-   declines and the blob is an R_Serialize stream, the pre-hook form.
+   size and `write` emits exactly those bytes for the same object within
+   its supplied capacity (a decline or short write is a bug, never a
+   fallback); a zero `size` return declines and the blob is an
+   R_Serialize stream, the pre-hook form.
    Every blob read passes through mizu_view_restore_attrs, which hands
    the embedder's form to `read` (dispatched on the blob's first byte)
    and keeps R_Unserialize for anything else. `read` returns the
@@ -356,7 +375,8 @@ void mizu_view_set_open_hook(mizu_view_open_hook_fn hook);
    the triple unset keeps R_Serialize both ways and never meets the
    embedder form on read. */
 typedef size_t (*mizu_view_attrs_size_fn)(SEXP x);
-typedef size_t (*mizu_view_attrs_write_fn)(unsigned char *dst, SEXP x);
+typedef size_t (*mizu_view_attrs_write_fn)(unsigned char *dst, size_t capacity,
+                                           SEXP x);
 typedef SEXP (*mizu_view_attrs_read_fn)(SEXP result, const unsigned char *buf,
                                         size_t size);
 void mizu_view_set_attrs_hooks(mizu_view_attrs_size_fn size,

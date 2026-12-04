@@ -365,9 +365,15 @@ void mizu_arrow_open_r(SEXP xp, uint32_t caps, size_t *fsize) {
 
 SEXP mizu_arrow_ix_value(SEXP xp, mizu_arrow_warn *warn) {
   mizu_arrow_held *hd = (mizu_arrow_held *) R_ExternalPtrAddr(xp);
-  const size_t n = mizu_arrow_write_ix(hd->a, NULL, warn);
+  const size_t n = mizu_arrow_write_ix(hd->a, NULL, 0, warn);
+  if (n == SIZE_MAX || n > (size_t) R_XLEN_T_MAX)
+    Rf_error("mizu: Arrow stream is too large");
   SEXP out = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) n));
-  if (mizu_arrow_write_ix(hd->a, RAW(out), warn) != n) {
+  size_t wrote = mizu_arrow_write_ix(hd->a, RAW(out), n, warn);
+#ifdef MIZU_TEST_HOOKS
+  mizu_test_interop_short_rewrite(&wrote, MIZU_TEST_INTEROP_SHORT_ARROW);
+#endif
+  if (wrote != n) {
     UNPROTECT(1);
     Rf_error("mizu: Arrow write mismatch");
   }
@@ -426,16 +432,19 @@ typedef struct {
 } arrow_ix_writer;
 
 static size_t arrow_ix_write(void *ctx, unsigned char *dst, size_t limit) {
-  (void) limit;                 /* the sizing pass proved the destination */
   arrow_ix_writer *w = (arrow_ix_writer *) ctx;
-  return mizu_arrow_write_ix(w->a, dst, w->warn);
+  size_t wrote = mizu_arrow_write_ix(w->a, dst, limit, w->warn);
+#ifdef MIZU_TEST_HOOKS
+  mizu_test_interop_short_rewrite(&wrote, MIZU_TEST_INTEROP_SHORT_ARROW);
+#endif
+  return wrote;
 }
 
 /* The self-contained by-value form, straight off the held Arrow buffers. */
 static void arrow_stage_ix(mizu_arrow_held *hd, mizu_slot_hdr *hdr,
                            unsigned char *payload, uint32_t inline_max,
                            mizu_handle *h, mizu_arrow_warn *warn) {
-  const size_t n = mizu_arrow_write_ix(hd->a, NULL, warn);
+  const size_t n = mizu_arrow_write_ix(hd->a, NULL, 0, warn);
   arrow_ix_writer writer = { hd->a, warn };
   mizu_payload_stage_bytes(hdr, payload, inline_max, n, h, arrow_ix_write,
                            &writer);

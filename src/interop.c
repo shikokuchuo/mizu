@@ -5,7 +5,8 @@
    has exactly one implementation. DESIGN.md's Interchange codec section
    is the byte authority.
 
-   The size pass validates everything, so the write pass cannot decline;
+   The size and write passes are deterministic; a decline, arithmetic
+   overflow or short write rejects rather than publishing a partial stream.
    ALTREP values cross by value (compact sequences are never expanded on
    the sender — *_GET_REGION computes them in place), and strings cross as
    UTF-8 (ASCII and CE_UTF8 as-is, unmarked native after a validity check,
@@ -184,6 +185,7 @@ int mizu_interop_strings_utf8(SEXP x, size_t *bytes) {
     if (cs == NA_STRING) continue;
 #if R_VERSION >= R_Version(4, 5, 0)
     if (Rf_charIsASCII(cs)) {
+      if ((size_t) LENGTH(cs) > SIZE_MAX - total) return 0;
       total += (size_t) LENGTH(cs);
       continue;
     }
@@ -198,6 +200,7 @@ int mizu_interop_strings_utf8(SEXP x, size_t *bytes) {
       if (!mizu_ix_utf8_valid(CHAR(cs), (size_t) LENGTH(cs)))
         return 0;
     }
+    if ((size_t) LENGTH(cs) > SIZE_MAX - total) return 0;
     total += (size_t) LENGTH(cs);
   }
   if (bytes != NULL) *bytes = total;
@@ -692,6 +695,9 @@ static int ix_qualify_full(SEXP x) {
    the root's, is still cached); disarmed callers always compute fresh. */
 #define IX_QC_CAP 256u
 #define IX_QC_MAX 192u
+_Static_assert(IX_QC_CAP > 0 && (IX_QC_CAP & (IX_QC_CAP - 1)) == 0 &&
+               IX_QC_MAX < IX_QC_CAP,
+               "qualification cache probes always have a free slot");
 static struct {
   SEXP node;
   uint64_t gen;
@@ -802,40 +808,92 @@ typedef struct mizu_ixw_s {
   int opaque;
 } mizu_ixw;
 
+static void ixw_decline(mizu_ixw *w, const char *reason,
+                        const char *remedy);
+
+/* SIZE_MAX stays reserved for the task checkout retry, including when the
+   arithmetic itself reaches that value. */
+static void ixw_account(mizu_ixw *w, size_t n) {
+  if (w->depth < 0) return;
+#ifdef MIZU_TEST_HOOKS
+  if (mizu_test_interop_trigger(MIZU_TEST_INTEROP_DECLINE)) {
+    ixw_decline(w, "injected interop decline", NULL);
+    return;
+  }
+  if (mizu_test_interop_trigger(MIZU_TEST_INTEROP_OVERFLOW)) {
+    w->total = SIZE_MAX - 1;
+    n = 2;
+  }
+#endif
+  if (n >= SIZE_MAX - w->total) {
+    w->total = SIZE_MAX;
+    w->overflow = 1;
+    w->dst = NULL;
+    ixw_decline(w, "the interchange stream size overflows size_t", NULL);
+    return;
+  }
+  w->total += n;
+}
+
+/* A contiguous reservation: NULL means count-only, past the limit, or an
+   earlier failure. The caller accounts for the bytes whether it writes or
+   not, so a limited write still returns the exact required size. */
+static unsigned char *ixw_reserve(mizu_ixw *w, size_t n) {
+  if (w->depth < 0 || w->dst == NULL) return NULL;
+  if (w->total > w->limit || n > w->limit - w->total) {
+    w->overflow = 1;
+    w->dst = NULL;
+    return NULL;
+  }
+  return w->dst + w->total;
+}
+
 /* One emit: the put helpers count with a NULL dst; past the limit the
    count runs on but the writes stop (the codec.c overflow discipline).
    IXW_PUT0 is the no-extra-arguments form (the comma paste an empty
    __VA_ARGS__ needs is a GNU extension). */
 #define IXW_PUT(w, fn, ...)                              \
   do {                                                   \
+    if ((w)->depth < 0) break;                           \
     size_t n_ = fn(NULL, __VA_ARGS__);                   \
-    if ((w)->dst != NULL) {                              \
-      if ((w)->total + n_ > (w)->limit) {                \
-        (w)->overflow = 1;                               \
-        (w)->dst = NULL;                                 \
-      } else {                                           \
-        (void) fn((w)->dst + (w)->total, __VA_ARGS__);   \
-      }                                                  \
+    if (n_ == 0) {                                       \
+      ixw_decline((w), "invalid interchange vector geometry", NULL); \
+      break;                                             \
     }                                                    \
-    (w)->total += n_;                                    \
+    unsigned char *dst_ = ixw_reserve((w), n_);           \
+    if (dst_ != NULL && fn(dst_, __VA_ARGS__) != n_) {    \
+      (w)->overflow = 1;                                 \
+      (w)->dst = NULL;                                   \
+      ixw_decline((w), "an interop write returned a short count", NULL); \
+    }                                                    \
+    ixw_account((w), n_);                                \
   } while (0)
 
 #define IXW_PUT0(w, fn)                                  \
   do {                                                   \
+    if ((w)->depth < 0) break;                           \
     size_t n_ = fn(NULL);                                \
-    if ((w)->dst != NULL) {                              \
-      if ((w)->total + n_ > (w)->limit) {                \
-        (w)->overflow = 1;                               \
-        (w)->dst = NULL;                                 \
-      } else {                                           \
-        (void) fn((w)->dst + (w)->total);                \
-      }                                                  \
+    if (n_ == 0) {                                       \
+      ixw_decline((w), "invalid interchange vector geometry", NULL); \
+      break;                                             \
     }                                                    \
-    (w)->total += n_;                                    \
+    unsigned char *dst_ = ixw_reserve((w), n_);           \
+    if (dst_ != NULL && fn(dst_) != n_) {                 \
+      (w)->overflow = 1;                                 \
+      (w)->dst = NULL;                                   \
+      ixw_decline((w), "an interop write returned a short count", NULL); \
+    }                                                    \
+    ixw_account((w), n_);                                \
   } while (0)
 
+static size_t ixw_finish(mizu_ixw *w) {
+  if (w->abandon) return SIZE_MAX;
+  if (w->depth < 0 || w->total == 0) return 0;
+  return w->total;
+}
+
 static void ixw_decline(mizu_ixw *w, const char *reason,
-                         const char *remedy) {
+                        const char *remedy) {
   if (w->rec != NULL && !w->rec->decline) {
     w->rec->decline = 1;
     snprintf(w->rec->path, sizeof w->rec->path, "%s", w->path);
@@ -901,25 +959,34 @@ static void ixw_str_put(mizu_ixw *w, const char *u, int32_t len, int bare) {
    chunks (a compact sequence is never expanded on the sender). The tag
    byte is the core's mizu_ix_tag_of table (only the six atomic wire
    types reach here). */
+static int ixw_vector_geometry(mizu_ixw *w, int wire_type, uint64_t n,
+                               size_t *bytes) {
+  const int type = wire_type == MIZU_TYPE_INT64 ? REALSXP : wire_type;
+  const size_t elt = mizu_view_sizeof_elt(type);
+  if (elt == 0 || n > (SIZE_MAX - MIZU_IX_TAG8_SIZE) / elt) {
+    ixw_decline(w, "the interchange vector size overflows size_t", NULL);
+    return 0;
+  }
+  if (bytes != NULL) *bytes = (size_t) n * elt;
+  return 1;
+}
+
 static void ixw_atomic_put(mizu_ixw *w, int wire_type, SEXP x) {
   const R_xlen_t n = XLENGTH(x);
+  if (!ixw_vector_geometry(w, wire_type, (uint64_t) n, NULL)) return;
   const void *p = ALTREP(x) ? DATAPTR_OR_NULL(x) : mizu_vec_ptr(x);
   if (p != NULL) {
     IXW_PUT(w, mizu_ix_put_vec, wire_type, p, (uint64_t) n);
     return;
   }
-  const uint32_t tag = (uint32_t) mizu_ix_tag_of(wire_type);
-  if (w->dst != NULL) {
-    if (w->total + 9 > w->limit) {
-      w->overflow = 1;
-      w->dst = NULL;
-    } else {
-      uint64_t n64 = (uint64_t) n;
-      w->dst[w->total] = (unsigned char) tag;
-      memcpy(w->dst + w->total + 1, &n64, 8);
-    }
+  unsigned char *head = ixw_reserve(w, MIZU_IX_TAG8_SIZE);
+  if (head != NULL) {
+    const uint32_t tag = (uint32_t) mizu_ix_tag_of(wire_type);
+    const uint64_t n64 = (uint64_t) n;
+    head[0] = (unsigned char) tag;
+    memcpy(head + 1, &n64, sizeof n64);
   }
-  w->total += 9;
+  ixw_account(w, MIZU_IX_TAG8_SIZE);
   /* The element bytes start at a packed offset (the 1-byte tag and
      8-byte length ahead of them), so the destination is misaligned
      for every element type and the class's Get_region stores typed
@@ -928,9 +995,11 @@ static void ixw_atomic_put(mizu_ixw *w, int wire_type, SEXP x) {
   const size_t elt = mizu_view_sizeof_elt(TYPEOF(x));
   _Alignas(Rcomplex) unsigned char buf[4096];
   const R_xlen_t chunk = (R_xlen_t) (sizeof buf / elt);
-  for (R_xlen_t i = 0; i < n; i += chunk) {
+  for (R_xlen_t i = 0; i < n && w->depth >= 0; i += chunk) {
     const R_xlen_t m = n - i < chunk ? n - i : chunk;
-    if (w->dst != NULL && w->total + (size_t) m * elt <= w->limit) {
+    const size_t nb = (size_t) m * elt;
+    unsigned char *dst = ixw_reserve(w, nb);
+    if (dst != NULL) {
       switch (TYPEOF(x)) {
       case LGLSXP: LOGICAL_GET_REGION(x, i, m, (int *) buf); break;
       case INTSXP: INTEGER_GET_REGION(x, i, m, (int *) buf); break;
@@ -938,12 +1007,9 @@ static void ixw_atomic_put(mizu_ixw *w, int wire_type, SEXP x) {
       case CPLXSXP: COMPLEX_GET_REGION(x, i, m, (Rcomplex *) buf); break;
       default: RAW_GET_REGION(x, i, m, (Rbyte *) buf); break;
       }
-      memcpy(w->dst + w->total, buf, (size_t) m * elt);
-    } else if (w->dst != NULL) {
-      w->overflow = 1;
-      w->dst = NULL;
+      memcpy(dst, buf, nb);
     }
-    w->total += (size_t) m * elt;
+    ixw_account(w, nb);
   }
 }
 
@@ -1535,7 +1601,7 @@ static void ixw_attr(mizu_ixw *w, SEXP x, int q) {
    yet, the caller re-runs with no_zc = 1. */
 static void ixw_zc_leaf(mizu_ixw *w, SEXP x) {
   if (w->dst == NULL) {
-    w->total += MIZU_IX_ZC_RESERVE;
+    ixw_account(w, MIZU_IX_ZC_RESERVE);
     return;
   }
   size_t total = w->zc_size_hint;
@@ -1549,13 +1615,29 @@ static void ixw_zc_leaf(mizu_ixw *w, SEXP x) {
     return;
   }
   mizu_shm *shm = NULL;
+#ifdef MIZU_TEST_HOOKS
+  if (mizu_test_interop_trigger(MIZU_TEST_INTEROP_ABANDON)) {
+    w->abandon = 1;
+    w->depth = -1;
+    return;
+  }
+#endif
   if (mizu_stage_spill_get(w->h, total, &shm) != MIZU_OK) {
     w->abandon = 1;
     w->depth = -1;
     return;
   }
-  mizu_view_layout_write((unsigned char *) shm->addr, x, 1);
+  size_t used = mizu_view_layout_write((unsigned char *) shm->addr, total, x,
+                                       1);
+  if (used > total || (TYPEOF(x) == STRSXP && used != total))
+    Rf_error("mizu: layout write disagrees with its size pass");
+  const size_t ref_size = 2 + shm->name_len;
+  if (ref_size > MIZU_IX_ZC_RESERVE) {
+    ixw_decline(w, "the zero-copy ref exceeds its reservation", NULL);
+    return;
+  }
   mizu_stage_retain_zc(w->h, shm);
+  if (w->plan != NULL) w->plan->zc_ref_size = ref_size;
   IXW_PUT(w, mizu_ix_put_ref, shm->name, (uint32_t) shm->name_len);
 }
 
@@ -1872,9 +1954,11 @@ static void ixw_value(mizu_ixw *w, SEXP x) {
 }
 
 /* The two-pass entry: NULL dst sizes and qualifies (0 = decline, the
-   record filled); a real dst writes behind the size pass's total. caps
-   is the peer's capability word (the labeled shapes' send gate; this
-   build's own word on peer-less paths — the layout blob, the test hook). */
+   record filled); a real dst writes behind the size pass's total. A limit
+   shortfall still returns the required total; arithmetic or an emitter's
+   short count returns 0. caps is the peer's capability word (the labeled
+   shapes' send gate; this build's own word on peer-less paths — the layout
+   blob, the test hook). */
 size_t mizu_interop_write(unsigned char *dst, size_t limit, SEXP x,
                           mizu_ix_decline *rec, uint32_t caps) {
   mizu_interop_stage_arm();
@@ -1898,8 +1982,7 @@ size_t mizu_interop_write_scoped(unsigned char *dst, size_t limit, SEXP x,
   }
   IXW_PUT0(&w, mizu_ix_put_header);
   ixw_node(&w, x);
-  if (w.depth < 0) return 0;
-  return w.total;
+  return ixw_finish(&w);
 }
 
 // Task streams ----------------------------------------------------------------
@@ -2001,8 +2084,10 @@ size_t mizu_interop_write_task_scoped(unsigned char *dst, size_t limit,
   if (plan != NULL) {
     plan->ncand = 0;
     plan->has_ref = 0;
+    plan->zc_ref_size = 0;
   }
-  const int nocand = plan == NULL || h == NULL || mizu_handle_churn(h);
+  const int nocand = plan == NULL || zc_node != R_NilValue || h == NULL ||
+    mizu_handle_churn(h);
 
   mizu_ixw w = { .dst = dst, .limit = limit, .rec = rec,
                  .path = "args", .path_len = 4, .h = h, .caps = caps,
@@ -2012,9 +2097,7 @@ size_t mizu_interop_write_task_scoped(unsigned char *dst, size_t limit,
   IXW_PUT0(&w, mizu_ix_put_header);
   IXW_PUT(&w, mizu_ix_put_task, (int) target, kind, ident);
   ixw_task_fields(&w, spec);
-  if (w.abandon) return SIZE_MAX;
-  if (w.depth < 0) return 0;
-  return w.total;
+  return ixw_finish(&w);
 }
 
 // Map descriptors and runner tasks --------------------------------------------
@@ -2053,7 +2136,7 @@ size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
   IXW_PUT(&w, mizu_ix_put_list_begin, 2);
   IXW_PUT(&w, mizu_ix_put_task, (int) target, kind, ident);
   ixw_task_fields(&w, spec);
-  if (w.depth < 0) return ix_armed_exit(0);
+  if (w.depth < 0) return ix_armed_exit(ixw_finish(&w));
   if (x == R_NilValue) {
     IXW_PUT0(&w, mizu_ix_put_nil);
   } else if (mizu_view_check(x)) {
@@ -2062,7 +2145,7 @@ size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
     memcpy(w.path, "x", 2);
     w.path_len = 1;
     ixw_node(&w, x);
-    if (w.depth < 0) return ix_armed_exit(0);
+    if (w.depth < 0) return ix_armed_exit(ixw_finish(&w));
   } else {
     const R_xlen_t n = XLENGTH(x);
     IXW_PUT(&w, mizu_ix_put_list_begin, (uint64_t) n);
@@ -2074,16 +2157,20 @@ size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
       ixw_path_push(&w, i + 1);
       ixw_node(&w, VECTOR_ELT(x, i));
       ixw_path_pop(&w, saved);
-      if (w.depth < 0) return ix_armed_exit(0);
+      if (w.depth < 0) return ix_armed_exit(ixw_finish(&w));
     }
     w.depth--;
   }
-  return ix_armed_exit(w.total);
+  return ix_armed_exit(ixw_finish(&w));
 }
 
 /* Bounded by the region name's MIZU_NAME_MAX, so it always fits an
    entry's inline budget; the inputs are the submit veneer's, already
-   validated — the writer cannot decline. */
+   validated. Arithmetic or a short emitter still returns 0. */
+_Static_assert(2 + 13 + 5 + (MIZU_NAME_MAX - 1) + MIZU_IX_TAG8_SIZE +
+               MIZU_IX_TAG8_SIZE + 2 * sizeof(int64_t) <=
+               MIZU_R_POOL_SLOT_MIN - sizeof(mizu_entry_hdr),
+               "the largest runner stream fits the smallest entry budget");
 size_t mizu_interop_write_runner(unsigned char *dst, size_t limit,
                                  SEXP name, double gen_field, SEXP seed,
                                  uint32_t target, uint64_t ident) {
@@ -2102,7 +2189,7 @@ size_t mizu_interop_write_runner(unsigned char *dst, size_t limit,
     pair[1] = (int64_t) REAL(seed)[1];
     IXW_PUT(&w, mizu_ix_put_vec, MIZU_TYPE_INT64, pair, 2);
   }
-  return ix_armed_exit(w.total);
+  return ix_armed_exit(ixw_finish(&w));
 }
 
 // Err streams ----------------------------------------------------------------------
@@ -2184,6 +2271,13 @@ size_t mizu_interop_write_err(unsigned char *dst, uint32_t inline_max,
 
 size_t mizu_interop_write_err_scoped(unsigned char *dst,
                                      uint32_t inline_max, SEXP cond) {
+  _Static_assert(MIZU_R_CHANNEL_SLOT_MIN - sizeof(mizu_slot_hdr) >=
+                 MIZU_IX_ERR_OVERHEAD &&
+                 MIZU_R_POOL_SLOT_MIN - sizeof(mizu_rs_hdr) >=
+                 MIZU_IX_ERR_OVERHEAD &&
+                 MIZU_R_POOL_SLOT_MIN - sizeof(mizu_entry_hdr) >=
+                 MIZU_IX_ERR_OVERHEAD,
+                 "every production inline budget fits an error stream");
   const char *type = "", *msg = "", *detail = "";
   int32_t type_n = 0, msg_n = 0, detail_n = 0;
   int has_index = 0;
@@ -2244,12 +2338,18 @@ size_t mizu_interop_write_err_scoped(unsigned char *dst,
     has_index = ix_err_index(cond, "mizu_map_index", &index);
   }
 
-  const size_t n = mizu_ix_write_err(dst, inline_max,
-                                     type, (size_t) type_n,
-                                     msg, (size_t) msg_n,
-                                     detail, (size_t) detail_n,
-                                     has_index, index);
+  size_t n = mizu_ix_write_err(dst, inline_max,
+                               type, (size_t) type_n,
+                               msg, (size_t) msg_n,
+                               detail, (size_t) detail_n,
+                               has_index, index);
+#ifdef MIZU_TEST_HOOKS
+  if (mizu_test_interop_trigger(MIZU_TEST_INTEROP_ERR_BUDGET))
+    n = (size_t) inline_max + 1;
+#endif
   UNPROTECT(1);                    /* klass */
+  if (n > (size_t) inline_max)
+    Rf_error("mizu: interop error stream exceeds its inline budget");
   return n;
 }
 
@@ -2672,8 +2772,7 @@ static size_t ix_blob_dict_write(unsigned char *dst, size_t limit, SEXP x,
   mizu_ixw w = { .dst = dst, .limit = limit };
   IXW_PUT0(&w, mizu_ix_put_header);
   ixw_attr_dict(&w, x, q, 1);
-  if (w.depth < 0) return 0;
-  return w.total;
+  return ixw_finish(&w);
 }
 
 /* The blob size hook: a complete 'I' stream whose value is the attribute
@@ -2698,15 +2797,27 @@ static size_t mizu_interop_attrs_blob_size(SEXP x) {
    verdict cache makes the write pass's the size pass's own), so they
    agree (a zero return after a nonzero size is the view layer's bug
    guard, never a fallback). */
-static size_t mizu_interop_attrs_blob_write(unsigned char *dst, SEXP x) {
+static size_t mizu_interop_attrs_blob_write(unsigned char *dst,
+                                            size_t capacity, SEXP x) {
   const int q = ix_qualify_blob(x);
   if (q == MIZU_IXQ_NONE) return 0;
-  if (q != MIZU_IXQ_ENCODABLE)
-    return ix_blob_dict_write(dst, SIZE_MAX, x, q);
-  SEXP attrs = PROTECT(ix_attrs_list(x));
-  size_t total = attrs == R_NilValue ? 0 :
-    mizu_interop_write(dst, SIZE_MAX, attrs, NULL, MIZU_R_CAPS);
-  UNPROTECT(1);
+  size_t limit = capacity;
+#ifdef MIZU_TEST_HOOKS
+  const int short_write = mizu_test_view_mode() == MIZU_TEST_VIEW_SHORT_INTEROP;
+  if (short_write && limit > 0) limit--;
+#endif
+  size_t total;
+  if (q != MIZU_IXQ_ENCODABLE) {
+    total = ix_blob_dict_write(dst, limit, x, q);
+  } else {
+    SEXP attrs = PROTECT(ix_attrs_list(x));
+    total = attrs == R_NilValue ? 0 :
+      mizu_interop_write(dst, limit, attrs, NULL, MIZU_R_CAPS);
+    UNPROTECT(1);
+  }
+#ifdef MIZU_TEST_HOOKS
+  if (short_write && total > 0) total--;
+#endif
   return total;
 }
 
@@ -2951,8 +3062,11 @@ static SEXP ixr_value(mizu_ix *cur, int refs, int opaque) {
   case MIZU_IX_REF: {
     if (refs == 0)
       mizu_stop_interop("an interop ref cannot cross as a channel value");
+    _Static_assert(MIZU_VIEW_IDENTIFIER_MAX > MIZU_VIEW_REF_SPAN_MAX,
+                   "a bounded ref span and its NUL fit the identifier buffer");
     char idbuf[MIZU_VIEW_IDENTIFIER_MAX];
     /* the cursor bounded the span to 1..255 */
+    MIZU_R_ASSERT(it.len < sizeof idbuf);
     memcpy(idbuf, it.ptr, it.len);
     idbuf[it.len] = '\0';
     if (refs == 2) {
@@ -3240,6 +3354,37 @@ SEXP mizu_interop_read(const unsigned char *buf, size_t len) {
 
 // Test hooks (init.c) -----------------------------------------------------------------
 
+#ifdef MIZU_TEST_HOOKS
+static uint64_t ix_test_u64(SEXP x) {
+  const double value = Rf_asReal(x);
+  if (!(value >= 0) || value != floor(value) || value >= MIZU_DBL_U64)
+    Rf_error("mizu test: invalid interop geometry");
+  return (uint64_t) value;
+}
+
+SEXP mizu_test_interop_geometry(SEXP count, SEXP wire_type) {
+  mizu_ixw w = { 0 };
+  size_t bytes = 0;
+  const int ok = ixw_vector_geometry(&w, Rf_asInteger(wire_type),
+                                     ix_test_u64(count), &bytes);
+  SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(out, 0, Rf_ScalarLogical(ok));
+  SET_VECTOR_ELT(out, 1, Rf_ScalarReal(ok ? (double) bytes : NA_REAL));
+  UNPROTECT(1);
+  return out;
+}
+
+SEXP mizu_test_interop_account(SEXP initial, SEXP n) {
+  mizu_ixw w = { .total = (size_t) ix_test_u64(initial) };
+  ixw_account(&w, (size_t) ix_test_u64(n));
+  SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(out, 0, Rf_ScalarLogical(w.depth >= 0));
+  SET_VECTOR_ELT(out, 1, Rf_ScalarReal((double) w.total));
+  UNPROTECT(1);
+  return out;
+}
+#endif
+
 SEXP mizu_interop_write_call(SEXP object) {
   mizu_ix_decline rec;
   size_t n = mizu_interop_write(NULL, 0, object, &rec, MIZU_R_CAPS);
@@ -3342,8 +3487,13 @@ SEXP mizu_interop_map_desc_call(SEXP spec, SEXP x, SEXP target) {
   if (n == 0)
     mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
   SEXP bytes = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) n));
-  if (mizu_interop_write_map_desc(RAW(bytes), n, spec, x, (uint32_t) t,
-                                  MIZU_R_IDENT, NULL) != n) {
+  size_t wrote = mizu_interop_write_map_desc(RAW(bytes), n, spec, x,
+                                             (uint32_t) t, MIZU_R_IDENT,
+                                             NULL);
+#ifdef MIZU_TEST_HOOKS
+  mizu_test_interop_short_rewrite(&wrote, MIZU_TEST_INTEROP_SHORT_MAP);
+#endif
+  if (wrote != n) {
     UNPROTECT(1);
     mizu_stop_interop("map descriptor write mismatch");
   }
@@ -3392,9 +3542,15 @@ SEXP mizu_interop_runner_call(SEXP name, SEXP gen_field, SEXP seed,
   const uint64_t id = (uint64_t) Rf_asReal(ident);
   size_t n = mizu_interop_write_runner(NULL, 0, name, gen, seed2,
                                        (uint32_t) t, id);
+  if (n == 0 || n == SIZE_MAX)
+    mizu_stop_interop("runner write failed");
   SEXP bytes = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) n));
-  if (mizu_interop_write_runner(RAW(bytes), n, name, gen, seed2,
-                                (uint32_t) t, id) != n) {
+  size_t wrote = mizu_interop_write_runner(RAW(bytes), n, name, gen, seed2,
+                                           (uint32_t) t, id);
+#ifdef MIZU_TEST_HOOKS
+  mizu_test_interop_short_rewrite(&wrote, MIZU_TEST_INTEROP_SHORT_RUNNER);
+#endif
+  if (wrote != n) {
     UNPROTECT(2);
     mizu_stop_interop("runner write mismatch");
   }

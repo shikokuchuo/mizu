@@ -916,6 +916,27 @@ test_that("task and collective waiters settle in one scan batch", {
   expect_identical(o2$value, list(2L, 3L))
 })
 
+test_that("batch anchors reject over-push and recover", {
+  skip_if_no_test_hooks()
+  anchor <- vector("list", 2L)
+  expect_null(.Call(mizu:::mizu_test_batch_anchor, anchor, list(1L, 2L)))
+  expect_identical(anchor, list(1L, 2L))
+
+  expect_error(
+    .Call(mizu:::mizu_test_batch_anchor, vector("list", 1L), list(1L, 2L)),
+    "batch anchor capacity exceeded"
+  )
+  recovered <- vector("list", 1L)
+  expect_null(.Call(mizu:::mizu_test_batch_anchor, recovered, list(3L)))
+  expect_identical(recovered, list(3L))
+
+  expect_error(
+    .Call(mizu:::mizu_test_batch_anchor, vector("list", 0L), list(1L)),
+    "batch anchor capacity exceeded"
+  )
+  expect_null(.Call(mizu:::mizu_test_batch_anchor, list(), list()))
+})
+
 test_that("a lost task's waiter rejects boxed; batch siblings resolve", {
   skip_if_no_promises()
   p <- pool_pair()

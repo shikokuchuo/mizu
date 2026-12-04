@@ -21,6 +21,7 @@
 * Faster resolution of pool task promises with `mizu_collect_async()` and `as.promise()`, particularly when many tasks are awaiting collection.
 * Fixed pool task promises failing on retry after an interruption.
 * Fixed `mizu_recv()` and `mizu_collect()` reading corrupt data when a peer changes a message during the read. Zero-copy views now reject more forms of corrupted shared memory.
+* Fixed failed payload writes publishing partial channel messages or pool tasks. Later sends and submissions now proceed normally.
 * Fixed asynchronous pool collects leaving valid tasks uncollectible after an invalid task or a setup error.
 
 # mizu 0.1.1

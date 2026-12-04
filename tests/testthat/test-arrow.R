@@ -145,6 +145,29 @@ test_that("a below-gate frame crosses the arena and spill tiers", {
   expect_identical(mizu_recv(p$peer, 5), big)
 })
 
+test_that("a short Arrow stream never publishes and the next send recovers", {
+  skip_on_cran()
+  skip_if_no_test_hooks()
+  skip_if_not_installed("arrow")
+  p <- channel_pair(arena_size = 0)
+  on.exit({
+    .Call(mizu:::mizu_test_interop_fault, 0L)
+    channel_end(p)
+  })
+  df <- data.frame(s = strrep("b", 6000), x = 2.5)
+  before <- .Call(mizu:::mizu_test_interop_hits, 8L)
+  .Call(mizu:::mizu_test_interop_fault, 8L)
+  expect_error(
+    mizu_send(p$host, arrow::arrow_table(df)),
+    "payload write mismatch",
+    fixed = TRUE
+  )
+  expect_identical(.Call(mizu:::mizu_test_interop_hits, 8L), before + 1L)
+  expect_s3_class(mizu_recv(p$peer, 0), "mizu_timeout")
+  mizu_send(p$host, arrow::arrow_table(df))
+  expect_identical(mizu_recv(p$peer, 5), df)
+})
+
 test_that("a non-struct nanoarrow_array arrives as a vector", {
   skip_on_cran()
   skip_if_not_installed("nanoarrow")
