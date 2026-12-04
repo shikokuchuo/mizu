@@ -12,6 +12,7 @@ cp -r /mizu-ro /mizu
 cd /mizu
 rm -f src/*.o src/*.so src/vendor/libmizu/*.o
 export MIZU_DEBUG=1
+export UBSAN_OPTIONS="suppressions=/mizu-ro/dev/san/mizu-m1san/ubsan.supp${UBSAN_OPTIONS:+:$UBSAN_OPTIONS}"
 if [[ $mode == hooks ]]; then
   export MIZU_TEST_HOOKS=1 NOT_CRAN=true
 fi

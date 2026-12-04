@@ -7,7 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       clang libclang-rt-18-dev gfortran make perl python3 subversion curl \
       ca-certificates xz-utils pkg-config cmake libssl-dev \
       libpcre2-dev zlib1g-dev libbz2-dev liblzma-dev libreadline-dev \
-      libcurl4-openssl-dev libicu-dev libtirpc-dev libzstd-dev \
+      libcurl4-openssl-dev libicu-dev libxml2-dev libtirpc-dev libzstd-dev \
     && rm -rf /var/lib/apt/lists/*
 RUN test -n "$R_REVISION" && \
     svn export -q -r"$R_REVISION" https://svn.r-project.org/R/trunk /R-devel
@@ -32,5 +32,7 @@ ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 ASAN_SYMBOLIZER_PATH=/usr/local/bin/llvm-symboli
 # clang 18's SVE backend fails on Arrow's runtime-dispatched kernels.
 RUN EXTRA_CMAKE_FLAGS="-DARROW_RUNTIME_SIMD_LEVEL=NONE" R -q -e 'options(repos = c(CRAN = "https://cloud.r-project.org"), \
       Ncpus = max(1L, parallel::detectCores() - 2L)); \
-      install.packages(c("testthat", "bit64", "rlang", "later", "promises", "nanoarrow", "arrow", "quarto")); \
+      pkgs <- c("testthat", "bit64", "rlang", "later", "promises", "nanoarrow", "arrow", "quarto"); \
+      install.packages(pkgs); \
+      stopifnot(all(vapply(pkgs, requireNamespace, logical(1), quietly = TRUE))); \
       try(install.packages("mori"))'

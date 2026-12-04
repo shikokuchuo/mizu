@@ -35,6 +35,10 @@ from a clean fixed run.
   Keep CRAN M1-SAN as the complementary lane.
 - Locale defaults to `C.UTF-8`. For CRAN's C-locale encoding paths, add
   `-e LANG=C -e LC_ALL=C` to the docker run.
+- `ubsan.supp` suppresses only `float-cast-overflow` in R-devel r90804's
+  `memory.c` and `subset.c`: its GC growth estimate and real-NA
+  `ExtractSubset` conversions are R-internal. Package and all other
+  diagnostics remain fatal.
 
 The workflow `.github/workflows/sanitizers.yaml` exposes both modes through
 `workflow_dispatch` and uploads the install and test logs.
