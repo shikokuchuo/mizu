@@ -260,7 +260,10 @@ static size_t mizu_zc_str_probe_budget(SEXP x, size_t budget) {
   size_t total = MIZU_HEADER_SIZE + mizu_view_str_geometry((size_t) n).data;
   for (R_xlen_t i = 0; i < n && total <= budget; i++) {
     SEXP s = mizu_view_str_elt(x, i, base);
-    if (s != NA_STRING) total += (size_t) LENGTH(s);
+    if (s != NA_STRING) {
+      if ((size_t) LENGTH(s) > SIZE_MAX - total) return SIZE_MAX;
+      total += (size_t) LENGTH(s);
+    }
   }
   return total;
 }
@@ -370,15 +373,24 @@ static size_t mizu_zc_tree_probe(SEXP x, size_t budget, int *reject) {
    foreign ALTREP nodes). Top-level LISTSXP stays on the serialize
    tiers: the layout coerces it to VECSXP, a type change a transport must
    not make. */
+static size_t mizu_zc_layout_size(SEXP x, int foreign, const size_t *sums,
+                                  size_t nsums, mizu_view_layout_plan *plan) {
+  if (plan != NULL)
+    return mizu_view_layout_size_plan(x, foreign, sums, nsums, plan);
+  if (sums != NULL) return mizu_view_layout_size_sums(x, foreign, sums, nsums);
+  return mizu_view_layout_size(x, foreign);
+}
+
 int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
-                     int foreign) {
+                     int foreign, mizu_view_layout_plan *plan) {
+  if (plan != NULL) *plan = (mizu_view_layout_plan) { 0 };
   int type = TYPEOF(x);
   size_t elt = mizu_view_sizeof_elt(type);
   if (elt != 0) {
     if (!foreign && ALTREP(x) && !mizu_view_altrep_readable(x)) return 0;
     size_t data = (size_t) XLENGTH(x) * elt;
     if (data <= (size_t) inline_max || data < MIZU_ZC_FLOOR) return 0;
-    size_t total = mizu_view_layout_size(x, foreign);
+    size_t total = mizu_zc_layout_size(x, foreign, NULL, 0, plan);
     if (total == 0 || total <= (size_t) inline_max) return 0;
     *out_total = total;
     return 1;
@@ -393,7 +405,7 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
     if (ALTREP(x) && !mizu_view_check(x) && !mizu_view_altrep_readable(x))
       return 0;
     const size_t probe = mizu_zc_str_probe(x);
-    if (probe <= gate) return 0;
+    if (probe == SIZE_MAX || probe <= gate) return 0;
     if (!ANY_ATTRIB(x)) {
       /* the probe's sum is the exact layout size here: header + geometry +
          packed bytes is mizs_size with zero attrs, and the writer's
@@ -407,7 +419,7 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
   } else {
     return 0;
   }
-  size_t total = mizu_view_layout_size(x, foreign);
+  size_t total = mizu_zc_layout_size(x, foreign, NULL, 0, plan);
   if (total == 0) return 0;
   *out_total = total;
   return 1;
@@ -463,8 +475,12 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
     }
     size_t bytes = 0;
     if (!mizu_interop_strings_utf8(x, &bytes)) { *reject = 1; return 0; }
-    const size_t body = mizu_view_str_geometry((size_t) XLENGTH(x)).data +
-      bytes;
+    const size_t fixed = mizu_view_str_geometry((size_t) XLENGTH(x)).data;
+    if (bytes > SIZE_MAX - fixed || fixed + bytes > SIZE_MAX - MIZU_HEADER_SIZE) {
+      *reject = 1;
+      return 0;
+    }
+    const size_t body = fixed + bytes;
     mizu_zc_sums_record(sums, body);
     if (ALTREP(x) && !mizu_view_altrep_readable(x)) return 0;
     return MIZU_HEADER_SIZE + body;
@@ -506,7 +522,8 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
    contract), so a value past the floor outside the peer's set takes the
    interop writer as a copy instead of failing one hop late at receive. */
 int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
-                             uint32_t caps) {
+                             uint32_t caps, mizu_view_layout_plan *plan) {
+  if (plan != NULL) *plan = (mizu_view_layout_plan) { 0 };
   const int type = TYPEOF(x);
   const size_t elt = mizu_view_sizeof_elt(type);
   if (elt != 0) {
@@ -516,7 +533,7 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
          foreign mode adds the validity reserve, so size it there */
       size_t data = (size_t) XLENGTH(x) * elt;
       if (data <= (size_t) inline_max || data < MIZU_ZC_FLOOR) return 0;
-      size_t total = mizu_view_layout_size(x, 1);
+      size_t total = mizu_zc_layout_size(x, 1, NULL, 0, plan);
       if (total <= (size_t) inline_max) return 0;
       *out_total = total;
       return 1;
@@ -527,7 +544,7 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
     const int q = mizu_interop_attrs_qualify(x);
     const uint32_t need = ix_q_caps(q);
     if (need == 0 || (caps & need) != need) return 0;
-    return mizu_zc_eligible(x, inline_max, out_total, 1);
+    return mizu_zc_eligible(x, inline_max, out_total, 1, plan);
   }
   if (type == STRSXP) {
     /* S4 declines here as on every other foreign path (the interop
@@ -546,14 +563,16 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
     size_t bytes = 0;
     if (!mizu_interop_strings_utf8(x, &bytes)) return 0;
     const size_t gate = mizu_zc_gate(inline_max);
-    const size_t total = MIZU_HEADER_SIZE +
-      mizu_view_str_geometry((size_t) XLENGTH(x)).data + bytes;
+    const size_t fixed = mizu_view_str_geometry((size_t) XLENGTH(x)).data;
+    if (bytes > SIZE_MAX - fixed || fixed + bytes > SIZE_MAX - MIZU_HEADER_SIZE)
+      return 0;
+    const size_t total = MIZU_HEADER_SIZE + fixed + bytes;
     if (total <= gate) return 0;
     if (!ANY_ATTRIB(x)) {
       *out_total = total;
       return 1;
     }
-    const size_t exact = mizu_view_layout_size(x, 1);
+    const size_t exact = mizu_zc_layout_size(x, 1, NULL, 0, plan);
     if (exact == 0) return 0;
     *out_total = exact;
     return 1;
@@ -609,11 +628,16 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
         if (mizu_view_check(col)) { reject = 1; break; }
         size_t bytes = 0;
         if (!mizu_interop_strings_utf8(col, &bytes)) return 0;
-        const size_t body =
-          mizu_view_str_geometry((size_t) XLENGTH(col)).data + bytes;
+        const size_t fixed = mizu_view_str_geometry((size_t) XLENGTH(col)).data;
+        if (bytes > SIZE_MAX - fixed ||
+            fixed + bytes > SIZE_MAX - MIZU_HEADER_SIZE)
+          return 0;
+        const size_t body = fixed + bytes;
         mizu_zc_sums_record(&sums, body);
-        if (!(ALTREP(col) && !mizu_view_altrep_readable(col)))
+        if (!(ALTREP(col) && !mizu_view_altrep_readable(col))) {
+          if (MIZU_HEADER_SIZE + body > SIZE_MAX - total) return 0;
           total += MIZU_HEADER_SIZE + body;
+        }
       } else {
         /* ix_qualify_frame admits atomic and string columns only: the
            probe here never meets a string leaf, so nothing records */
@@ -624,9 +648,9 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
     if (reject || total <= gate) return 0;
     total = 0;
     if (sums.exact)
-      total = mizu_view_layout_size_sums(x, 1, sums.v, sums.n);
+      total = mizu_zc_layout_size(x, 1, sums.v, sums.n, plan);
     if (total == 0)
-      total = mizu_view_layout_size(x, 1);
+      total = mizu_zc_layout_size(x, 1, NULL, 0, plan);
     if (total == 0) return 0;
     *out_total = total;
     return 1;
@@ -639,9 +663,9 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
     return 0;
   size_t total = 0;
   if (sums.exact)
-    total = mizu_view_layout_size_sums(x, 1, sums.v, sums.n);
+    total = mizu_zc_layout_size(x, 1, sums.v, sums.n, plan);
   if (total == 0)
-    total = mizu_view_layout_size(x, 1);
+    total = mizu_zc_layout_size(x, 1, NULL, 0, plan);
   if (total == 0) return 0;
   *out_total = total;
   return 1;
@@ -678,10 +702,15 @@ int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps) {
    name as the payload. Fills the retain entry: the region, the pin of x,
    and the consumer key cell (-1) the release point may re-stamp. */
 void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
-                  size_t total, mizu_handle *h, void *ctx, int foreign) {
+                   size_t total, mizu_handle *h, void *ctx, int foreign,
+                   mizu_view_layout_plan *plan) {
   mizu_shm *shm = mizu_spill_get_raise(h, (size_t) total);
-  size_t used =
-    mizu_view_layout_write((unsigned char *) shm->addr, x, foreign);
+  size_t used = plan != NULL ?
+    mizu_view_layout_write_plan((unsigned char *) shm->addr, total, x, foreign,
+                                plan) :
+    mizu_view_layout_write((unsigned char *) shm->addr, total, x, foreign);
+  if (used > total || ((!foreign || TYPEOF(x) == STRSXP) && used != total))
+    Rf_error("mizu: layout write disagrees with its size pass");
   /* the aux code must match the layout's root sexptype: class-only
      integer64 stamped its MIZH root MIZU_VIEW_TYPE_INT64 */
   int type = mizu_view_is_int64_any(x) ? MIZU_TYPE_INT64 : (int) TYPEOF(x);

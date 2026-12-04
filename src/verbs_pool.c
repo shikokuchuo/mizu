@@ -191,6 +191,9 @@ SEXP mizu_r_pool_collect_cond(mizu_r_handle *h, mizu_pool *p) {
 
 // Create (controller) ---------------------------------------------------------------
 
+_Static_assert(MIZU_R_POOL_SLOT_MIN - sizeof(mizu_rs_hdr) >= MIZU_NAME_MAX,
+               "the smallest result-slot budget holds a region name");
+
 SEXP mizu_pool_create_call(SEXP maxw_sexp, SEXP maxs_sexp, SEXP inj_sexp,
                       SEXP deque_sexp, SEXP rslots_sexp, SEXP slot_sexp) {
   uint64_t maxw = (uint64_t) mizu_r_size_arg(maxw_sexp, "max_workers");
@@ -209,7 +212,7 @@ SEXP mizu_pool_create_call(SEXP maxw_sexp, SEXP maxs_sexp, SEXP inj_sexp,
     Rf_error("mizu: per_worker_cap must be a power of two between 2 and 2^24");
   /* floor 128: a result slot's inline budget (slot - 40) must hold a
      region name (up to 27 bytes on Windows) for an SHM_RAW spill */
-  if (!mizu_r_pow2(slot) || slot < 128 || slot > (1u << 20))
+  if (!mizu_r_pow2(slot) || slot < MIZU_R_POOL_SLOT_MIN || slot > (1u << 20))
     Rf_error("mizu: slot_size must be a power of two between 128 and 2^20");
   if (rslots < maxs || rslots > (1u << 24))
     Rf_error("mizu: result_slots must be between max_submitters and 2^24");

@@ -47,6 +47,8 @@ SEXP R_mkClosure(SEXP formals, SEXP body, SEXP env);
 #define MIZU_DBL_I64      0x1p63
 #define MIZU_DBL_U64      0x1p64
 #define MIZU_RNG_CMRG_KIND 10407
+#define MIZU_R_CHANNEL_SLOT_MIN 64u
+#define MIZU_R_POOL_SLOT_MIN 128u
 
 // The R binding's per-handle context ----------------------------------------------
 
@@ -306,13 +308,17 @@ int mizu_interop_str1_foreign(mizu_slot_hdr *hdr, unsigned char *payload,
    fresh region's name length is known only at the checkout, so the fit
    decision uses the bound and the actual write never exceeds it. */
 #define MIZU_IX_ZC_RESERVE (2 + (MIZU_NAME_MAX - 1))
+_Static_assert(MIZU_NAME_MAX - 1 <= MIZU_VIEW_REF_SPAN_MAX &&
+               MIZU_IX_ZC_RESERVE == 2 + (MIZU_NAME_MAX - 1),
+               "the zc reservation covers every region ref leaf");
 /* The plan record, filled by mizu_interop_write_task's record mode:
    the first 16 SHM_VEC candidates in document order, each with its
    by-value subtree size (a recorded candidate's subtree walks with
    detection suppressed — the never-nest rule), and has_ref set when a
    ref leaf emitted. zc_size is the candidate's exact
    layout size from the candidacy probe: the write pass's region size,
-   sparing a second eligibility evaluation. The selection is arithmetic:
+   sparing a second eligibility evaluation. zc_plan carries the matching
+   attribute sizes into the selected write. The selection is arithmetic:
    the first candidate with total - size[i] + MIZU_IX_ZC_RESERVE <=
    inline_max is the zc node — the record walk's total is the no_zc
    stream's, REF-able views emitting ref leaves in every mode. */
@@ -320,8 +326,10 @@ typedef struct {
   SEXP cand[16];
   size_t size[16];
   size_t zc_size[16];
+  mizu_view_layout_plan zc_plan[16];
   int ncand;
   int has_ref;
+  size_t zc_ref_size;  /* the selected write's actual ref-leaf size */
 } mizu_ix_plan;
 /* The task stream (0x12) writer: emits off the spec's components (code,
    positional, named) — two-pass, NULL dst sizes and qualifies (0 = a
@@ -335,7 +343,9 @@ typedef struct {
    R_NilValue): the optimistic write flips to count-only at the first
    candidate, the plan filled for the caller's arithmetic selection.
    zc_size is the plan-recorded layout size of zc_node (0 re-probes
-   eligibility). */
+   eligibility). A selected write may pass the plan back: candidate
+   recording stays off and zc_ref_size returns the actual ref-leaf size,
+   so the caller checks base + zc_ref_size == the returned stream length. */
 size_t mizu_interop_write_task(unsigned char *dst, size_t limit, SEXP spec,
                                uint32_t target, uint64_t ident,
                                mizu_ix_decline *rec, mizu_handle *h,
@@ -369,6 +379,7 @@ size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
 /* The kind-2 (runner) task stream: region name, the packed
    ordinal+generation i64 (ordinal the high 32 bits, the morsel generation
    the low 32), the seed nil or the (seed, offset) i64v[2]. */
+size_t mizu_interop_runner_size(SEXP name, SEXP seed);
 size_t mizu_interop_write_runner(unsigned char *dst, size_t limit,
                                  SEXP name, double gen_field, SEXP seed,
                                  uint32_t target, uint64_t ident);
@@ -406,12 +417,14 @@ mizu_shm *mizu_spill_get_raise(mizu_handle *h, size_t n);
    stage hook's binding ctx (the mizu_r_handle). Cold: called
    only on the pinned tiers (which already pay the serialize pass). */
 void mizu_r_pin(mizu_handle *h, void *ctx, SEXP x) MIZU_COLD;
-/* The spill tiers, staged through the handle's services (mizu_stage_spill_get
-   / mizu_stage_retain / mizu_stage_pin): the region checkout is the handle's,
-   the pin is the staged object where a stream may carry hook-emitted view
-   identifiers (the codec stream is ALTREP-free and pins nothing). */
-void mizu_payload_spill_shm(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
-                            size_t n, mizu_handle *h, void *ctx);
+/* Serialized streams over the core's mizu_stage_bytes reservation. The
+   writer must produce exactly n bytes; a short write or R longjmp publishes
+   nothing and leaves the core checkout for the next operation's rollback.
+   R_Serialize pins x only when its emit hook fired; a self-contained INLINE
+   stream claims keeperless only after its complete write. */
+void mizu_payload_stage_serialize(mizu_slot_hdr *hdr, unsigned char *payload,
+                                  uint32_t inline_max, SEXP x, size_t n,
+                                  mizu_handle *h, void *ctx, int inline_ready);
 /* A self-contained byte stream over INLINE / arena / SHM_RAW. The writer
    repeats the sizing pass into each destination and must return n. Inline
    claims keeperless; the out-of-line tiers retain no pin. */
@@ -516,7 +529,7 @@ void mizu_zc_ref_mark(SEXP x);
    same protection split as the prep path's, which calls it directly. */
 mizu_shm *mizu_zc_open(const char *name);
 int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
-                     int foreign);
+                     int foreign, mizu_view_layout_plan *plan);
 /* Stage x as SHM_VEC through the handle's services: the region checkout, the
    zc producer-loan retain (mizu_stage_retain_zc performs the refcount store),
    and the pin of x. ctx is the stage hook's binding ctx. foreign is the
@@ -524,7 +537,8 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
    section and aux carries the write's actual total (the size pass's
    reservation counts clean leaves' unspent bitmap bytes). */
 void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
-                   size_t total, mizu_handle *h, void *ctx, int foreign);
+                   size_t total, mizu_handle *h, void *ctx, int foreign,
+                   mizu_view_layout_plan *plan);
 int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
                       uint32_t inline_max, SEXP x);
 /* The foreign-handle SHM_VEC gate: the baseline layouts (an
@@ -533,7 +547,7 @@ int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
    peer's capability mask advertises. A value past the floor outside the
    peer's set takes the interop writer instead. */
 int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
-                             uint32_t caps);
+                             uint32_t caps, mizu_view_layout_plan *plan);
 /* The REF half of the filter: a view re-sent top-level crosses by
    reference only when the peer wraps its layout. */
 int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps);
@@ -918,6 +932,9 @@ SEXP mizu_map_claim_state(SEXP, SEXP);
 int mizu_map_runners_done(SEXP wrap, mizu_pool *p, const uint64_t *words,
                           uint32_t n);
 SEXP mizu_map_timeout_call(void);
+#ifdef MIZU_TEST_HOOKS
+SEXP mizu_test_map_gather(SEXP, SEXP, SEXP, SEXP, SEXP);
+#endif
 int mizu_map_view_locate(SEXP keeper, char *name, size_t name_cap,
                          int64_t *off, int *type, int64_t *length,
                          const void **data, int **clean);
@@ -931,6 +948,41 @@ SEXP mizu_zc_view_name_call(SEXP);
 #ifdef MIZU_TEST_HOOKS
 SEXP mizu_test_view_walk_empty_path(SEXP);
 SEXP mizu_test_view_path_entry_empty(SEXP);
+SEXP mizu_view_create(SEXP);
+SEXP mizu_test_serialize_write(SEXP, SEXP);
+SEXP mizu_test_layout_write(SEXP, SEXP, SEXP);
+SEXP mizu_test_layout_size(SEXP, SEXP);
+SEXP mizu_test_write_bytes(SEXP);
+SEXP mizu_test_view_fault(SEXP);
+SEXP mizu_test_view_create(SEXP, SEXP);
+SEXP mizu_test_view_region_alive(void);
+SEXP mizu_test_view_geometry(void);
+SEXP mizu_test_view_cache_anchor(SEXP);
+SEXP mizu_test_nil_pin(SEXP);
+SEXP mizu_test_batch_anchor(SEXP, SEXP);
+enum {
+  MIZU_TEST_INTEROP_DECLINE = 1,
+  MIZU_TEST_INTEROP_OVERFLOW,
+  MIZU_TEST_INTEROP_ABANDON,
+  MIZU_TEST_INTEROP_SHORT_VALUE,
+  MIZU_TEST_INTEROP_SHORT_TASK,
+  MIZU_TEST_INTEROP_SHORT_MAP,
+  MIZU_TEST_INTEROP_SHORT_RUNNER,
+  MIZU_TEST_INTEROP_SHORT_ARROW,
+  MIZU_TEST_INTEROP_LONGJMP_VALUE,
+  MIZU_TEST_INTEROP_ERR_BUDGET,
+  MIZU_TEST_INTEROP_SITE_N
+};
+int mizu_test_interop_trigger(int);
+void mizu_test_interop_short_rewrite(size_t *, int);
+SEXP mizu_test_interop_fault(SEXP);
+SEXP mizu_test_interop_hits(SEXP);
+SEXP mizu_test_interop_fill(SEXP, SEXP, SEXP);
+SEXP mizu_test_interop_geometry(SEXP, SEXP);
+SEXP mizu_test_interop_account(SEXP, SEXP);
+extern int mizu_stage_bytes_test_fail;
+int mizu_test_stage_bytes_overflow(void);
+SEXP mizu_test_stage_bytes_fail(SEXP);
 SEXP mizu_test_read_mutation(SEXP);
 void mizu_test_read_kind_mutation(const mizu_slot_hdr *);
 void mizu_test_read_len_mutation(const mizu_slot_hdr *);

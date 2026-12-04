@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="9d745431ff412c5bb51d080a2e4c2b9753f89045"  # libmizu: Enforce build integrity and wire-layout invariants (#19)
+PIN="7982c7b016ada6a348426473134e12089fef7d38"  # libmizu: Speed up inline Arrow frame writes (#21)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

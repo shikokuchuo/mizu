@@ -79,6 +79,14 @@ test_that("each corruption is caught before the ring protocol is engaged", {
   )
 
   xp <- new_channel_region()
+  poke(xp, 8, as.raw(c(0, 0, 0, 2))) # cap -> 2^25
+  expect_error(
+    .Call(mizu:::mizu_preamble_validate_call, xp),
+    "between 2 and 2^24",
+    fixed = TRUE
+  )
+
+  xp <- new_channel_region()
   poke(xp, 12, as.raw(65)) # slot -> 65
   expect_error(
     .Call(mizu:::mizu_preamble_validate_call, xp),
@@ -90,6 +98,14 @@ test_that("each corruption is caught before the ring protocol is engaged", {
   expect_error(
     .Call(mizu:::mizu_preamble_validate_call, xp),
     "not a multiple of 128"
+  )
+
+  xp <- new_channel_region()
+  poke(xp, 24, as.raw(c(0x80, 0xF8, 0x1B, 0x1D, 0, 1))) # arena -> 1.1e12 + 128
+  expect_error(
+    .Call(mizu:::mizu_preamble_validate_call, xp),
+    "exceeds 1.1e12",
+    fixed = TRUE
   )
 
   xp <- new_channel_region()

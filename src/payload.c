@@ -125,76 +125,46 @@ void mizu_payload_fini(void) {
 
 // Spill staging ------------------------------------------------------------
 
+NORET static void payload_reservation_raise(size_t n) {
+  const char *summary, *hint;
+  mizu_err_describe(mizu_last_error_category(), &summary, &hint);
+  mizu_stop_shm((double) n,
+               "mizu: cannot create payload region (%llu bytes): %s%s%s",
+               (unsigned long long) n, summary,
+               hint[0] != '\0' ? ". " : "", hint);
+}
+
 mizu_shm *mizu_spill_get_raise(mizu_handle *h, size_t n) {
   mizu_shm *shm;
-  if (mizu_stage_spill_get(h, n, &shm) != MIZU_OK) {
-    const char *summary, *hint;
-    mizu_err_describe(mizu_last_error_category(), &summary, &hint);
-    mizu_stop_shm((double) n,
-                 "mizu: cannot create payload region (%llu bytes): %s%s%s",
-                 (unsigned long long) n, summary,
-                 hint[0] != '\0' ? ". " : "", hint);
-  }
+  if (mizu_stage_spill_get(h, n, &shm) != MIZU_OK)
+    payload_reservation_raise(n);
   return shm;
 }
 
-/* Each stages through the handle's services: the region checkout
-   (mizu_stage_spill_get), the retain (mizu_stage_retain), and for the
-   serialize stream the pin of x (mizu_r_pin, released through the binding's
-   drop hook) — taken only when the REF-used flag fired during the serialize
-   passes (a view crosses by reference inside the stream; SHM_RAW has no
-   free aux bit, so the skip is the whole win here). The pin precedes
-   retain: its cons-cell push can longjmp, and an uncommitted checkout
-   rolls back with nothing pinned. */
-
-void mizu_payload_spill_shm(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
-                            size_t n, mizu_handle *h, void *ctx) {
-  mizu_shm *shm = mizu_spill_get_raise(h, n);
-  mizu_view_serialize_into((unsigned char *) shm->addr, x);
-  hdr->kind = MIZU_KIND_SHM_RAW;
-  hdr->len = (uint32_t) shm->name_len;
-  hdr->aux = (uint64_t) n;
-  memcpy(payload, shm->name, shm->name_len);
-  if (mizu_zc_ref_fired())
-    mizu_r_pin(h, ctx, x);
-  mizu_stage_retain(h, shm);
+static unsigned char *payload_reserve(mizu_slot_hdr *hdr,
+                                      unsigned char *payload,
+                                      uint32_t inline_max, size_t n,
+                                      mizu_handle *h) {
+#ifdef MIZU_TEST_HOOKS
+  if (mizu_test_stage_bytes_overflow()) n = SIZE_MAX;
+#endif
+  unsigned char *dst = mizu_stage_bytes(h, n, hdr, payload, inline_max);
+  if (dst == NULL) payload_reservation_raise(n);
+  return dst;
 }
 
 /* The codec/interop sizing pass has already written a fitting inline
-   payload; the other callers use the writer for inline too. */
+   payload; the other callers use the writer for inline too. The core owns
+   the reservation and its rollback; the complete write owns keeperless. */
 static void payload_stage_bytes(mizu_slot_hdr *hdr, unsigned char *payload,
                                 uint32_t inline_max, size_t n, mizu_handle *h,
                                 mizu_payload_write_fn write, void *ctx,
                                 int inline_ready) {
-  if (n <= (size_t) inline_max) {
-    if (!inline_ready && write(ctx, payload, inline_max) != n)
-      Rf_error("mizu: payload write mismatch");
-    hdr->kind = MIZU_KIND_INLINE;
-    hdr->len = (uint32_t) n;
-    hdr->aux = MIZU_AUX_F_KEEPERLESS;
-    return;
-  }
-  uint64_t off;
-  unsigned char *chunk = mizu_stage_arena_alloc(h, MIZU_ALIGN64(n), &off);
-  if (chunk != NULL) {
-    if (write(ctx, chunk, n) != n)
-      Rf_error("mizu: payload write mismatch");
-    hdr->kind = MIZU_KIND_ARENA;
-    hdr->len = 0;
-    hdr->aux = off;
-    uint64_t n64 = (uint64_t) n;
-    memcpy(payload, &n64, sizeof(n64));
-    return;
-  }
-  mizu_stage_reap(h);
-  mizu_shm *shm = mizu_spill_get_raise(h, n);
-  if (write(ctx, (unsigned char *) shm->addr, shm->size) != n)
+  unsigned char *dst = payload_reserve(hdr, payload, inline_max, n, h);
+  if (!(inline_ready && hdr->kind == MIZU_KIND_INLINE) &&
+      write(ctx, dst, n) != n)
     Rf_error("mizu: payload write mismatch");
-  hdr->kind = MIZU_KIND_SHM_RAW;
-  hdr->len = (uint32_t) shm->name_len;
-  hdr->aux = (uint64_t) n;
-  memcpy(payload, shm->name, shm->name_len);
-  mizu_stage_retain(h, shm);
+  if (hdr->kind == MIZU_KIND_INLINE) hdr->aux = MIZU_AUX_F_KEEPERLESS;
 }
 
 void mizu_payload_stage_bytes(mizu_slot_hdr *hdr, unsigned char *payload,
@@ -213,6 +183,19 @@ void mizu_payload_stage_codec(mizu_slot_hdr *hdr, unsigned char *payload,
   payload_stage_bytes(hdr, payload, inline_max, n, h, payload_codec_write, x, 1);
 }
 
+void mizu_payload_stage_serialize(mizu_slot_hdr *hdr, unsigned char *payload,
+                                  uint32_t inline_max, SEXP x, size_t n,
+                                  mizu_handle *h, void *ctx, int inline_ready) {
+  unsigned char *dst = payload_reserve(hdr, payload, inline_max, n, h);
+  if (!inline_ready && mizu_view_serialize_into(dst, n, x) != n)
+    Rf_error("mizu: payload write mismatch");
+  if (mizu_zc_ref_fired()) {
+    mizu_r_pin(h, ctx, x);
+  } else if (hdr->kind == MIZU_KIND_INLINE) {
+    hdr->aux = MIZU_AUX_F_KEEPERLESS;
+  }
+}
+
 typedef struct {
   SEXP x;
   uint32_t caps;
@@ -221,7 +204,13 @@ typedef struct {
 static size_t payload_interop_write_bytes(void *ctx, unsigned char *dst,
                                           size_t limit) {
   payload_interop_write *w = (payload_interop_write *) ctx;
-  return mizu_interop_write_scoped(dst, limit, w->x, NULL, w->caps);
+  size_t n = mizu_interop_write_scoped(dst, limit, w->x, NULL, w->caps);
+#ifdef MIZU_TEST_HOOKS
+  mizu_test_interop_short_rewrite(&n, MIZU_TEST_INTEROP_SHORT_VALUE);
+  if (mizu_test_interop_trigger(MIZU_TEST_INTEROP_LONGJMP_VALUE))
+    Rf_error("mizu test: payload writer longjmp");
+#endif
+  return n;
 }
 
 void mizu_payload_stage_interop(mizu_slot_hdr *hdr, unsigned char *payload,
@@ -233,25 +222,23 @@ void mizu_payload_stage_interop(mizu_slot_hdr *hdr, unsigned char *payload,
 }
 
 /* The SHM_RAW spill of a task stream past the inline budget (n from the
-   counting first pass): the ordinary SHM_RAW retain, no keeperless claim
-   — a task entry pins nothing the collect-side gate would read.
-   Refs stay on with no_zc forced (a REF leaf needs no checkout, and the
-   single-checkout rule keeps a spilled stream free of SHM_VEC checkouts). */
+   counting first pass): no keeperless claim — a task entry pins nothing the
+   collect-side gate would read. Refs stay on with no_zc forced (a REF leaf
+   needs no checkout, and the single-checkout rule keeps a spilled stream
+   free of SHM_VEC checkouts). */
 void mizu_payload_spill_task(mizu_slot_hdr *hdr, unsigned char *payload,
                              SEXP spec, uint32_t target, uint64_t ident,
                              size_t n, mizu_handle *h, uint32_t caps,
                              uint32_t inline_max) {
-  mizu_shm *shm = mizu_spill_get_raise(h, n);
-  if (mizu_interop_write_task_scoped((unsigned char *) shm->addr,
-                                     shm->size, spec, target, ident, NULL,
-                                     h, caps, inline_max, R_NilValue, 0, 1,
-                                     NULL) != n)
+  unsigned char *dst = payload_reserve(hdr, payload, inline_max, n, h);
+  size_t wrote = mizu_interop_write_task_scoped(
+    dst, n, spec, target, ident, NULL, h, caps, inline_max, R_NilValue, 0, 1,
+    NULL);
+#ifdef MIZU_TEST_HOOKS
+  mizu_test_interop_short_rewrite(&wrote, MIZU_TEST_INTEROP_SHORT_TASK);
+#endif
+  if (wrote != n)
     Rf_error("mizu: task write mismatch");   /* the walk is deterministic */
-  hdr->kind = MIZU_KIND_SHM_RAW;
-  hdr->len = (uint32_t) shm->name_len;
-  hdr->aux = (uint64_t) n;
-  memcpy(payload, shm->name, shm->name_len);
-  mizu_stage_retain(h, shm);
 }
 
 /* The NIL, RAWVEC, and STR1 kinds retain nothing: their slot bytes are
@@ -268,6 +255,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
      submitter's capability mask; same-language handles run unchanged */
   const int foreign = mizu_r_peer_foreign(rh);
   size_t rawlen, total;
+  mizu_view_layout_plan plan;
   /* NULL stages as the immediate kind: the canonical empty result / ACK
      pays no serialize pass and no receive-side allocation */
   if (x == R_NilValue) {
@@ -310,7 +298,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
     if (s1 < 0) mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
   } else if (mizu_str1_stage(hdr, payload, inline_max, x)) {
     return;
-  } else if (mizu_zc_eligible(x, inline_max, &total, 0) &&
+  } else if (mizu_zc_eligible(x, inline_max, &total, 0, &plan) &&
              !mizu_handle_churn(h)) {
     /* SHM_VEC: view-layout-eligible objects (strings, list trees) past
        the budget and the zc floor — cheap probes keep the layout-size
@@ -319,7 +307,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
        the fresh region per SHM_VEC payload is dearer than the serialize
        copy: fall to SHM_RAW, whose region surrenders deterministically at
        consumer-done. */
-    mizu_zc_stage(hdr, payload, x, total, h, ctx, 0);
+    mizu_zc_stage(hdr, payload, x, total, h, ctx, 0, &plan);
     return;
   }
   /* the reader-language branch: a foreign result writes interop only, the
@@ -327,12 +315,12 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
      decline raises at publish, preflighted by the exec's gate */
   if (foreign) {
     if (rawtype == 0 &&
-        mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps) &&
+        mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps, &plan) &&
         !mizu_handle_churn(h)) {
       /* the foreign zero-copy gate: the baseline layouts plus whatever
          the submitter's mask advertises; the layout write builds the
          validity-bitmap section for the foreign reader */
-      mizu_zc_stage(hdr, payload, x, total, h, ctx, 1);
+      mizu_zc_stage(hdr, payload, x, total, h, ctx, 1, &plan);
       return;
     }
     mizu_ix_decline rec;
@@ -361,18 +349,8 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
      spill path's pin decision below. */
   mizu_zc_ref_reset();
   n = mizu_serialize_bounded(payload, inline_max, x);
-  if (n <= inline_max) {
-    hdr->kind = MIZU_KIND_INLINE;
-    hdr->len = (uint32_t) n;
-    if (mizu_zc_ref_fired()) {
-      hdr->aux = 0;
-      mizu_r_pin(h, ctx, x);
-    } else {
-      hdr->aux = MIZU_AUX_F_KEEPERLESS;
-    }
-    return;
-  }
-  mizu_payload_spill_shm(hdr, payload, x, n, h, ctx);
+  mizu_payload_stage_serialize(hdr, payload, inline_max, x, n, h, ctx,
+                               n <= (size_t) inline_max);
 }
 
 // Read -----------------------------------------------------------------------

@@ -406,6 +406,44 @@ test_that("a class vector past the budget spills the fallback out of line", {
   pool_end(p)
 })
 
+test_that("a reservation failure never submits and the next submit recovers", {
+  skip_if_no_test_hooks()
+  p <- pool_pair()
+  on.exit({
+    .Call(mizu:::mizu_test_stage_bytes_fail, 0L)
+    pool_end(p)
+  })
+  value <- list(structure(quote(a + b), pad = strrep("x", 2048)))
+  .Call(mizu:::mizu_test_stage_bytes_fail, 1L)
+  expect_error(
+    mizu_submit(p$ctrl, identity(value), value = value),
+    class = "mizu_error_shm"
+  )
+  expect_identical(nrow(mizu_pool_dump(p$ctrl)$tasks), 0L)
+  .Call(mizu:::mizu_test_stage_bytes_fail, 0L)
+  t <- mizu_submit(p$ctrl, 42L)
+  pool_step(p)
+  expect_identical(mizu_collect(t, 5), 42L)
+})
+
+test_that("a short result write fails only its task and the worker recovers", {
+  skip_if_no_test_hooks()
+  p <- pool_pair()
+  on.exit({
+    .Call(mizu:::mizu_test_view_fault, 0L)
+    pool_end(p)
+  })
+  value <- list(structure(quote(a + b), pad = strrep("x", 2048)))
+  t <- mizu_submit(p$ctrl, identity(value), value = value)
+  .Call(mizu:::mizu_test_view_fault, 1L)
+  pool_step(p)
+  .Call(mizu:::mizu_test_view_fault, 0L)
+  expect_error(mizu_collect(t, 5), "payload write mismatch", fixed = TRUE)
+  t2 <- mizu_submit(p$ctrl, 42L)
+  pool_step(p)
+  expect_identical(mizu_collect(t2, 5), 42L)
+})
+
 test_that("the terminal fallback itself spills at the minimum slot size", {
   p <- pool_pair(slot_size = 128L) # an 88-byte budget: the fallback spills
   t <- mizu_submit(p[["ctrl"]], {

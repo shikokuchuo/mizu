@@ -672,13 +672,37 @@ static SEXPTYPE map_gather_dt(const mizu_map_h *mh) {
     REALSXP : (SEXPTYPE) mh->h.out_type;
 }
 
+static int map_gather_count(const mizu_map_h *mh, R_xlen_t *out) {
+  const uint64_t n = mh->h.n, m = mh->h.out_m;
+  if (m == 0 || n > (uint64_t) R_XLEN_T_MAX / m) return 0;
+  *out = (R_xlen_t) (n * m);
+  return 1;
+}
+
+static int map_gather_geometry(const mizu_map_h *mh, R_xlen_t cap,
+                               R_xlen_t off, size_t *byte_off,
+                               size_t *nbytes) {
+  R_xlen_t count;
+  const size_t elt = (size_t) mh->h.out_elt;
+  if (!map_gather_count(mh, &count) || elt == 0 || cap < 0 || off < 0 ||
+      off > cap || count > cap - off ||
+      (uint64_t) count > SIZE_MAX / elt ||
+      (uint64_t) off > SIZE_MAX / elt)
+    return 0;
+  *byte_off = (size_t) off * elt;
+  *nbytes = (size_t) count * elt;
+  return 1;
+}
+
 /* The gather's one memcpy: the whole output area into dst at flat element
-   offset off, its geometry validated by the caller. */
+   offset off, bounded by dst's element capacity. */
 static void map_gather_memcpy(const mizu_map_h *mh, unsigned char *dst,
-                              R_xlen_t off) {
-  memcpy(dst + (size_t) off * mh->h.out_elt,
-         (const unsigned char *) mh->shm->addr + mh->h.out_off,
-         (size_t) mh->h.n * mh->h.out_m * mh->h.out_elt);
+                              R_xlen_t cap, R_xlen_t off) {
+  size_t byte_off, nbytes;
+  if (!map_gather_geometry(mh, cap, off, &byte_off, &nbytes))
+    Rf_error("mizu: invalid map gather range");
+  memcpy(dst + byte_off,
+         (const unsigned char *) mh->shm->addr + mh->h.out_off, nbytes);
 }
 
 /* Submitter-side assembly: n × m results move cross-process exactly once,
@@ -688,9 +712,11 @@ SEXP mizu_map_gather(SEXP xp) {
   mizu_map_h *mh = map_h_get(xp);
   if (mh->h.out_type == 0)
     Rf_error("mizu: map region has no output area");
-  SEXP out = mizu_wire_alloc((int) mh->h.out_type,
-                             (R_xlen_t) (mh->h.n * mh->h.out_m));
-  map_gather_memcpy(mh, mizu_vec_ptr(out), 0);
+  R_xlen_t len;
+  if (!map_gather_count(mh, &len))
+    Rf_error("mizu: map output is too large");
+  SEXP out = mizu_wire_alloc((int) mh->h.out_type, len);
+  map_gather_memcpy(mh, mizu_vec_ptr(out), len, 0);
   return out;
 }
 
@@ -707,15 +733,64 @@ SEXP mizu_map_gather_into(SEXP xp, SEXP out, SEXP offset_sexp) {
     (unsigned char *) mizu_vec_ptr(out) : NULL;
   if (dst == NULL)
     Rf_error("mizu: invalid map gather arguments");
-  R_xlen_t len = (R_xlen_t) (mh->h.n * mh->h.out_m);
+  R_xlen_t len;
+  if (!map_gather_count(mh, &len))
+    Rf_error("mizu: map output is too large");
   double offset = Rf_asReal(offset_sexp);
   if (!(offset >= 0) || offset != floor(offset) ||
       offset > (double) XLENGTH(out) ||
       (double) len > (double) XLENGTH(out) - offset)
     Rf_error("mizu: invalid map gather range");
-  map_gather_memcpy(mh, dst, (R_xlen_t) offset);
+  map_gather_memcpy(mh, dst, XLENGTH(out), (R_xlen_t) offset);
   return R_NilValue;
 }
+
+#ifdef MIZU_TEST_HOOKS
+static uint64_t test_map_u64(SEXP x) {
+  const double v = Rf_asReal(x);
+  if (!(v >= 0) || v != floor(v) || v >= MIZU_DBL_U64)
+    Rf_error("mizu test: invalid unsigned fixture geometry");
+  return (uint64_t) v;
+}
+
+SEXP mizu_test_map_gather(SEXP n_sexp, SEXP m_sexp, SEXP elt_sexp,
+                          SEXP cap_sexp, SEXP off_sexp) {
+  enum { SRC_N = 64, CANARY = 8, DST_N = SRC_N + 2 * CANARY };
+  const uint64_t n = test_map_u64(n_sexp), m = test_map_u64(m_sexp);
+  const uint64_t elt = test_map_u64(elt_sexp);
+  const double capd = Rf_asReal(cap_sexp), offd = Rf_asReal(off_sexp);
+  if (elt == 0 || elt > UINT32_MAX || !(capd >= 0) || !(offd >= 0) ||
+      capd != floor(capd) || offd != floor(offd) ||
+      capd > (double) R_XLEN_T_MAX || offd > (double) R_XLEN_T_MAX)
+    Rf_error("mizu test: invalid gather fixture");
+  unsigned char src[SRC_N], dst[DST_N];
+  for (size_t i = 0; i < sizeof src; i++) src[i] = (unsigned char) i;
+  memset(dst, 0xA5, sizeof dst);
+  mizu_shm shm = {0};
+  shm.addr = src;
+  shm.size = sizeof src;
+  mizu_map_h mh = {0};
+  mh.shm = &shm;
+  mh.h.n = n;
+  mh.h.out_m = m;
+  mh.h.out_elt = (uint32_t) elt;
+  size_t byte_off = 0, nbytes = 0;
+  const int ok = map_gather_geometry(&mh, (R_xlen_t) capd, (R_xlen_t) offd,
+                                     &byte_off, &nbytes);
+  if (ok) {
+    if (byte_off > sizeof src || nbytes > sizeof src - byte_off)
+      Rf_error("mizu test: gather exceeds the fixture buffer");
+    map_gather_memcpy(&mh, dst + CANARY, (R_xlen_t) capd, (R_xlen_t) offd);
+  }
+  SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(out, 0, Rf_ScalarLogical(ok));
+  SEXP bytes = PROTECT(Rf_allocVector(RAWSXP, sizeof dst));
+  memcpy(RAW(bytes), dst, sizeof dst);
+  SET_VECTOR_ELT(out, 1, bytes);
+  UNPROTECT(2);
+  return out;
+}
+#endif
 
 /* The view collect's matrix dim: R's dim<- coerces every entry to integer
    range, so a header geometry with a dimension past INT_MAX declines
@@ -1026,7 +1101,8 @@ SEXP mizu_map_lost(SEXP xp, SEXP runs) {
   }
   mizu_morsel_span *gaps =
     (mizu_morsel_span *) R_alloc((size_t) total + 1, sizeof(*gaps));
-  size_t ngap = mizu_morsel_lost(b, (size_t) total, bound, gaps);
+  size_t ngap = mizu_morsel_lost(b, (size_t) total, bound, gaps,
+                                 (size_t) total + 1);
   SEXP out = PROTECT(Rf_allocMatrix(REALSXP, (R_xlen_t) ngap, 2));
   double *lo = REAL(out), *hi = lo + ngap;
   for (size_t g = 0; g < ngap; g++) {

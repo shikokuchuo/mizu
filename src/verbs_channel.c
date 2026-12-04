@@ -169,7 +169,8 @@ SEXP mizu_channel_create_call(SEXP expr, SEXP cap_sexp, SEXP slot_sexp,
   double arena_in = mizu_r_size_arg(arena_sexp, "arena_size");
   if (!mizu_r_pow2(cap) || cap < 2 || cap > (1u << 24))
     Rf_error("mizu: capacity must be a power of two between 2 and 2^24");
-  if (!mizu_r_pow2(slot) || slot < 64 || slot > (1u << 20))
+  if (!mizu_r_pow2(slot) || slot < MIZU_R_CHANNEL_SLOT_MIN ||
+    slot > (1u << 20))
     Rf_error("mizu: slot_size must be a power of two between 64 and 2^20");
   if (arena_in > 1.1e12 || (uint64_t) arena_in % 128 != 0)
     Rf_error("mizu: arena_size must be a non-negative multiple of 128");
@@ -195,7 +196,10 @@ SEXP mizu_channel_create_call(SEXP expr, SEXP cap_sexp, SEXP slot_sexp,
     drop = malloc(expr_size + 1);
     if (drop == NULL) Rf_error("mizu: allocation failure");
     drop[0] = MIZU_DROP_R;
-    mizu_view_serialize_into(drop + 1, expr);
+    if (mizu_view_serialize_into(drop + 1, expr_size, expr) != expr_size) {
+      free(drop);
+      Rf_error("mizu: drop write mismatch");
+    }
   }
 
   mizu_r_handle *h = calloc(1, sizeof(*h));

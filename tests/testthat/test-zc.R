@@ -582,6 +582,214 @@ test_that("REF reads keep the validated identifier length", {
   expect_identical(as.numeric(z), x)
 })
 
+test_that("serialize and layout writers enforce destination capacity", {
+  skip_if_no_test_hooks()
+  canary <- as.raw(rep(0xA5, 128L))
+  expect_canaries <- function(cap) {
+    bytes <- .Call(mizu:::mizu_test_write_bytes, cap + 128L)
+    expect_identical(bytes[seq_len(64L)], canary[seq_len(64L)])
+    expect_identical(bytes[65:128 + cap], canary[65:128])
+  }
+
+  x <- list(a = 1:10, b = "payload")
+  n <- length(serialize(x, NULL, version = 3))
+  expect_identical(.Call(mizu:::mizu_test_serialize_write, x, n), as.double(n))
+  expect_canaries(n)
+  for (cap in c(n - 1L, 0L)) {
+    expect_error(
+      .Call(mizu:::mizu_test_serialize_write, x, cap),
+      "serialized stream exceeds destination capacity",
+      fixed = TRUE
+    )
+    expect_canaries(cap)
+  }
+
+  same <- list(
+    as.integer(runif(128L) * 100),
+    rep(c("alpha", NA, "beta"), 20L),
+    list(as.integer(runif(128L) * 100), list("x", new.env(parent = emptyenv())))
+  )
+  for (value in same) {
+    total <- .Call(mizu:::mizu_test_layout_size, value, FALSE)
+    expect_identical(
+      .Call(mizu:::mizu_test_layout_write, value, total, FALSE),
+      total
+    )
+    expect_canaries(as.integer(total))
+    for (cap in c(total - 1, 0)) {
+      expect_error(
+        .Call(mizu:::mizu_test_layout_write, value, cap, FALSE),
+        "layout write exceeds destination capacity",
+        fixed = TRUE
+      )
+      expect_canaries(as.integer(cap))
+    }
+  }
+
+  foreign <- list(
+    c(1:127, NA_integer_),
+    rep(c("alpha", NA, "beta"), 20L),
+    list(c(1:127, NA_integer_), rep(c("a", NA), 10L))
+  )
+  for (value in foreign) {
+    total <- .Call(mizu:::mizu_test_layout_size, value, TRUE)
+    used <- .Call(mizu:::mizu_test_layout_write, value, total, TRUE)
+    expect_lte(used, total)
+    expect_identical(
+      .Call(mizu:::mizu_test_layout_write, value, used, TRUE),
+      used
+    )
+    expect_canaries(as.integer(used))
+    for (cap in c(used - 1, 0)) {
+      expect_error(
+        .Call(mizu:::mizu_test_layout_write, value, cap, TRUE),
+        "layout write exceeds destination capacity",
+        fixed = TRUE
+      )
+      expect_canaries(as.integer(cap))
+    }
+  }
+  planned <- c(
+    replicate(
+      10L,
+      structure(1:4, names = letters[1:4]),
+      simplify = FALSE
+    ),
+    list(structure(1:4, payload = as.list(1:20)))
+  )
+  total <- .Call(mizu:::mizu_test_layout_size, planned, FALSE)
+  expect_identical(
+    .Call(mizu:::mizu_test_layout_write, planned, total, FALSE),
+    total
+  )
+  expect_canaries(as.integer(total))
+  expect_error(
+    .Call(mizu:::mizu_test_layout_write, planned, total - 1, FALSE),
+    "layout write exceeds destination capacity",
+    fixed = TRUE
+  )
+  expect_canaries(as.integer(total - 1))
+
+  expect_identical(.Call(mizu:::mizu_test_view_geometry), TRUE)
+})
+
+test_that("the view layer validates its cache anchor at initialization", {
+  skip_if_no_test_hooks()
+  for (anchor in list(integer(16L), list())) {
+    expect_error(
+      .Call(mizu:::mizu_test_view_cache_anchor, anchor),
+      "mizu: internal: invalid view cache anchor",
+      fixed = TRUE
+    )
+  }
+})
+
+test_that("nested attribute and serialized writes reject short counts", {
+  skip_if_no_test_hooks()
+  interop <- list(runif(5000L), factor(rep(c("a", "b"), 10L)))
+  total <- .Call(mizu:::mizu_test_layout_size, interop, FALSE)
+  .Call(mizu:::mizu_test_view_fault, 3L)
+  expect_error(
+    .Call(mizu:::mizu_test_layout_write, interop, total, FALSE),
+    "attribute blob write disagrees with its size pass",
+    fixed = TRUE
+  )
+  .Call(mizu:::mizu_test_view_fault, 0L)
+
+  fallback <- list(
+    runif(5000L),
+    structure(1:3, payload = new.env(parent = emptyenv()))
+  )
+  total <- .Call(mizu:::mizu_test_layout_size, fallback, FALSE)
+  .Call(mizu:::mizu_test_view_fault, 1L)
+  expect_error(
+    .Call(mizu:::mizu_test_layout_write, fallback, total, FALSE),
+    "attribute blob write disagrees with its size pass",
+    fixed = TRUE
+  )
+  .Call(mizu:::mizu_test_view_fault, 0L)
+})
+
+test_that("layout underwrites do not publish staged values", {
+  skip_if_no_test_hooks()
+  p <- channel_pair()
+  on.exit({
+    .Call(mizu:::mizu_test_view_fault, 0L)
+    channel_end(p)
+  })
+
+  .Call(mizu:::mizu_test_view_fault, 2L)
+  expect_error(
+    mizu_send(p[["host"]], paste(rep("x", 40000L), collapse = "")),
+    "layout write disagrees with its size pass",
+    fixed = TRUE
+  )
+  .Call(mizu:::mizu_test_view_fault, 0L)
+  mizu_send(p[["host"]], 42L)
+  expect_identical(mizu_recv(p[["peer"]], 5), 42L)
+
+  .Call(mizu:::mizu_test_view_fault, 1L)
+  expect_error(
+    mizu_send(p[["host"]], list(runif(5000L), new.env())),
+    "layout write disagrees with its size pass",
+    fixed = TRUE
+  )
+  .Call(mizu:::mizu_test_view_fault, 0L)
+  mizu_send(p[["host"]], 43L)
+  expect_identical(mizu_recv(p[["peer"]], 5), 43L)
+
+  e <- new.env()
+  e$x <- runif(5000L)
+  .Call(mizu:::mizu_test_view_fault, 1L)
+  expect_error(
+    mizu_send(p[["host"]], e),
+    "payload write mismatch",
+    fixed = TRUE
+  )
+  .Call(mizu:::mizu_test_view_fault, 0L)
+  mizu_send(p[["host"]], 44L)
+  expect_identical(mizu_recv(p[["peer"]], 5), 44L)
+
+  .Call(mizu:::mizu_test_view_fault, 3L)
+  expect_error(
+    mizu_send(p[["host"]], list(runif(5000L), factor("a"))),
+    "attribute blob write disagrees with its size pass",
+    fixed = TRUE
+  )
+  .Call(mizu:::mizu_test_view_fault, 0L)
+  mizu_send(p[["host"]], 45L)
+  expect_identical(mizu_recv(p[["peer"]], 5), 45L)
+})
+
+test_that("view creation unwinds through result ownership transfer", {
+  skip_if_no_test_hooks()
+  value <- as.integer(runif(10L) * 100)
+  for (mode in 4:6) {
+    expect_error(.Call(mizu:::mizu_test_view_create, value, mode), "unwind")
+    expect_identical(.Call(mizu:::mizu_test_view_region_alive), FALSE)
+    .Call(mizu:::mizu_test_view_fault, 0L)
+  }
+  view <- .Call(mizu:::mizu_test_view_create, value, 0L)
+  expect_identical(.Call(mizu:::mizu_test_view_region_alive), TRUE)
+  expect_identical(as.integer(view), value)
+  rm(view)
+  gc()
+  expect_identical(.Call(mizu:::mizu_test_view_region_alive), FALSE)
+})
+
+test_that("nil pins are refused before channel state changes", {
+  skip_if_no_test_hooks()
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  expect_error(
+    .Call(mizu:::mizu_test_nil_pin, p[["host"]]),
+    "mizu: internal: nil pin",
+    fixed = TRUE
+  )
+  mizu_send(p[["host"]], 42L)
+  expect_identical(mizu_recv(p[["peer"]], 5), 42L)
+})
+
 test_that("pool results cross as views; a held result pins the worker's region", {
   skip_on_cran() # the worker's region release rides a finalizer at gc()
   p <- pool_pair()

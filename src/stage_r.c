@@ -102,8 +102,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
      scalar tags; same-language handles run the private tiers */
   const int foreign = mizu_r_peer_foreign(rh);
   size_t total;
-  uint64_t off;
-  unsigned char *chunk;
+  mizu_view_layout_plan plan;
   /* one raw probe per stage: the returned code drives the core's raw-tier
      reservation below (0 on the NIL / REF / STR1 / codec paths) */
   size_t rawlen;
@@ -173,7 +172,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
   if (!foreign && mizu_str1_stage(hdr, payload, inline_max, x)) {
     /* a length-1 string's bytes are self-contained: pin nothing */
     return 0;
-  } else if (!foreign && mizu_zc_eligible(x, inline_max, &total, 0) &&
+  } else if (!foreign && mizu_zc_eligible(x, inline_max, &total, 0, &plan) &&
              !mizu_handle_churn(h)) {
     /* eligible objects past the budget go straight to SHM_VEC, skipping
        the arena: arena receive pays a full unserialize and a chunk can
@@ -183,16 +182,16 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
        SHM_RAW surrender deterministically, where a fresh SHM_VEC region
        per message would pile up in the ledger */
     mizu_stage_reap(h);
-    mizu_zc_stage(hdr, payload, x, total, h, ctx, 0);
+    mizu_zc_stage(hdr, payload, x, total, h, ctx, 0, &plan);
     return 0;
   } else if (foreign &&
-             mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps) &&
+             mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps, &plan) &&
              !mizu_handle_churn(h)) {
     /* the foreign zero-copy gate: the baseline layouts plus whatever the
        peer's capability mask advertises; the layout write builds the
        validity-bitmap section for the foreign reader's Arrow exports */
     mizu_stage_reap(h);
-    mizu_zc_stage(hdr, payload, x, total, h, ctx, 1);
+    mizu_zc_stage(hdr, payload, x, total, h, ctx, 1, &plan);
     return 0;
   }
   if (foreign) {
@@ -227,31 +226,8 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
     mizu_payload_stage_codec(hdr, payload, inline_max, x, n, h);
     return 0;
   }
-  if (n <= inline_max) {
-    hdr->kind = MIZU_KIND_INLINE;
-    hdr->len = (uint32_t) n;
-    hdr->aux = MIZU_AUX_F_KEEPERLESS;
-    if (mizu_zc_ref_fired()) {
-      hdr->aux = 0;
-      mizu_r_pin(h, ctx, x);
-    }
-  } else {
-    if ((chunk = mizu_stage_arena_alloc(h, MIZU_ALIGN64(n), &off)) != NULL) {
-      mizu_view_serialize_into(chunk, x);
-      hdr->kind = MIZU_KIND_ARENA;
-      hdr->len = 0;
-      hdr->aux = off;
-      uint64_t n64 = (uint64_t) n;
-      memcpy(payload, &n64, sizeof(n64));
-      if (mizu_zc_ref_fired())
-        mizu_r_pin(h, ctx, x);
-    } else {
-      /* reap before staging: the consumer's latest head publish may
-         have released a fitting region for this very spill to pop */
-      mizu_stage_reap(h);
-      mizu_payload_spill_shm(hdr, payload, x, n, h, ctx);
-    }
-  }
+  mizu_payload_stage_serialize(hdr, payload, inline_max, x, n, h, ctx,
+                               n <= (size_t) inline_max);
   return 0;
 }
 
@@ -439,13 +415,20 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
            (TYPEOF(VECTOR_ELT(spec, 2)) != REALSXP ||
             XLENGTH(VECTOR_ELT(spec, 2)) != 2)))
         Rf_error("mizu: a malformed map runner spec");
-      n = mizu_interop_write_runner(payload, inline_max,
+      const size_t expected = mizu_interop_runner_size(
+        VECTOR_ELT(spec, 0), VECTOR_ELT(spec, 2));
+      if (expected == 0 || expected > (size_t) inline_max)
+        Rf_error("mizu: map runner stream exceeds the entry budget");
+      n = mizu_interop_write_runner(payload, expected,
                                     VECTOR_ELT(spec, 0),
                                     REAL(VECTOR_ELT(spec, 1))[0],
                                     VECTOR_ELT(spec, 2), target,
                                     rh->spec_ident);
-      if (n > inline_max)
-        Rf_error("mizu: map runner stream exceeds the entry budget");
+#ifdef MIZU_TEST_HOOKS
+      mizu_test_interop_short_rewrite(&n, MIZU_TEST_INTEROP_SHORT_RUNNER);
+#endif
+      if (n != expected)
+        Rf_error("mizu: map runner write mismatch");
       hdr->kind = MIZU_KIND_INLINE;
       hdr->len = (uint32_t) n;
       hdr->aux = 0;
@@ -467,11 +450,17 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
       mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
     SEXP zc_node = R_NilValue;
     size_t zc_size = 0;
+    int zc_index = -1;
     for (int i = 0; i < plan.ncand; i++) {
-      if (total - plan.size[i] + MIZU_IX_ZC_RESERVE <= (size_t) inline_max) {
-        zc_node = plan.cand[i];
-        zc_size = plan.zc_size[i];
-        break;
+      if (plan.size[i] <= total) {
+        const size_t base = total - plan.size[i];
+        if (base <= (size_t) inline_max &&
+            MIZU_IX_ZC_RESERVE <= (size_t) inline_max - base) {
+          zc_node = plan.cand[i];
+          zc_size = plan.zc_size[i];
+          zc_index = i;
+          break;
+        }
       }
     }
     if ((plan.has_ref || zc_node != R_NilValue) && !(caps & MIZU_CAP_TASKREF))
@@ -485,10 +474,17 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
       n = mizu_interop_write_task_scoped(payload, inline_max, spec, target,
                                          rh->spec_ident, &rec, h, caps,
                                          inline_max, zc_node, zc_size, 0,
-                                         NULL);
+                                         &plan);
+#ifdef MIZU_TEST_HOOKS
+      mizu_test_interop_short_rewrite(&n, MIZU_TEST_INTEROP_SHORT_TASK);
+#endif
       if (n != SIZE_MAX) {
         if (n == 0)
           mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
+        const size_t base = total - plan.size[zc_index];
+        if (plan.zc_ref_size == 0 || plan.zc_ref_size > SIZE_MAX - base ||
+            n != base + plan.zc_ref_size || n > (size_t) inline_max)
+          Rf_error("mizu: task write mismatch");
         return pool_task_stamp_inline(hdr, n, h, ctx, spec);
       }
       /* a mid-write checkout failure (a churn race): re-run by value,
@@ -506,11 +502,15 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
                                          rh->spec_ident, &rec, h, caps,
                                          inline_max, R_NilValue, 0, 1,
                                          NULL);
+#ifdef MIZU_TEST_HOOKS
+      mizu_test_interop_short_rewrite(&n, MIZU_TEST_INTEROP_SHORT_TASK);
+#endif
       if (n == 0)
         mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
+      if (n != total)
+        Rf_error("mizu: task write mismatch");
       return pool_task_stamp_inline(hdr, n, h, ctx, spec);
     }
-    mizu_stage_reap(h);
     mizu_payload_spill_task(hdr, payload, spec, target, rh->spec_ident,
                             total, h, caps, inline_max);
     if (mizu_zc_ref_fired())
@@ -549,13 +549,17 @@ int mizu_r_stage_pool(void *obj, mizu_slot_hdr *hdr,
    resets the static under unwind protection. */
 static SEXP mizu_r_batch_anchor;
 static R_xlen_t mizu_r_batch_n;
+static R_xlen_t mizu_r_batch_cap;
 
 void mizu_r_batch_anchor_set(SEXP anchor) {
   mizu_r_batch_anchor = anchor;
   mizu_r_batch_n = 0;
+  mizu_r_batch_cap = anchor == NULL ? 0 : XLENGTH(anchor);
 }
 
 void mizu_r_batch_anchor_push(SEXP v) {
+  if (mizu_r_batch_n >= mizu_r_batch_cap)
+    Rf_error("mizu: internal: batch anchor capacity exceeded");
   SET_VECTOR_ELT(mizu_r_batch_anchor, mizu_r_batch_n++, v);
 }
 
@@ -724,7 +728,7 @@ static void pool_result_gate(SEXP value, mizu_result_sink *sink,
     if (mizu_raw_type(value, &rawlen) == 0 &&
         mizu_interop_write(NULL, 0, value, &rec, caps) == 0 &&
         !mizu_zc_eligible_foreign(value, sink->inline_max, &total,
-                                  caps))
+                                  caps, NULL))
       mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
     UNPROTECT(1);
   }
@@ -1116,6 +1120,7 @@ static void pins_splice(mizu_r_handle *rh) {
    splice gate (at least MIZU_SPLICE_MIN dead, and dead at least half the
    chain) bounds the chain to ~2x live pins between splices. */
 void mizu_r_pin(mizu_handle *h, void *ctx, SEXP x) {
+  if (x == R_NilValue) Rf_error("mizu: internal: nil pin");
   mizu_r_handle *rh = (mizu_r_handle *) ctx;
   if (rh->pins_dead >= MIZU_SPLICE_MIN &&
       rh->pins_dead >= rh->pins_total / 2)

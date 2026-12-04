@@ -16,7 +16,8 @@ OBJECTS = arrow.o bounded.o codec.o condition.o entity.o init.o interop.o livene
           verbs_channel.o verbs_pool.o view.o wrap.o zc.o \
           vendor/libmizu/api.o vendor/libmizu/arrow.o \
           vendor/libmizu/channel.o vendor/libmizu/interop.o \
-          vendor/libmizu/morsel.o vendor/libmizu/notify.o vendor/libmizu/stage_raw.o \
+          vendor/libmizu/morsel.o vendor/libmizu/notify.o \
+          vendor/libmizu/stage_bytes.o vendor/libmizu/stage_raw.o \
           vendor/libmizu/err.o vendor/libmizu/err_tls.o \
           vendor/libmizu/liveness.o \
           vendor/libmizu/parker.o vendor/libmizu/pool.o vendor/libmizu/preamble.o \

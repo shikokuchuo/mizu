@@ -513,15 +513,53 @@ void mizu_cvt_convert(uint8_t *dst, const uint8_t *src,
 
 // The attribute-blob emitters (complete 'I' streams) --------------------------------
 
-/* The counting writer: the put helpers count with a NULL dst, so one
-   function sizes (dst NULL) and writes behind the size pass's count. */
+/* Length-derived reservations keep the writing pass to one emission. */
 typedef struct {
   uint8_t *dst;
+  size_t cap;
   size_t total;
+  int failed;
 } arrow_ixe;
 
-#define ARROW_IXE_PUT(x, call) do { (x)->total += (call); } while (0)
+static int arrow_ixe_reserve(arrow_ixe *e, size_t n) {
+  if (e->failed || n == SIZE_MAX || n > SIZE_MAX - e->total ||
+      (e->dst != NULL &&
+       (e->total > e->cap || n > e->cap - e->total))) {
+    e->failed = 1;
+    return 0;
+  }
+  return 1;
+}
+
+static size_t arrow_ixe_done(const arrow_ixe *e) {
+  return e->failed ? SIZE_MAX : e->total;
+}
+
+static size_t arrow_ixe_size_add(size_t a, size_t b) {
+  return a == SIZE_MAX || b == SIZE_MAX || a > SIZE_MAX - b ? SIZE_MAX :
+    a + b;
+}
+
+#define ARROW_IXE_PUT(x, n, call) do {                                       \
+  arrow_ixe *ixe_ = (x);                                                     \
+  const size_t ixe_n_ = (n);                                                 \
+  if (arrow_ixe_reserve(ixe_, ixe_n_)) {                                     \
+    if (ixe_->dst == NULL) {                                                 \
+      ixe_->total += ixe_n_;                                                 \
+    } else {                                                                 \
+      const size_t ixe_wrote_ = (call);                                      \
+      if (ixe_wrote_ == ixe_n_)                                              \
+        ixe_->total += ixe_n_;                                               \
+      else                                                                   \
+        ixe_->failed = 1;                                                    \
+    }                                                                        \
+  }                                                                          \
+} while (0)
 #define ARROW_IXE_DST(x) ((x)->dst != NULL ? (x)->dst + (x)->total : NULL)
+
+static size_t arrow_ixe_str_size(int32_t len, size_t head) {
+  return head + (len > 0 ? (size_t) len : 0);
+}
 
 /* The vector-tag wire header (tag + u64 count) for the emit-bytes forms. */
 static size_t arrow_ixe_vec_begin(uint8_t *dst, int tag, uint64_t n) {
@@ -537,34 +575,48 @@ static size_t arrow_ixe_vec_begin(uint8_t *dst, int tag, uint64_t n) {
 static void arrow_ixe_strv(arrow_ixe *e, int64_t n, const char *const *strs,
                            const int64_t *lens) {
   if (n == 1) {
-    ARROW_IXE_PUT(e, mizu_ix_put_str(ARROW_IXE_DST(e), strs[0],
-                                     (int32_t) lens[0]));
+    const int32_t len = (int32_t) lens[0];
+    ARROW_IXE_PUT(e, arrow_ixe_str_size(len, 5),
+                  mizu_ix_put_str(ARROW_IXE_DST(e), strs[0], len));
     return;
   }
-  ARROW_IXE_PUT(e, mizu_ix_put_strv_begin(ARROW_IXE_DST(e), (uint64_t) n));
-  for (int64_t i = 0; i < n; i++)
-    ARROW_IXE_PUT(e, mizu_ix_put_strelt(ARROW_IXE_DST(e), strs[i],
-                                        (int32_t) lens[i]));
+  ARROW_IXE_PUT(e, MIZU_IX_TAG8_SIZE,
+                mizu_ix_put_strv_begin(ARROW_IXE_DST(e), (uint64_t) n));
+  for (int64_t i = 0; i < n; i++) {
+    const int32_t len = (int32_t) lens[i];
+    ARROW_IXE_PUT(e, arrow_ixe_str_size(len, 4),
+                  mizu_ix_put_strelt(ARROW_IXE_DST(e), strs[i], len));
+  }
 }
 
 /* An intv value. Vector elements must fit int32 (the caller's contract). */
 static void arrow_ixe_intv(arrow_ixe *e, int64_t n, const int64_t *vals,
                            const int *na) {
-  ARROW_IXE_PUT(e, arrow_ixe_vec_begin(ARROW_IXE_DST(e), MIZU_IX_TAG_INTV,
-                                       (uint64_t) n));
+  ARROW_IXE_PUT(e, MIZU_IX_TAG8_SIZE,
+                arrow_ixe_vec_begin(ARROW_IXE_DST(e), MIZU_IX_TAG_INTV,
+                                    (uint64_t) n));
+  if (n < 0 || (uint64_t) n > SIZE_MAX / 4) {
+    e->failed = 1;
+    return;
+  }
+  const size_t nbytes = (size_t) n * 4;
+  if (!arrow_ixe_reserve(e, nbytes)) return;
   if (e->dst != NULL) {
     uint8_t *dst = e->dst + e->total;
     for (int64_t i = 0; i < n; i++) {
+      MIZU_ASSERT((na != NULL && na[i]) ||
+                  (vals[i] >= INT32_MIN && vals[i] <= INT32_MAX));
       int32_t v = na != NULL && na[i] ? MIZU_NA_INT32 : (int32_t) vals[i];
       memcpy(dst + 4 * i, &v, 4);
     }
   }
-  e->total += (size_t) n * 4;
+  e->total += nbytes;
 }
 
 static void arrow_ixe_key(arrow_ixe *e, const char *key) {
-  ARROW_IXE_PUT(e, mizu_ix_put_key(ARROW_IXE_DST(e), key,
-                                   (uint32_t) strlen(key)));
+  const uint32_t len = (uint32_t) strlen(key);
+  ARROW_IXE_PUT(e, 4 + (size_t) len,
+                mizu_ix_put_key(ARROW_IXE_DST(e), key, len));
 }
 
 static void arrow_ixe_class(arrow_ixe *e, const char *const *names,
@@ -582,68 +634,76 @@ static void arrow_ixe_class(arrow_ixe *e, const char *const *names,
    INT64 lanes the reader interprets unsigned. The bare dict serves the
    per-column blob writer; the blob adds the stream header. */
 static size_t arrow_u64_dict(uint8_t *dst) {
-  arrow_ixe e = { dst, 0 };
-  ARROW_IXE_PUT(&e, mizu_ix_put_dict_begin(ARROW_IXE_DST(&e), 1));
+  arrow_ixe e = { dst, SIZE_MAX, 0, 0 };
+  ARROW_IXE_PUT(&e, MIZU_IX_TAG8_SIZE,
+                mizu_ix_put_dict_begin(ARROW_IXE_DST(&e), 1));
   arrow_ixe_key(&e, MIZU_IX_ATTR_U64);
-  ARROW_IXE_PUT(&e, mizu_ix_put_lgl(ARROW_IXE_DST(&e), 1));
-  return e.total;
+  ARROW_IXE_PUT(&e, 2, mizu_ix_put_lgl(ARROW_IXE_DST(&e), 1));
+  return arrow_ixe_done(&e);
 }
 
 static size_t arrow_blob_u64(uint8_t *dst) {
   size_t n = mizu_ix_put_header(dst);
-  return n + arrow_u64_dict(dst != NULL ? dst + n : NULL);
+  return arrow_ixe_size_add(n, arrow_u64_dict(dst != NULL ? dst + n : NULL));
 }
 
 /* The frame dict's names value: the corpus's scalar form at length 1. */
 static void arrow_ixe_names(arrow_ixe *e, const ArrowSchema *schema, int n) {
   if (n == 1) {
     const char *nm = schema->children[0]->name;
-    ARROW_IXE_PUT(e, mizu_ix_put_str(ARROW_IXE_DST(e), nm,
-                                     (int32_t) strlen(nm)));
+    const int32_t len = (int32_t) strlen(nm);
+    ARROW_IXE_PUT(e, arrow_ixe_str_size(len, 5),
+                  mizu_ix_put_str(ARROW_IXE_DST(e), nm, len));
     return;
   }
-  ARROW_IXE_PUT(e, mizu_ix_put_strv_begin(ARROW_IXE_DST(e), (uint64_t) n));
+  ARROW_IXE_PUT(e, MIZU_IX_TAG8_SIZE,
+                mizu_ix_put_strv_begin(ARROW_IXE_DST(e), (uint64_t) n));
   for (int i = 0; i < n; i++) {
     const char *nm = schema->children[i]->name;
-    ARROW_IXE_PUT(e, mizu_ix_put_strelt(ARROW_IXE_DST(e), nm,
-                                        (int32_t) strlen(nm)));
+    const int32_t len = (int32_t) strlen(nm);
+    ARROW_IXE_PUT(e, arrow_ixe_str_size(len, 4),
+                  mizu_ix_put_strelt(ARROW_IXE_DST(e), nm, len));
   }
 }
 
 static size_t arrow_date_dict(uint8_t *dst) {
   static const char *cls[1] = { MIZU_IX_CLASS_DATE };
-  arrow_ixe e = { dst, 0 };
-  ARROW_IXE_PUT(&e, mizu_ix_put_dict_begin(ARROW_IXE_DST(&e), 1));
+  arrow_ixe e = { dst, SIZE_MAX, 0, 0 };
+  ARROW_IXE_PUT(&e, MIZU_IX_TAG8_SIZE,
+                mizu_ix_put_dict_begin(ARROW_IXE_DST(&e), 1));
   arrow_ixe_key(&e, MIZU_IX_ATTR_CLASS);
   arrow_ixe_class(&e, cls, 1);
-  return e.total;
+  return arrow_ixe_done(&e);
 }
 
 static size_t arrow_blob_date(uint8_t *dst) {
   size_t n = mizu_ix_put_header(dst);
-  return n + arrow_date_dict(dst != NULL ? dst + n : NULL);
+  return arrow_ixe_size_add(n, arrow_date_dict(dst != NULL ? dst + n : NULL));
 }
 
 /* tsn: the verbatim ns form's extra pair — the i64 counts' scale label. */
 static size_t arrow_ts_dict(uint8_t *dst, const char *tz, int tsn) {
   static const char *cls[2] = { MIZU_IX_CLASS_POSIXCT, MIZU_IX_CLASS_POSIXT };
-  arrow_ixe e = { dst, 0 };
-  ARROW_IXE_PUT(&e, mizu_ix_put_dict_begin(ARROW_IXE_DST(&e), tsn ? 3 : 2));
+  arrow_ixe e = { dst, SIZE_MAX, 0, 0 };
+  ARROW_IXE_PUT(&e, MIZU_IX_TAG8_SIZE,
+                mizu_ix_put_dict_begin(ARROW_IXE_DST(&e), tsn ? 3 : 2));
   arrow_ixe_key(&e, MIZU_IX_ATTR_CLASS);
   arrow_ixe_class(&e, cls, 2);
   arrow_ixe_key(&e, MIZU_IX_ATTR_TZONE);
-  ARROW_IXE_PUT(&e, mizu_ix_put_str(ARROW_IXE_DST(&e), tz,
-                                    (int32_t) strlen(tz)));
+  const int32_t tz_len = (int32_t) strlen(tz);
+  ARROW_IXE_PUT(&e, arrow_ixe_str_size(tz_len, 5),
+                mizu_ix_put_str(ARROW_IXE_DST(&e), tz, tz_len));
   if (tsn) {
     arrow_ixe_key(&e, MIZU_IX_ATTR_TSCALE);
-    ARROW_IXE_PUT(&e, mizu_ix_put_str(ARROW_IXE_DST(&e), "ns", 2));
+    ARROW_IXE_PUT(&e, 7, mizu_ix_put_str(ARROW_IXE_DST(&e), "ns", 2));
   }
-  return e.total;
+  return arrow_ixe_done(&e);
 }
 
 static size_t arrow_blob_ts(uint8_t *dst, const char *tz, int tsn) {
   size_t n = mizu_ix_put_header(dst);
-  return n + arrow_ts_dict(dst != NULL ? dst + n : NULL, tz, tsn);
+  return arrow_ixe_size_add(
+    n, arrow_ts_dict(dst != NULL ? dst + n : NULL, tz, tsn));
 }
 
 /* The difftime dict {class = "difftime", units = "secs"} — the layout
@@ -651,23 +711,26 @@ static size_t arrow_blob_ts(uint8_t *dst, const char *tz, int tsn) {
    the verbatim form's i64 counts instead). */
 static size_t arrow_difftime_dict(uint8_t *dst, int tsn) {
   static const char *cls[1] = { MIZU_IX_CLASS_DIFFTIME };
-  arrow_ixe e = { dst, 0 };
-  ARROW_IXE_PUT(&e, mizu_ix_put_dict_begin(ARROW_IXE_DST(&e), tsn ? 3 : 2));
+  arrow_ixe e = { dst, SIZE_MAX, 0, 0 };
+  ARROW_IXE_PUT(&e, MIZU_IX_TAG8_SIZE,
+                mizu_ix_put_dict_begin(ARROW_IXE_DST(&e), tsn ? 3 : 2));
   arrow_ixe_key(&e, MIZU_IX_ATTR_CLASS);
   arrow_ixe_class(&e, cls, 1);
   arrow_ixe_key(&e, MIZU_IX_ATTR_UNITS);
-  ARROW_IXE_PUT(&e, mizu_ix_put_str(ARROW_IXE_DST(&e), MIZU_IX_UNIT_SECS,
-                                    (int32_t) (sizeof MIZU_IX_UNIT_SECS - 1)));
+  ARROW_IXE_PUT(&e, 5 + sizeof MIZU_IX_UNIT_SECS - 1,
+                mizu_ix_put_str(ARROW_IXE_DST(&e), MIZU_IX_UNIT_SECS,
+                                (int32_t) (sizeof MIZU_IX_UNIT_SECS - 1)));
   if (tsn) {
     arrow_ixe_key(&e, MIZU_IX_ATTR_TSCALE);
-    ARROW_IXE_PUT(&e, mizu_ix_put_str(ARROW_IXE_DST(&e), "ns", 2));
+    ARROW_IXE_PUT(&e, 7, mizu_ix_put_str(ARROW_IXE_DST(&e), "ns", 2));
   }
-  return e.total;
+  return arrow_ixe_done(&e);
 }
 
 static size_t arrow_blob_difftime(uint8_t *dst, int tsn) {
   size_t n = mizu_ix_put_header(dst);
-  return n + arrow_difftime_dict(dst != NULL ? dst + n : NULL, tsn);
+  return arrow_ixe_size_add(
+    n, arrow_difftime_dict(dst != NULL ? dst + n : NULL, tsn));
 }
 
 /* The frame dict {names, class = "data.frame", row.names}: row.names the
@@ -676,8 +739,9 @@ static size_t arrow_blob_difftime(uint8_t *dst, int tsn) {
    (mizu_arrow_write_ix); the blob adds the stream header. */
 static size_t arrow_frame_dict(uint8_t *dst, const ArrowSchema *schema,
                                int ncols, int64_t rows) {
-  arrow_ixe e = { dst, 0 };
-  ARROW_IXE_PUT(&e, mizu_ix_put_dict_begin(ARROW_IXE_DST(&e), 3));
+  arrow_ixe e = { dst, SIZE_MAX, 0, 0 };
+  ARROW_IXE_PUT(&e, MIZU_IX_TAG8_SIZE,
+                mizu_ix_put_dict_begin(ARROW_IXE_DST(&e), 3));
   arrow_ixe_key(&e, MIZU_IX_ATTR_NAMES);
   arrow_ixe_names(&e, schema, ncols);
   arrow_ixe_key(&e, MIZU_IX_ATTR_CLASS);
@@ -691,14 +755,14 @@ static size_t arrow_frame_dict(uint8_t *dst, const ArrowSchema *schema,
     int na[2] = { 1, 0 };
     arrow_ixe_intv(&e, 2, vals, na);
   }
-  return e.total;
+  return arrow_ixe_done(&e);
 }
 
 static size_t arrow_blob_frame(uint8_t *dst, const ArrowSchema *schema,
                                int ncols, int64_t rows) {
   size_t n = mizu_ix_put_header(dst);
-  return n + arrow_frame_dict(dst != NULL ? dst + n : NULL, schema, ncols,
-                              rows);
+  return arrow_ixe_size_add(
+    n, arrow_frame_dict(dst != NULL ? dst + n : NULL, schema, ncols, rows));
 }
 
 // The plan --------------------------------------------------------------------------
@@ -736,10 +800,17 @@ typedef struct {
   int64_t blob;      /* the leaf attrs blob size (0 for plain columns) */
   int64_t nulls;     /* Arrow nulls across the column's batches */
   const char *tz;    /* TS: the tzone the leaf blob writes */
+  size_t ix_size;    /* memoized 'I' value size; zero means not yet sized */
+  size_t ix_blob_size; /* memoized bare 'I' attribute dict size */
 } arrow_scol;
 
+#define ARROW_REMOTE_SUFFIX_MAX (sizeof "[2147483648]" + 1)
+
+MIZU_STATIC_ASSERT(MIZU_NAME_MAX + ARROW_REMOTE_SUFFIX_MAX <= 255,
+                   "remote leaf spans fit the wire identifier bound");
+
 typedef struct {
-  char span[MIZU_NAME_MAX + 14];  /* name + "[leaf+1]" */
+  char span[MIZU_NAME_MAX + ARROW_REMOTE_SUFFIX_MAX];
   size_t span_len;
   void *ref_base;      /* the referenced mapping (the REFHELD OR target) */
   int64_t ref_attrs;   /* the referenced leaf's attrs blob size */
@@ -766,7 +837,23 @@ struct mizu_arrow {
   size_t attrs_off;
   size_t root_size;      /* the root blob's byte count */
   size_t total;
+  size_t ix_root_size;   /* memoized bare automatic root dict size */
+  size_t ix_size;        /* memoized complete inline frame size */
 };
+
+static size_t arrow_ix_col_blob_size(const mizu_arrow *a, int64_t col) {
+  arrow_scol *sc = &a->scols[col];
+  if (sc->ix_blob_size == 0)
+    sc->ix_blob_size = mizu_arrow_col_blob(a, col, NULL);
+  return sc->ix_blob_size;
+}
+
+static size_t arrow_ix_root_dict_size(const mizu_arrow *a) {
+  if (a->ix_root_size == 0)
+    ((mizu_arrow *) a)->ix_root_size =
+      arrow_frame_dict(NULL, a->schema, a->ncols, a->rows);
+  return a->ix_root_size;
+}
 
 static int64_t arrow_nulls(const mizu_arrow *a, int col, size_t b) {
   return a->batch_nulls[(size_t) col * a->nb + b];
@@ -783,24 +870,33 @@ static size_t arrow_factor_dict(uint8_t *dst, const mizu_arrow *a, int col) {
   const arrow_pcol *pc = &a->cols[col];
   const ArrowArray *dict = a->nb != 0 ?
     a->batches[0]->children[col]->dictionary : NULL;
-  arrow_ixe e = { dst, 0 };
-  ARROW_IXE_PUT(&e, mizu_ix_put_dict_begin(ARROW_IXE_DST(&e), 2));
+  arrow_ixe e = { dst, SIZE_MAX, 0, 0 };
+  ARROW_IXE_PUT(&e, MIZU_IX_TAG8_SIZE,
+                mizu_ix_put_dict_begin(ARROW_IXE_DST(&e), 2));
   arrow_ixe_key(&e, MIZU_IX_ATTR_LEVELS);
   if (dict == NULL) {
-    ARROW_IXE_PUT(&e, mizu_ix_put_strv_begin(ARROW_IXE_DST(&e), 0));
+    ARROW_IXE_PUT(&e, MIZU_IX_TAG8_SIZE,
+                  mizu_ix_put_strv_begin(ARROW_IXE_DST(&e), 0));
   } else if (pc->nlev == 1) {
     const uint8_t *s = NULL;
     int32_t len = 0;
-    (void) mizu_arrow_str_at(dict, 0, pc->str_form, &s, &len);
-    ARROW_IXE_PUT(&e, mizu_ix_put_str(ARROW_IXE_DST(&e), s, len));
+    int rc = mizu_arrow_str_at(dict, 0, pc->str_form, &s, &len);
+    MIZU_ASSERT(rc == 1);
+    (void) rc;
+    ARROW_IXE_PUT(&e, arrow_ixe_str_size(len, 5),
+                  mizu_ix_put_str(ARROW_IXE_DST(&e), s, len));
   } else {
-    ARROW_IXE_PUT(&e, mizu_ix_put_strv_begin(ARROW_IXE_DST(&e),
-                                             (uint64_t) pc->nlev));
+    ARROW_IXE_PUT(&e, MIZU_IX_TAG8_SIZE,
+                  mizu_ix_put_strv_begin(ARROW_IXE_DST(&e),
+                                         (uint64_t) pc->nlev));
     for (int64_t i = 0; i < pc->nlev; i++) {
       const uint8_t *s = NULL;
       int32_t len = 0;
-      (void) mizu_arrow_str_at(dict, i, pc->str_form, &s, &len);
-      ARROW_IXE_PUT(&e, mizu_ix_put_strelt(ARROW_IXE_DST(&e), s, len));
+      int rc = mizu_arrow_str_at(dict, i, pc->str_form, &s, &len);
+      MIZU_ASSERT(rc == 1);
+      (void) rc;
+      ARROW_IXE_PUT(&e, arrow_ixe_str_size(len, 4),
+                    mizu_ix_put_strelt(ARROW_IXE_DST(&e), s, len));
     }
   }
   arrow_ixe_key(&e, MIZU_IX_ATTR_CLASS);
@@ -810,12 +906,13 @@ static size_t arrow_factor_dict(uint8_t *dst, const mizu_arrow *a, int col) {
                                    MIZU_IX_CLASS_FACTOR };
     arrow_ixe_class(&e, pc->ordered ? ocls : cls, pc->ordered ? 2 : 1);
   }
-  return e.total;
+  return arrow_ixe_done(&e);
 }
 
 static size_t arrow_blob_factor(uint8_t *dst, const mizu_arrow *a, int col) {
   size_t n = mizu_ix_put_header(dst);
-  return n + arrow_factor_dict(dst != NULL ? dst + n : NULL, a, col);
+  return arrow_ixe_size_add(
+    n, arrow_factor_dict(dst != NULL ? dst + n : NULL, a, col));
 }
 
 // Classification ---------------------------------------------------------------------
@@ -1167,7 +1264,8 @@ static int arrow_validate_dicts(mizu_arrow *a) {
     /* the blob rides the directory entry's int32 attrs_size: each level
        costs framing bytes on top of the (already bounded) packed bytes,
        so a level count past ~2^29 would wrap the cast at write */
-    if (arrow_blob_factor(NULL, a, i) > (size_t) INT32_MAX) {
+    if (arrow_ixe_size_add(2, arrow_ix_col_blob_size(a, i)) >
+        (size_t) INT32_MAX) {
       mizu_err_record_tls(MIZU_ERRCAT_OTHER,
                           "column '%s': dictionary levels past the int32 "
                           "attrs range", nm);
@@ -1255,7 +1353,10 @@ malformed:
 
 static void arrow_size_col(mizu_arrow *a, int col, arrow_scol *c) {
   const arrow_pcol *pc = &a->cols[col];
-  memset(c, 0, sizeof(*c));
+  c->body = 0;
+  c->blob = 0;
+  c->nulls = 0;
+  c->tz = NULL;
   switch (pc->kind) {
   case MIZU_ARROW_CVT:
     c->body = a->rows * pc->row->w_out;
@@ -1266,20 +1367,22 @@ static void arrow_size_col(mizu_arrow *a, int col, arrow_scol *c) {
     break;
   case MIZU_ARROW_DICT:
     c->body = a->rows * 4;
-    c->blob = (int64_t) arrow_blob_factor(NULL, a, col);
+    c->blob = (int64_t) arrow_ixe_size_add(2, arrow_ix_col_blob_size(a, col));
     break;
   case MIZU_ARROW_DATE:
     c->body = a->rows * 8;
-    c->blob = (int64_t) arrow_blob_date(NULL);
+    c->blob = (int64_t) arrow_ixe_size_add(2, arrow_ix_col_blob_size(a, col));
     break;
   case MIZU_ARROW_TS:
     c->body = a->rows * 8;
     c->tz = pc->tz_o != NULL ? pc->tz_o : pc->tz;
-    c->blob = (int64_t) arrow_blob_ts(NULL, c->tz, pc->ts_verbatim);
+    c->blob = pc->ts_verbatim ? (int64_t) arrow_blob_ts(NULL, c->tz, 1) :
+      (int64_t) arrow_ixe_size_add(2, arrow_ix_col_blob_size(a, col));
     break;
   case MIZU_ARROW_TD:
     c->body = a->rows * 8;
-    c->blob = (int64_t) arrow_blob_difftime(NULL, pc->ts_verbatim);
+    c->blob = pc->ts_verbatim ? (int64_t) arrow_blob_difftime(NULL, 1) :
+      (int64_t) arrow_ixe_size_add(2, arrow_ix_col_blob_size(a, col));
     break;
   default:
     break;
@@ -1308,7 +1411,7 @@ static void arrow_size_pass(mizu_arrow *a) {
       any_atomic_nulls = 1;
   }
   a->root_size = a->root_blob != NULL ? a->root_blob_len :
-    arrow_blob_frame(NULL, a->schema, ncols, a->rows);
+    arrow_ixe_size_add(2, arrow_ix_root_dict_size(a));
   a->attrs_off = cur;
   cur += MIZU_ALIGN64(a->root_size);
   /* the tail rides whenever a table is emitted: local nulls, or a remote
@@ -1401,9 +1504,9 @@ static void arrow_write_str(uint8_t *block, mizu_arrow *a, int col,
     for (int64_t k = 0; k < ba->length; k++) {
       const uint8_t *s;
       int32_t len;
-      /* the size walk already validated every element (a malformed
-         record declined at open), so this is exactly == 1 */
-      if (mizu_arrow_str_at(ba, k, pc->str_form, &s, &len) == 1) {
+      int rc = mizu_arrow_str_at(ba, k, pc->str_form, &s, &len);
+      MIZU_ASSERT(rc >= 0);
+      if (rc == 1) {
         memcpy(data + run, s, (size_t) len);
         run += len;
       } else {
@@ -1976,12 +2079,18 @@ mizu_status mizu_arrow_open_vector(mizu_arrow **out, const ArrowSchema *schema,
 
 void mizu_arrow_col_info(const mizu_arrow *a, int64_t col,
                          mizu_arrow_col *out) {
-  const arrow_pcol *pc = &a->cols[col];
   memset(out, 0, sizeof(*out));
+  if (col < 0 || col >= a->ncols) return;
+  const arrow_pcol *pc = &a->cols[col];
   out->kind = pc->kind;
   out->row = pc->row;
   out->str_form = pc->str_form;
   out->u64_verbatim = pc->u64_verbatim;
+}
+
+static size_t arrow_body_bytes(int64_t rows, size_t width) {
+  return rows < 0 || (uint64_t) rows > SIZE_MAX / width ? SIZE_MAX :
+    (size_t) rows * width;
 }
 
 size_t mizu_arrow_col_body(const mizu_arrow *a, int64_t col, uint8_t *dst,
@@ -1992,17 +2101,17 @@ size_t mizu_arrow_col_body(const mizu_arrow *a, int64_t col, uint8_t *dst,
   switch (pc->kind) {
   case MIZU_ARROW_CVT:
     if (dst != NULL) arrow_write_cvt(dst, a, (int) col, pc->row, warn);
-    return (size_t) rows * pc->row->w_out;
+    return arrow_body_bytes(rows, pc->row->w_out);
   case MIZU_ARROW_DICT:
     if (dst != NULL) arrow_write_dict(dst, a, (int) col);
-    return (size_t) rows * 4;
+    return arrow_body_bytes(rows, 4);
   case MIZU_ARROW_DATE:
     if (dst != NULL) arrow_write_date(dst, a, (int) col);
-    return (size_t) rows * 8;
+    return arrow_body_bytes(rows, 8);
   case MIZU_ARROW_TS:
   case MIZU_ARROW_TD:
     if (dst != NULL) arrow_write_ts(dst, a, (int) col);
-    return (size_t) rows * 8;
+    return arrow_body_bytes(rows, 8);
   default:
     /* STR: the 'I' string form is the binding's per-element emitter
        (mizu_arrow_str_at), the MIZS block region-only */
@@ -2028,37 +2137,61 @@ size_t mizu_arrow_col_blob(const mizu_arrow *a, int64_t col, uint8_t *dst) {
   }
 }
 
+static void arrow_ixe_body(arrow_ixe *e, const mizu_arrow *a, int64_t col,
+                           mizu_arrow_warn *warn) {
+  const size_t n = mizu_arrow_col_body(a, col, NULL, warn);
+  if (!arrow_ixe_reserve(e, n)) return;
+  if (e->dst != NULL &&
+      mizu_arrow_col_body(a, col, ARROW_IXE_DST(e), warn) != n) {
+    e->failed = 1;
+    return;
+  }
+  e->total += n;
+}
+
+static void arrow_ixe_blob(arrow_ixe *e, const mizu_arrow *a, int64_t col) {
+  const size_t n = arrow_ix_col_blob_size(a, col);
+  if (!arrow_ixe_reserve(e, n)) return;
+  if (e->dst != NULL && mizu_arrow_col_blob(a, col, ARROW_IXE_DST(e)) != n) {
+    e->failed = 1;
+    return;
+  }
+  e->total += n;
+}
+
 /* A string column walks its elements through mizu_arrow_str_at, a
    malformed record put as NA like a null (every record was validated at
    open, a remote column past a lazy open excepted, so == 1 in practice —
    the put never sees a garbage span). */
-static size_t arrow_ix_col(const mizu_arrow *a, int64_t col, uint8_t *dst,
-                           mizu_arrow_warn *warn) {
+static void arrow_ix_col(arrow_ixe *e, const mizu_arrow *a, int64_t col,
+                         mizu_arrow_warn *warn) {
   const arrow_pcol *pc = &a->cols[col];
   const uint64_t rows = (uint64_t) a->rows;
-  arrow_ixe e = { dst, 0 };
   switch (pc->kind) {
   case MIZU_ARROW_CVT:
-    ARROW_IXE_PUT(&e, arrow_ixe_vec_begin(ARROW_IXE_DST(&e),
-                                          mizu_ix_tag_of(pc->row->wire),
-                                          rows));
-    e.total += mizu_arrow_col_body(a, col, ARROW_IXE_DST(&e), warn);
-    return e.total;
+    ARROW_IXE_PUT(e, MIZU_IX_TAG8_SIZE,
+                  arrow_ixe_vec_begin(ARROW_IXE_DST(e),
+                                      mizu_ix_tag_of(pc->row->wire), rows));
+    arrow_ixe_body(e, a, col, warn);
+    return;
   case MIZU_ARROW_STR:
-    ARROW_IXE_PUT(&e, mizu_ix_put_strv_begin(ARROW_IXE_DST(&e), rows));
+    ARROW_IXE_PUT(e, MIZU_IX_TAG8_SIZE,
+                  mizu_ix_put_strv_begin(ARROW_IXE_DST(e), rows));
     for (size_t b = 0; b < a->nb; b++) {
       const ArrowArray *ba = a->batches[b]->children[col];
       for (int64_t k = 0; k < ba->length; k++) {
         const uint8_t *s;
         int32_t len;
         if (mizu_arrow_str_at(ba, k, pc->str_form, &s, &len) != 1) {
-          ARROW_IXE_PUT(&e, mizu_ix_put_strelt(ARROW_IXE_DST(&e), NULL, -1));
+          ARROW_IXE_PUT(e, 4,
+                        mizu_ix_put_strelt(ARROW_IXE_DST(e), NULL, -1));
         } else {
-          ARROW_IXE_PUT(&e, mizu_ix_put_strelt(ARROW_IXE_DST(&e), s, len));
+          ARROW_IXE_PUT(e, arrow_ixe_str_size(len, 4),
+                        mizu_ix_put_strelt(ARROW_IXE_DST(e), s, len));
         }
       }
     }
-    return e.total;
+    return;
   default:
     break;
   }
@@ -2066,33 +2199,84 @@ static size_t arrow_ix_col(const mizu_arrow *a, int64_t col, uint8_t *dst,
      an intv, the days/seconds a realv, then the bare dict */
   const int tag = pc->kind == MIZU_ARROW_DICT ? MIZU_IX_TAG_INTV :
     MIZU_IX_TAG_REALV;
-  ARROW_IXE_PUT(&e, mizu_ix_put_attr(ARROW_IXE_DST(&e)));
-  ARROW_IXE_PUT(&e, arrow_ixe_vec_begin(ARROW_IXE_DST(&e), tag, rows));
-  e.total += mizu_arrow_col_body(a, col, ARROW_IXE_DST(&e), warn);
-  e.total += mizu_arrow_col_blob(a, col, ARROW_IXE_DST(&e));
-  return e.total;
+  ARROW_IXE_PUT(e, 1, mizu_ix_put_attr(ARROW_IXE_DST(e)));
+  ARROW_IXE_PUT(e, MIZU_IX_TAG8_SIZE,
+                arrow_ixe_vec_begin(ARROW_IXE_DST(e), tag, rows));
+  arrow_ixe_body(e, a, col, warn);
+  arrow_ixe_blob(e, a, col);
+}
+
+static size_t arrow_ix_col_write(const mizu_arrow *a, int64_t col,
+                                 uint8_t *dst, size_t cap,
+                                 mizu_arrow_warn *warn) {
+  arrow_ixe e = { dst, cap, 0, 0 };
+  arrow_ix_col(&e, a, col, warn);
+  return arrow_ixe_done(&e);
+}
+
+static size_t arrow_ix_col_size(const mizu_arrow *a, int64_t col) {
+  arrow_scol *sc = &a->scols[col];
+  if (sc->ix_size == 0)
+    sc->ix_size = arrow_ix_col_write(a, col, NULL, 0, NULL);
+  return sc->ix_size;
 }
 
 size_t mizu_arrow_write_ix_col(const mizu_arrow *a, int64_t col,
-                               uint8_t *dst, mizu_arrow_warn *warn) {
+                               uint8_t *dst, size_t cap,
+                               mizu_arrow_warn *warn) {
   if (col < 0 || col >= a->ncols) return 0;
-  return arrow_ix_col(a, col, dst, warn);
+  const size_t n = arrow_ix_col_size(a, col);
+  if (dst == NULL) return n;
+  if (n == SIZE_MAX || n > cap) return SIZE_MAX;
+  const size_t wrote = arrow_ix_col_write(a, col, dst, cap, warn);
+  return wrote == n ? n : SIZE_MAX;
 }
 
-size_t mizu_arrow_write_ix(const mizu_arrow *a, uint8_t *dst,
-                           mizu_arrow_warn *warn) {
-  arrow_ixe e = { dst, 0 };
-  ARROW_IXE_PUT(&e, mizu_ix_put_header(ARROW_IXE_DST(&e)));
-  ARROW_IXE_PUT(&e, mizu_ix_put_attr(ARROW_IXE_DST(&e)));
-  ARROW_IXE_PUT(&e, mizu_ix_put_list_begin(ARROW_IXE_DST(&e),
-                                           (uint64_t) a->ncols));
-  for (int64_t i = 0; i < a->ncols; i++)
-    e.total += arrow_ix_col(a, i, ARROW_IXE_DST(&e), warn);
+static void arrow_ixe_frame_dict(arrow_ixe *e, const mizu_arrow *a) {
+  const size_t n = arrow_ix_root_dict_size(a);
+  if (!arrow_ixe_reserve(e, n)) return;
+  if (e->dst != NULL &&
+      arrow_frame_dict(ARROW_IXE_DST(e), a->schema, a->ncols, a->rows) != n) {
+    e->failed = 1;
+    return;
+  }
+  e->total += n;
+}
+
+static size_t arrow_ix_frame(const mizu_arrow *a, uint8_t *dst, size_t cap,
+                             mizu_arrow_warn *warn) {
+  arrow_ixe e = { dst, cap, 0, 0 };
+  ARROW_IXE_PUT(&e, 2, mizu_ix_put_header(ARROW_IXE_DST(&e)));
+  ARROW_IXE_PUT(&e, 1, mizu_ix_put_attr(ARROW_IXE_DST(&e)));
+  ARROW_IXE_PUT(&e, MIZU_IX_TAG8_SIZE,
+                mizu_ix_put_list_begin(ARROW_IXE_DST(&e),
+                                       (uint64_t) a->ncols));
+  for (int64_t i = 0; i < a->ncols && !e.failed; i++)
+    arrow_ix_col(&e, a, i, warn);
   /* the root dict's automatic form; the root-blob override is the region
      writer's and does not apply to the inline form */
-  e.total += arrow_frame_dict(ARROW_IXE_DST(&e), a->schema, a->ncols,
-                              a->rows);
-  return e.total;
+  arrow_ixe_frame_dict(&e, a);
+  return arrow_ixe_done(&e);
+}
+
+static size_t arrow_ix_frame_size(const mizu_arrow *a) {
+  if (a->ix_size != 0) return a->ix_size;
+  size_t n = 2 + 1 + MIZU_IX_TAG8_SIZE;
+  for (int64_t i = 0; i < a->ncols && n != SIZE_MAX; i++)
+    n = arrow_ixe_size_add(n, arrow_ix_col_size(a, i));
+  if (n != SIZE_MAX)
+    n = arrow_ixe_size_add(n, arrow_ix_root_dict_size(a));
+  ((mizu_arrow *) a)->ix_size = n;
+  return n;
+}
+
+size_t mizu_arrow_write_ix(const mizu_arrow *a, uint8_t *dst, size_t cap,
+                           mizu_arrow_warn *warn) {
+  const size_t n = arrow_ix_frame_size(a);
+  if (dst == NULL) return n;
+  if (n == SIZE_MAX || n > cap) return SIZE_MAX;
+  const size_t wrote = arrow_ix_frame(a, dst, cap, warn);
+  return wrote == n ? n : SIZE_MAX;
 }
 
 int mizu_arrow_remote(mizu_arrow *a, int64_t col, const char *ident,
@@ -2110,9 +2294,10 @@ int mizu_arrow_remote(mizu_arrow *a, int64_t col, const char *ident,
   const int32_t rtag = re.sexptype & ~(int32_t) MIZU_MIZL_S4;
   arrow_remote *r = &a->remotes[col];
   memcpy(r->span, ident, ident_len);
-  r->span_len = ident_len + (size_t) snprintf(r->span + ident_len, 14,
-                                              "[%lld]",
-                                              (long long) (ref_leaf + 1));
+  int n = snprintf(r->span + ident_len, ARROW_REMOTE_SUFFIX_MAX, "[%lld]",
+                   (long long) (ref_leaf + 1));
+  MIZU_ASSERT(n > 0 && (size_t) n < ARROW_REMOTE_SUFFIX_MAX);
+  r->span_len = ident_len + (size_t) n;
   r->ref_base = ref_base;
   r->ref_attrs = re.attrs_size;
   r->ref_claim = mizu_type_elt_size(rtag) != 0 &&
@@ -2131,6 +2316,9 @@ void mizu_arrow_root_blob(mizu_arrow *a, const void *blob, size_t len) {
 void mizu_arrow_tz(mizu_arrow *a, int64_t col, const char *tz) {
   if (col < 0 || col >= a->ncols) return;
   a->cols[col].tz_o = tz;
+  a->scols[col].ix_size = 0;
+  a->scols[col].ix_blob_size = 0;
+  a->ix_size = 0;
   a->sized = 0;
 }
 
