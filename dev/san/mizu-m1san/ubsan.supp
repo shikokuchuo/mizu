@@ -1,0 +1,4 @@
+# R-devel r90804's early GC growth estimate can exceed R_size_t.
+float-cast-overflow:memory.c
+# Its ExtractSubset loop converts real NA indices before checking R_FINITE.
+float-cast-overflow:subset.c
