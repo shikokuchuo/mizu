@@ -582,6 +582,8 @@ test_that("attach rejects each corrupted pool header field", {
   corrupt(4, 99, "ABI version mismatch")
   corrupt(8, 0, "registry capacities out of range") # max_workers 0
   corrupt(16, 3, "not valid powers of two") # inj_cap 3
+  corrupt(16, c(0, 0, 0, 2), "not valid powers of two") # inj_cap 2^25
+  corrupt(20, c(0, 0, 0, 2), "not valid powers of two") # deque_cap 2^25
   corrupt(24, 63, "not a multiple of the submitter capacity") # result_slots
   corrupt(24, c(0, 0, 0, 1), "sections exceed the mapped region") # 2^24 slots
   corrupt(48, 0, "liveness-dir string") # livedir_size 0
