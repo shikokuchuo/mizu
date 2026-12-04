@@ -261,8 +261,11 @@ SEXP mizu_test_serialize_write(SEXP x, SEXP capacity) {
 SEXP mizu_test_layout_write(SEXP x, SEXP capacity, SEXP foreign) {
   unsigned char *dst = test_view_dest_reset(capacity);
   const int fx = Rf_asLogical(foreign) == TRUE;
-  return Rf_ScalarReal((double) mizu_view_layout_write(
-    dst, test_view_capacity, x, fx));
+  mizu_view_layout_plan plan;
+  if (mizu_view_layout_size_plan(x, fx, NULL, 0, &plan) == 0)
+    Rf_error("mizu test: value has no shared-memory layout");
+  return Rf_ScalarReal((double) mizu_view_layout_write_plan(
+    dst, test_view_capacity, x, fx, &plan));
 }
 
 SEXP mizu_test_layout_size(SEXP x, SEXP foreign) {

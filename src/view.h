@@ -245,6 +245,23 @@ size_t mizu_view_layout_write(unsigned char *base, size_t capacity, SEXP x,
 size_t mizu_view_layout_size_sums(SEXP x, int foreign, const size_t *sums,
                                   size_t nsums);
 
+typedef struct {
+  size_t size;
+  int interop;
+} mizu_view_attr_size;
+typedef struct {
+  mizu_view_attr_size *v;
+  size_t n, cap, at;
+} mizu_view_layout_plan;
+/* Attribute sizes recorded in pre-order by the size pass and consumed by
+   the write pass. Storage uses R_alloc(), tying the plan to the calling
+   R frame; the write checks both per-blob counts and full consumption. */
+size_t mizu_view_layout_size_plan(SEXP x, int foreign, const size_t *sums,
+                                  size_t nsums, mizu_view_layout_plan *plan);
+size_t mizu_view_layout_write_plan(unsigned char *base, size_t capacity,
+                                   SEXP x, int foreign,
+                                   mizu_view_layout_plan *plan);
+
 /* View introspection: C-level is_shared, the identifier formatter, the
    identifier parser, and a path walk over an already-open region (keeper
    flows to the returned view's chain). */

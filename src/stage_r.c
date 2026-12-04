@@ -102,6 +102,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
      scalar tags; same-language handles run the private tiers */
   const int foreign = mizu_r_peer_foreign(rh);
   size_t total;
+  mizu_view_layout_plan plan;
   /* one raw probe per stage: the returned code drives the core's raw-tier
      reservation below (0 on the NIL / REF / STR1 / codec paths) */
   size_t rawlen;
@@ -171,7 +172,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
   if (!foreign && mizu_str1_stage(hdr, payload, inline_max, x)) {
     /* a length-1 string's bytes are self-contained: pin nothing */
     return 0;
-  } else if (!foreign && mizu_zc_eligible(x, inline_max, &total, 0) &&
+  } else if (!foreign && mizu_zc_eligible(x, inline_max, &total, 0, &plan) &&
              !mizu_handle_churn(h)) {
     /* eligible objects past the budget go straight to SHM_VEC, skipping
        the arena: arena receive pays a full unserialize and a chunk can
@@ -181,16 +182,16 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
        SHM_RAW surrender deterministically, where a fresh SHM_VEC region
        per message would pile up in the ledger */
     mizu_stage_reap(h);
-    mizu_zc_stage(hdr, payload, x, total, h, ctx, 0);
+    mizu_zc_stage(hdr, payload, x, total, h, ctx, 0, &plan);
     return 0;
   } else if (foreign &&
-             mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps) &&
+             mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps, &plan) &&
              !mizu_handle_churn(h)) {
     /* the foreign zero-copy gate: the baseline layouts plus whatever the
        peer's capability mask advertises; the layout write builds the
        validity-bitmap section for the foreign reader's Arrow exports */
     mizu_stage_reap(h);
-    mizu_zc_stage(hdr, payload, x, total, h, ctx, 1);
+    mizu_zc_stage(hdr, payload, x, total, h, ctx, 1, &plan);
     return 0;
   }
   if (foreign) {
@@ -414,9 +415,8 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
            (TYPEOF(VECTOR_ELT(spec, 2)) != REALSXP ||
             XLENGTH(VECTOR_ELT(spec, 2)) != 2)))
         Rf_error("mizu: a malformed map runner spec");
-      const size_t expected = mizu_interop_write_runner(
-        NULL, 0, VECTOR_ELT(spec, 0), REAL(VECTOR_ELT(spec, 1))[0],
-        VECTOR_ELT(spec, 2), target, rh->spec_ident);
+      const size_t expected = mizu_interop_runner_size(
+        VECTOR_ELT(spec, 0), VECTOR_ELT(spec, 2));
       if (expected == 0 || expected > (size_t) inline_max)
         Rf_error("mizu: map runner stream exceeds the entry budget");
       n = mizu_interop_write_runner(payload, expected,
@@ -728,7 +728,7 @@ static void pool_result_gate(SEXP value, mizu_result_sink *sink,
     if (mizu_raw_type(value, &rawlen) == 0 &&
         mizu_interop_write(NULL, 0, value, &rec, caps) == 0 &&
         !mizu_zc_eligible_foreign(value, sink->inline_max, &total,
-                                  caps))
+                                  caps, NULL))
       mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
     UNPROTECT(1);
   }

@@ -791,6 +791,7 @@ typedef struct mizu_ixw_s {
   int no_zc;
   SEXP zc_node;
   size_t zc_size_hint;   /* zc_node's plan-recorded layout size, 0 re-probes */
+  mizu_view_layout_plan *zc_plan;
   int zc_spent;
   int abandon;
   /* the plan record: non-NULL runs the walk in record mode — the
@@ -1605,14 +1606,18 @@ static void ixw_zc_leaf(mizu_ixw *w, SEXP x) {
     return;
   }
   size_t total = w->zc_size_hint;
-  if (total == 0 &&
-      !mizu_zc_eligible_foreign(x, w->inline_max, &total, w->caps)) {
-    /* the plan and the write cannot disagree (eligibility is a pure
-       function and no verbs run between the passes) — treat as a caller
-       bug, never a wrong stream */
-    ixw_decline(w, "the recorded zero-copy node is no longer eligible",
-                NULL);
-    return;
+  mizu_view_layout_plan probe;
+  mizu_view_layout_plan *plan = w->zc_plan;
+  if (total == 0) {
+    plan = &probe;
+    if (!mizu_zc_eligible_foreign(x, w->inline_max, &total, w->caps, plan)) {
+      /* the plan and the write cannot disagree (eligibility is a pure
+         function and no verbs run between the passes) — treat as a caller
+         bug, never a wrong stream */
+      ixw_decline(w, "the recorded zero-copy node is no longer eligible",
+                  NULL);
+      return;
+    }
   }
   mizu_shm *shm = NULL;
 #ifdef MIZU_TEST_HOOKS
@@ -1627,8 +1632,9 @@ static void ixw_zc_leaf(mizu_ixw *w, SEXP x) {
     w->depth = -1;
     return;
   }
-  size_t used = mizu_view_layout_write((unsigned char *) shm->addr, total, x,
-                                       1);
+  size_t used = plan != NULL ?
+    mizu_view_layout_write_plan((unsigned char *) shm->addr, total, x, 1, plan) :
+    mizu_view_layout_write((unsigned char *) shm->addr, total, x, 1);
   if (used > total || (TYPEOF(x) == STRSXP && used != total))
     Rf_error("mizu: layout write disagrees with its size pass");
   const size_t ref_size = 2 + shm->name_len;
@@ -1700,7 +1706,9 @@ static void ixw_node(mizu_ixw *w, SEXP x) {
     if (w->plan != NULL && !w->plan_suppress && !w->plan_nocand &&
         w->plan->ncand < 16) {
       size_t zc_total;
-      if (mizu_zc_eligible_foreign(x, w->inline_max, &zc_total, w->caps)) {
+      if (mizu_zc_eligible_foreign(
+            x, w->inline_max, &zc_total, w->caps,
+            &w->plan->zc_plan[w->plan->ncand])) {
         w->dst = NULL;
         const size_t start = w->total;
         w->plan_suppress = 1;
@@ -2081,6 +2089,15 @@ size_t mizu_interop_write_task_scoped(unsigned char *dst, size_t limit,
   if (!ixw_spec_check(spec))
     Rf_error("mizu: a malformed mizu_call spec");
   const int kind = INTEGER(VECTOR_ELT(spec, 1))[0];
+  mizu_view_layout_plan *zc_plan = NULL;
+  if (zc_node != R_NilValue && plan != NULL) {
+    for (int i = 0; i < plan->ncand; i++) {
+      if (plan->cand[i] == zc_node) {
+        zc_plan = &plan->zc_plan[i];
+        break;
+      }
+    }
+  }
   if (plan != NULL) {
     plan->ncand = 0;
     plan->has_ref = 0;
@@ -2093,7 +2110,7 @@ size_t mizu_interop_write_task_scoped(unsigned char *dst, size_t limit,
                  .path = "args", .path_len = 4, .h = h, .caps = caps,
                  .inline_max = inline_max, .refs = 1, .no_zc = no_zc,
                  .zc_node = zc_node, .zc_size_hint = zc_size,
-                 .plan = plan, .plan_nocand = nocand };
+                 .zc_plan = zc_plan, .plan = plan, .plan_nocand = nocand };
   IXW_PUT0(&w, mizu_ix_put_header);
   IXW_PUT(&w, mizu_ix_put_task, (int) target, kind, ident);
   ixw_task_fields(&w, spec);
@@ -2171,6 +2188,12 @@ _Static_assert(2 + 13 + 5 + (MIZU_NAME_MAX - 1) + MIZU_IX_TAG8_SIZE +
                MIZU_IX_TAG8_SIZE + 2 * sizeof(int64_t) <=
                MIZU_R_POOL_SLOT_MIN - sizeof(mizu_entry_hdr),
                "the largest runner stream fits the smallest entry budget");
+size_t mizu_interop_runner_size(SEXP name, SEXP seed) {
+  const size_t len = (size_t) LENGTH(STRING_ELT(name, 0));
+  return 2 + 13 + 5 + len + MIZU_IX_TAG8_SIZE +
+    (seed == R_NilValue ? 1 : MIZU_IX_TAG8_SIZE + 2 * sizeof(int64_t));
+}
+
 size_t mizu_interop_write_runner(unsigned char *dst, size_t limit,
                                  SEXP name, double gen_field, SEXP seed,
                                  uint32_t target, uint64_t ident) {
@@ -2189,7 +2212,9 @@ size_t mizu_interop_write_runner(unsigned char *dst, size_t limit,
     pair[1] = (int64_t) REAL(seed)[1];
     IXW_PUT(&w, mizu_ix_put_vec, MIZU_TYPE_INT64, pair, 2);
   }
-  return ix_armed_exit(ixw_finish(&w));
+  const size_t n = ix_armed_exit(ixw_finish(&w));
+  MIZU_ASSERT(n == 0 || n == mizu_interop_runner_size(name, seed));
+  return n;
 }
 
 // Err streams ----------------------------------------------------------------------

@@ -126,27 +126,57 @@ SEXP mizu_test_view_geometry(void) {
 
 /* x is the attributed object (the hook qualifies it); attrs its
    serialized-form container (mizu_view_get_attrs_for_serialize's). */
-static size_t mizu_view_attrs_size(SEXP x, SEXP attrs) {
+static size_t mizu_view_attrs_size(SEXP x, SEXP attrs,
+                                   mizu_view_layout_plan *plan) {
+  int interop = 0;
+  size_t n = 0;
   if (mizu_view_attrs_size_hook != NULL) {
-    size_t n = mizu_view_attrs_size_hook(x);
-    if (n != 0) return n;
+    n = mizu_view_attrs_size_hook(x);
+    interop = n != 0;
   }
-  return mizu_view_serialize_count(attrs);
+  if (!interop) n = mizu_view_serialize_count(attrs);
+  if (plan != NULL) {
+    if (plan->n == plan->cap) {
+      if (plan->cap > SIZE_MAX / 2)
+        Rf_error("mizu: layout plan is too large");
+      size_t cap = plan->cap == 0 ? 8 : plan->cap * 2;
+      if (cap > SIZE_MAX / sizeof(*plan->v))
+        Rf_error("mizu: layout plan is too large");
+      mizu_view_attr_size *v =
+        (mizu_view_attr_size *) R_alloc(cap, sizeof(*v));
+      if (plan->n != 0)
+        memcpy(v, plan->v, plan->n * sizeof(*v));
+      plan->v = v;
+      plan->cap = cap;
+    }
+    plan->v[plan->n].size = n;
+    plan->v[plan->n].interop = interop;
+    plan->n++;
+  }
+  return n;
 }
 
 static size_t mizu_view_attrs_write(unsigned char *dst, size_t capacity,
-                                    SEXP x, SEXP attrs) {
-  size_t expected = mizu_view_attrs_size_hook != NULL ?
-    mizu_view_attrs_size_hook(x) : 0;
-  size_t written;
-  if (expected != 0) {
-    mizu_view_need(capacity, 0, expected);
-    written = mizu_view_attrs_write_hook(dst, capacity, x);
+                                    SEXP x, SEXP attrs,
+                                    mizu_view_layout_plan *plan) {
+  size_t expected;
+  int interop;
+  if (plan != NULL) {
+    if (plan->at == plan->n)
+      Rf_error("mizu: layout write disagrees with its size pass");
+    expected = plan->v[plan->at].size;
+    interop = plan->v[plan->at].interop;
+    plan->at++;
   } else {
-    expected = mizu_view_serialize_count(attrs);
-    mizu_view_need(capacity, 0, expected);
-    written = mizu_view_serialize_into(dst, capacity, attrs);
+    expected = mizu_view_attrs_size_hook != NULL ?
+      mizu_view_attrs_size_hook(x) : 0;
+    interop = expected != 0;
+    if (!interop) expected = mizu_view_serialize_count(attrs);
   }
+  mizu_view_need(capacity, 0, expected);
+  size_t written = interop ?
+    mizu_view_attrs_write_hook(dst, capacity, x) :
+    mizu_view_serialize_into(dst, capacity, attrs);
   if (written != expected)
     Rf_error("mizu: attribute blob write disagrees with its size pass");
   return written;
@@ -1488,10 +1518,12 @@ typedef struct {
 } mizu_view_sump;
 
 static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
-                                    mizu_view_sump *sp);
+                                    mizu_view_sump *sp,
+                                    mizu_view_layout_plan *plan);
 static int mizu_view_na_present(int type, const void *src, uint64_t n);
 static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
-                                     SEXP x, int foreign);
+                                     SEXP x, int foreign,
+                                     mizu_view_layout_plan *plan);
 static int mizu_view_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
                                     int64_t *attrs, int *na_free);
 
@@ -1510,7 +1542,8 @@ static int mizu_view_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
    relaxes this: the foreign filter has already vetted the tree, and the
    write copies any atomic ALTREP through *_GET_REGION. */
 static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
-                                    mizu_view_sump *sp) {
+                                    mizu_view_sump *sp,
+                                    mizu_view_layout_plan *plan) {
 
   R_CheckStack();   /* deep trees must raise here, not segfault below */
   R_xlen_t n = XLENGTH(x);
@@ -1550,7 +1583,7 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
     } else if (type == VECSXP || (type == LISTSXP && !Rf_isS4(elt))) {
       SEXP coerced = (type == LISTSXP) ? Rf_coerceVector(elt, VECSXP) : elt;
       PROTECT(coerced);
-      elt_size = mizu_view_nested_size(coerced, ok, foreign, sp);
+      elt_size = mizu_view_nested_size(coerced, ok, foreign, sp, plan);
       UNPROTECT(1);
       if ((ok != NULL && !*ok) || elt_size == 0) return 0;
     } else if (mizu_view_shm_eligible(type)) {
@@ -1573,7 +1606,7 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
       SEXP elt_attrs = PROTECT(mizu_view_get_attrs_for_serialize(elt));
       size_t attrs_size = 0;
       if (elt_attrs != R_NilValue && !int64)
-        attrs_size = mizu_view_attrs_size(elt, elt_attrs);
+        attrs_size = mizu_view_attrs_size(elt, elt_attrs, plan);
       UNPROTECT(1);
       if (attrs_size > INT32_MAX ||
           !mizu_view_size_add(raw_size, attrs_size, &elt_size)) {
@@ -1604,7 +1637,7 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
 
   SEXP attrs = PROTECT(mizu_view_get_attrs_for_serialize(x));
   size_t attrs_size = (attrs != R_NilValue) ?
-    mizu_view_attrs_size(x, attrs) : 0;
+    mizu_view_attrs_size(x, attrs, plan) : 0;
   UNPROTECT(1);
   size_t aligned;
   if (attrs_size > INT64_MAX || !mizu_view_size_align(attrs_size, &aligned) ||
@@ -1628,12 +1661,11 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
 
 /* Returns total bytes written (mizu_view_nested_size(x) exactly when
    foreign == 0; at most it in the foreign staging mode, the difference the
-   clean leaves' unspent validity bytes). Blob sizes are read off the write
-   itself — the blob hook's cursor return and mizu_view_write_strings'
-   data-size return — so the counting pass that mizu_view_nested_size
-   already ran is never repeated here. */
+   clean leaves' unspent validity bytes). A plan supplies each attribute
+   blob's recorded size; string and serialized leaves report their own. */
 static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
-                                     SEXP x, int foreign) {
+                                     SEXP x, int foreign,
+                                     mizu_view_layout_plan *plan) {
 
   R_CheckStack();
   R_xlen_t n = XLENGTH(x);
@@ -1690,7 +1722,7 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
       SEXP coerced = (type == LISTSXP) ? Rf_coerceVector(elt, VECSXP) : elt;
       PROTECT(coerced);
       size_t written = mizu_view_nested_write(base + cur, capacity - cur,
-                                              coerced, foreign);
+                                              coerced, foreign, plan);
       entry.sexptype = VECSXP;
       entry.attrs_size = 0;
       entry.length = (int64_t) XLENGTH(coerced);
@@ -1733,7 +1765,7 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
       if (elt_attrs != R_NilValue && !int64)
         attrs_size = mizu_view_attrs_write(base + cur + raw_size,
                                            capacity - cur - raw_size,
-                                           elt, elt_attrs);
+                                           elt, elt_attrs, plan);
       if (attrs_size > INT32_MAX)
         Rf_error("mizu: attribute blob is too large");
 
@@ -1770,7 +1802,7 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
   size_t attrs_size = 0;
   if (list_attrs != R_NilValue)
     attrs_size = mizu_view_attrs_write(base + cur, capacity - cur, x,
-                                       list_attrs);
+                                       list_attrs, plan);
   cur = mizu_view_write_advance(cur, attrs_size, capacity);
   UNPROTECT(1);
 
@@ -1912,7 +1944,7 @@ static void mizu_view_shm_create_failed(int category, size_t requested) {
 /* MIZH layout size: 64-byte header + data + attrs, plus the foreign
    staging mode's validity reserve (the write spends the bitmap bytes
    only when NAs are present, so the write returns at most this). */
-static size_t mizh_size(SEXP x, int foreign) {
+static size_t mizh_size(SEXP x, int foreign, mizu_view_layout_plan *plan) {
   size_t data_size, total;
   if (!mizu_view_size_mul((size_t) XLENGTH(x),
                           mizu_view_sizeof_elt(TYPEOF(x)), &data_size) ||
@@ -1921,7 +1953,7 @@ static size_t mizh_size(SEXP x, int foreign) {
   if (!mizu_view_is_int64_any(x)) {
     SEXP attrs = PROTECT(mizu_view_get_attrs_for_serialize(x));
     if (attrs != R_NilValue &&
-        !mizu_view_size_add(total, mizu_view_attrs_size(x, attrs), &total)) {
+        !mizu_view_size_add(total, mizu_view_attrs_size(x, attrs, plan), &total)) {
       UNPROTECT(1);
       return 0;
     }
@@ -1987,7 +2019,7 @@ static int mizu_view_na_present(int type, const void *src, uint64_t n) {
    atomic admitted on a foreign handle, zc.c's baseline) copies through
    *_GET_REGION — never expanded on the sender. */
 static size_t mizh_write(unsigned char *base, size_t capacity, SEXP x,
-                         int foreign) {
+                         int foreign, mizu_view_layout_plan *plan) {
 
   int int64 = mizu_view_is_int64_any(x);
   int type = TYPEOF(x);
@@ -2024,7 +2056,7 @@ static size_t mizh_write(unsigned char *base, size_t capacity, SEXP x,
     SEXP attrs = PROTECT(mizu_view_get_attrs_for_serialize(x));
     if (attrs != R_NilValue)
       attrs_size = mizu_view_attrs_write(base + body_size, capacity - body_size,
-                                         x, attrs);
+                                         x, attrs, plan);
     UNPROTECT(1);
   }
 
@@ -2079,11 +2111,11 @@ static size_t mizh_write(unsigned char *base, size_t capacity, SEXP x,
  *                the attrs blob at 64 + str_size
  */
 
-static size_t mizs_size(SEXP x) {
+static size_t mizs_size(SEXP x, mizu_view_layout_plan *plan) {
   size_t str_size = mizu_view_string_data_size(x);
   if (str_size == 0) return 0;
   SEXP attrs = PROTECT(mizu_view_get_attrs_for_serialize(x));
-  size_t attrs_size = (attrs != R_NilValue) ? mizu_view_attrs_size(x, attrs) : 0;
+  size_t attrs_size = (attrs != R_NilValue) ? mizu_view_attrs_size(x, attrs, plan) : 0;
   UNPROTECT(1);
   size_t total;
   if (attrs_size > INT32_MAX ||
@@ -2097,7 +2129,7 @@ static size_t mizs_size(SEXP x) {
    header fields are written last, once both sizes are known. The string
    block carries its own validity bitmap — no header section. */
 static size_t mizs_write(unsigned char *base, size_t capacity, SEXP x,
-                         int foreign) {
+                         int foreign, mizu_view_layout_plan *plan) {
 
   R_xlen_t n = XLENGTH(x);
   mizu_view_need(capacity, 0, MIZU_HEADER_SIZE);
@@ -2111,7 +2143,7 @@ static size_t mizs_write(unsigned char *base, size_t capacity, SEXP x,
   if (attrs != R_NilValue)
     attrs_size = mizu_view_attrs_write(base + MIZU_HEADER_SIZE + str_size,
                                        capacity - MIZU_HEADER_SIZE - str_size,
-                                       x, attrs);
+                                       x, attrs, plan);
   if (attrs_size > INT32_MAX)
     Rf_error("mizu: attribute blob is too large");
 
@@ -2144,7 +2176,8 @@ static size_t mizs_write(unsigned char *base, size_t capacity, SEXP x,
    *_GET_REGION). Non-layoutable types also return 0 — never ambiguous:
    every region opens with a 64-byte header. */
 static size_t mizu_view_layout_size_impl(SEXP x, int *ok, int foreign,
-                                         mizu_view_sump *sp) {
+                                         mizu_view_sump *sp,
+                                         mizu_view_layout_plan *plan) {
   if (ok != NULL && !foreign) {
     if (ALTREP(x) && !mizu_view_check(x) && !mizu_view_altrep_readable(x)) {
       *ok = 0; return 0;
@@ -2159,31 +2192,43 @@ static size_t mizu_view_layout_size_impl(SEXP x, int *ok, int foreign,
     } else {
       PROTECT(x);
     }
-    size_t total = mizu_view_nested_size(x, ok, foreign, sp);
+    size_t total = mizu_view_nested_size(x, ok, foreign, sp, plan);
     UNPROTECT(1);
     return total;
   }
-  if (type == STRSXP) return mizs_size(x);
-  if (mizu_view_shm_eligible(type)) return mizh_size(x, foreign);
+  if (type == STRSXP) return mizs_size(x, plan);
+  if (mizu_view_shm_eligible(type)) return mizh_size(x, foreign, plan);
   return 0;
 }
 
 size_t mizu_view_layout_size(SEXP x, int foreign) {
   int ok = 1;
-  return mizu_view_layout_size_impl(x, &ok, foreign, NULL);
+  return mizu_view_layout_size_impl(x, &ok, foreign, NULL, NULL);
 }
 
 size_t mizu_view_layout_size_sums(SEXP x, int foreign, const size_t *sums,
                                   size_t nsums) {
   int ok = 1;
   mizu_view_sump sp = { sums, nsums };
-  size_t total = mizu_view_layout_size_impl(x, &ok, foreign, &sp);
+  size_t total = mizu_view_layout_size_impl(x, &ok, foreign, &sp, NULL);
   if (total == 0 || sp.left != 0) return 0;
   return total;
 }
 
-size_t mizu_view_layout_write(unsigned char *base, size_t capacity, SEXP x,
-                              int foreign) {
+size_t mizu_view_layout_size_plan(SEXP x, int foreign, const size_t *sums,
+                                  size_t nsums, mizu_view_layout_plan *plan) {
+  *plan = (mizu_view_layout_plan) { 0 };
+  int ok = 1;
+  mizu_view_sump sp = { sums, nsums };
+  size_t total = mizu_view_layout_size_impl(x, &ok, foreign,
+                                            sums != NULL ? &sp : NULL, plan);
+  if (total == 0 || (sums != NULL && sp.left != 0)) return 0;
+  return total;
+}
+
+static size_t mizu_view_layout_write_impl(unsigned char *base, size_t capacity,
+                                          SEXP x, int foreign,
+                                          mizu_view_layout_plan *plan) {
   int type = TYPEOF(x);
   if (type == VECSXP || type == LISTSXP) {
     if (type == LISTSXP) {
@@ -2191,14 +2236,28 @@ size_t mizu_view_layout_write(unsigned char *base, size_t capacity, SEXP x,
     } else {
       PROTECT(x);
     }
-    size_t total = mizu_view_nested_write(base, capacity, x, foreign);
+    size_t total = mizu_view_nested_write(base, capacity, x, foreign, plan);
     UNPROTECT(1);
     return total;
   }
-  if (type == STRSXP) return mizs_write(base, capacity, x, foreign);
+  if (type == STRSXP) return mizs_write(base, capacity, x, foreign, plan);
   if (!mizu_view_shm_eligible(type))
     Rf_error("mizu: value has no shared-memory layout");
-  return mizh_write(base, capacity, x, foreign);
+  return mizh_write(base, capacity, x, foreign, plan);
+}
+
+size_t mizu_view_layout_write(unsigned char *base, size_t capacity, SEXP x,
+                              int foreign) {
+  return mizu_view_layout_write_impl(base, capacity, x, foreign, NULL);
+}
+
+size_t mizu_view_layout_write_plan(unsigned char *base, size_t capacity,
+                                   SEXP x, int foreign,
+                                   mizu_view_layout_plan *plan) {
+  size_t total = mizu_view_layout_write_impl(base, capacity, x, foreign, plan);
+  if (plan->at != plan->n)
+    Rf_error("mizu: layout write disagrees with its size pass");
+  return total;
 }
 
 /* Until the producer wrap is preserved the fresh region is C-owned;
@@ -2209,13 +2268,14 @@ struct mizu_view_write_ctx {
   SEXP cont;
   SEXP shm_ptr;
   size_t total;
+  mizu_view_layout_plan *plan;
   int wrapped;
 };
 
 static SEXP mizu_view_write_run(void *data) {
   struct mizu_view_write_ctx *c = (struct mizu_view_write_ctx *) data;
-  size_t used = mizu_view_layout_write((unsigned char *) c->shm->addr,
-                                       c->total, c->x, 0);
+  size_t used = mizu_view_layout_write_plan((unsigned char *) c->shm->addr,
+                                            c->total, c->x, 0, c->plan);
   if (used != c->total)
     Rf_error("mizu: layout write disagrees with its size pass");
 #ifdef MIZU_TEST_HOOKS
@@ -2247,7 +2307,8 @@ static void mizu_view_write_cleanup(void *data, Rboolean jump) {
 SEXP mizu_view_create(SEXP x) {
   if (mizu_view_check(x)) return x;
 
-  size_t total = mizu_view_layout_size_impl(x, NULL, 0, NULL);
+  mizu_view_layout_plan plan = { 0 };
+  size_t total = mizu_view_layout_size_impl(x, NULL, 0, NULL, &plan);
   if (total == 0) return x;
 
   mizu_shm *shm;
@@ -2258,7 +2319,7 @@ SEXP mizu_view_create(SEXP x) {
 #endif
 
   SEXP cont = PROTECT(R_MakeUnwindCont());
-  struct mizu_view_write_ctx ctx = { shm, x, cont, R_NilValue, total, 0 };
+  struct mizu_view_write_ctx ctx = { shm, x, cont, R_NilValue, total, &plan, 0 };
   SEXP result = R_UnwindProtect(mizu_view_write_run, &ctx,
                                 mizu_view_write_cleanup, &ctx, cont);
   UNPROTECT(1);

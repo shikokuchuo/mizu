@@ -317,7 +317,8 @@ _Static_assert(MIZU_NAME_MAX - 1 <= MIZU_VIEW_REF_SPAN_MAX &&
    detection suppressed — the never-nest rule), and has_ref set when a
    ref leaf emitted. zc_size is the candidate's exact
    layout size from the candidacy probe: the write pass's region size,
-   sparing a second eligibility evaluation. The selection is arithmetic:
+   sparing a second eligibility evaluation. zc_plan carries the matching
+   attribute sizes into the selected write. The selection is arithmetic:
    the first candidate with total - size[i] + MIZU_IX_ZC_RESERVE <=
    inline_max is the zc node — the record walk's total is the no_zc
    stream's, REF-able views emitting ref leaves in every mode. */
@@ -325,6 +326,7 @@ typedef struct {
   SEXP cand[16];
   size_t size[16];
   size_t zc_size[16];
+  mizu_view_layout_plan zc_plan[16];
   int ncand;
   int has_ref;
   size_t zc_ref_size;  /* the selected write's actual ref-leaf size */
@@ -377,6 +379,7 @@ size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
 /* The kind-2 (runner) task stream: region name, the packed
    ordinal+generation i64 (ordinal the high 32 bits, the morsel generation
    the low 32), the seed nil or the (seed, offset) i64v[2]. */
+size_t mizu_interop_runner_size(SEXP name, SEXP seed);
 size_t mizu_interop_write_runner(unsigned char *dst, size_t limit,
                                  SEXP name, double gen_field, SEXP seed,
                                  uint32_t target, uint64_t ident);
@@ -526,7 +529,7 @@ void mizu_zc_ref_mark(SEXP x);
    same protection split as the prep path's, which calls it directly. */
 mizu_shm *mizu_zc_open(const char *name);
 int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
-                     int foreign);
+                     int foreign, mizu_view_layout_plan *plan);
 /* Stage x as SHM_VEC through the handle's services: the region checkout, the
    zc producer-loan retain (mizu_stage_retain_zc performs the refcount store),
    and the pin of x. ctx is the stage hook's binding ctx. foreign is the
@@ -534,7 +537,8 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
    section and aux carries the write's actual total (the size pass's
    reservation counts clean leaves' unspent bitmap bytes). */
 void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
-                   size_t total, mizu_handle *h, void *ctx, int foreign);
+                   size_t total, mizu_handle *h, void *ctx, int foreign,
+                   mizu_view_layout_plan *plan);
 int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
                       uint32_t inline_max, SEXP x);
 /* The foreign-handle SHM_VEC gate: the baseline layouts (an
@@ -543,7 +547,7 @@ int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
    peer's capability mask advertises. A value past the floor outside the
    peer's set takes the interop writer instead. */
 int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
-                             uint32_t caps);
+                             uint32_t caps, mizu_view_layout_plan *plan);
 /* The REF half of the filter: a view re-sent top-level crosses by
    reference only when the peer wraps its layout. */
 int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps);

@@ -649,6 +649,27 @@ test_that("serialize and layout writers enforce destination capacity", {
       expect_canaries(as.integer(cap))
     }
   }
+  planned <- c(
+    replicate(
+      10L,
+      structure(1:4, names = letters[1:4]),
+      simplify = FALSE
+    ),
+    list(structure(1:4, payload = as.list(1:20)))
+  )
+  total <- .Call(mizu:::mizu_test_layout_size, planned, FALSE)
+  expect_identical(
+    .Call(mizu:::mizu_test_layout_write, planned, total, FALSE),
+    total
+  )
+  expect_canaries(as.integer(total))
+  expect_error(
+    .Call(mizu:::mizu_test_layout_write, planned, total - 1, FALSE),
+    "layout write exceeds destination capacity",
+    fixed = TRUE
+  )
+  expect_canaries(as.integer(total - 1))
+
   expect_identical(.Call(mizu:::mizu_test_view_geometry), TRUE)
 })
 

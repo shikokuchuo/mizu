@@ -2541,3 +2541,26 @@ Every paired difference sits within its spread. No best-known update.
 | `map_template_gather` | 17.5834 us | 16.8925 us | -0.2261 (1.4373) us | 0.987 |
 
 Status: all thirteen focused rows completed; no repeatable slowdown.
+
+## 2026-12-04 — layout size plans and inline Arrow emission (cc406a1 + working tree)
+
+A/B isolation, log only: `cc406a1` against the current working tree. R 4.6.2,
+Apple clang 21 with the usual `-flto`, M4 Pro; freshly installed identical
+release arms with no debug or test hooks. Twenty alternating AB/BA pairs per
+row, three warmups per arm, using high-resolution send-side timings with receive
+and GC outside the timed section. The runner row times only map submission, with
+execution and collection outside the timed section. Channel rows contain 100
+sends per sample and the runner row 500 submissions. The named-attribute,
+serialized-fallback and runner improvements exceed their paired spreads; the
+nested-layout and Arrow differences sit within theirs. No best-known update.
+
+| row | baseline median | candidate median | paired difference median (IQR) | paired ratio median |
+|---|---:|---:|---:|---:|
+| `layout_named` (us/send) | 107.0565 | 83.2792 | -23.3532 (1.9982) | 0.781 |
+| `layout_fallback` (us/send) | 162.7585 | 112.8648 | -49.3572 (4.4347) | 0.698 |
+| `layout_nested` (us/send) | 184.9237 | 186.0119 | +2.6209 (7.0839) | 1.015 |
+| `runner_submit` (us/map submission) | 20.4910 | 19.2131 | -1.0232 (0.6512) | 0.950 |
+| `arrow_strings` (us/send) | 161.0689 | 153.2332 | -6.3105 (10.0806) | 0.962 |
+| `arrow_factor` (us/send) | 153.7648 | 148.4188 | -3.4704 (9.9482) | 0.977 |
+
+Status: hook suite 6742 pass and release suite 6446 pass / 0 fail / 0 warn; release objects clean.

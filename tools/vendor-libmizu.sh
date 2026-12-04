@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="98ad2491983114064885e893dbc46f0ec068dcbd"  # libmizu: Centralize byte-stream staging and harden validation (#20)
+PIN="7982c7b016ada6a348426473134e12089fef7d38"  # libmizu: Speed up inline Arrow frame writes (#21)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

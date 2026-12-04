@@ -18,6 +18,7 @@
 * Faster message delivery for the async channel verbs (`mizu_recv_async()`, `mizu_recv_batch_async()`, `mizu_recv_handler()`).
 * Faster sends of large payloads and of Arrow tables with missing values or factor columns, and faster first reads of large zero-copy views on Linux.
 * Faster by-value sends of Arrow tables, including nested tables and sends that cannot use a shared-memory frame region.
+* Faster zero-copy sends of attributed vectors and list trees, and faster submission of spec-map runners.
 * Faster resolution of pool task promises with `mizu_collect_async()` and `as.promise()`, particularly when many tasks are awaiting collection.
 * Fixed pool task promises failing on retry after an interruption.
 * Fixed `mizu_recv()` and `mizu_collect()` reading corrupt data when a peer changes a message during the read. Zero-copy views now reject more forms of corrupted shared memory.

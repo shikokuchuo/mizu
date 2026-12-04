@@ -255,6 +255,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
      submitter's capability mask; same-language handles run unchanged */
   const int foreign = mizu_r_peer_foreign(rh);
   size_t rawlen, total;
+  mizu_view_layout_plan plan;
   /* NULL stages as the immediate kind: the canonical empty result / ACK
      pays no serialize pass and no receive-side allocation */
   if (x == R_NilValue) {
@@ -297,7 +298,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
     if (s1 < 0) mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
   } else if (mizu_str1_stage(hdr, payload, inline_max, x)) {
     return;
-  } else if (mizu_zc_eligible(x, inline_max, &total, 0) &&
+  } else if (mizu_zc_eligible(x, inline_max, &total, 0, &plan) &&
              !mizu_handle_churn(h)) {
     /* SHM_VEC: view-layout-eligible objects (strings, list trees) past
        the budget and the zc floor — cheap probes keep the layout-size
@@ -306,7 +307,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
        the fresh region per SHM_VEC payload is dearer than the serialize
        copy: fall to SHM_RAW, whose region surrenders deterministically at
        consumer-done. */
-    mizu_zc_stage(hdr, payload, x, total, h, ctx, 0);
+    mizu_zc_stage(hdr, payload, x, total, h, ctx, 0, &plan);
     return;
   }
   /* the reader-language branch: a foreign result writes interop only, the
@@ -314,12 +315,12 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
      decline raises at publish, preflighted by the exec's gate */
   if (foreign) {
     if (rawtype == 0 &&
-        mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps) &&
+        mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps, &plan) &&
         !mizu_handle_churn(h)) {
       /* the foreign zero-copy gate: the baseline layouts plus whatever
          the submitter's mask advertises; the layout write builds the
          validity-bitmap section for the foreign reader */
-      mizu_zc_stage(hdr, payload, x, total, h, ctx, 1);
+      mizu_zc_stage(hdr, payload, x, total, h, ctx, 1, &plan);
       return;
     }
     mizu_ix_decline rec;
