@@ -67,6 +67,8 @@
   Linux.
 - Faster by-value sends of Arrow tables, including nested tables and
   sends that cannot use a shared-memory frame region.
+- Faster zero-copy sends of attributed vectors and list trees, and
+  faster submission of spec-map runners.
 - Faster resolution of pool task promises with
   [`mizu_collect_async()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_all_async.md)
   and
@@ -79,6 +81,8 @@
   [`mizu_collect()`](https://shikokuchuo.net/mizu/dev/reference/mizu_submit.md)
   reading corrupt data when a peer changes a message during the read.
   Zero-copy views now reject more forms of corrupted shared memory.
+- Fixed failed payload writes publishing partial channel messages or
+  pool tasks. Later sends and submissions now proceed normally.
 - Fixed asynchronous pool collects leaving valid tasks uncollectible
   after an invalid task or a setup error.
 

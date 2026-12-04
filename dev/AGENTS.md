@@ -69,7 +69,8 @@ debug/hook symbols and rejects `mizu_test_*`,
 `mizu_pool_stop_test_hook`, `mizu_arrow_rows` and assertion helpers from
 release while requiring production `mizu_arrow_write`. The guarded seams
 cover notify unwind / endpoint failures and state, direct task decoding
-and allocation counts, empty paths, and read-header mutation;
+and allocation counts, empty paths, byte-reservation failure/overflow
+and writer short/longjmp, and read-header mutation;
 [`mizu_pool_dump()`](https://shikokuchuo.net/mizu/dev/reference/mizu_pool_dump.md)’s
 per-task `waiter` word is the stale-announce oracle. Ordinary release
 installs define neither `MIZU_DEBUG` nor `MIZU_TEST_HOOKS`;
@@ -153,16 +154,19 @@ structs through nanoarrow (`src/arrow.c`‘s `mizu_arrow_pull`: the
 and every batch pull in C off the stream extptr; a stream is fully
 materialized at send) and size-pre-gates: past the gate it calls the
 core’s `mizu_arrow_stage`, at or under it one ’I’ stream is written
-straight off the Arrow buffers (the core’s `mizu_arrow_write_ix`) over
-the INLINE / arena / SHM_RAW tiers, aux keeperless — no convert back, no
-serialize pass, the same-language read paths dispatching the 0x49 first
-byte to the interop reader (`mizu_stream_read`, as they always did the
-foreign form). Declines convert the held batches to a value and re-enter
-through the caller’s own stage hook. Between the open and a region stage
-sits the provenance pass (`arrow_prov_match`, top-level sends only,
-peers with `MIZU_CAP_MIZL_REF`, outside churn; the top-level open is the
-core’s lazy one — `mizu_arrow_open_lazy`, then the pass wherever the
-O(1) `mizu_arrow_size_floor` already clears the gate, then
+straight off the Arrow buffers (the core’s capacity-taking
+`mizu_arrow_write_ix`: NULL sizing ignores capacity, each write gets the
+reservation’s exact `n`, and an insufficient capacity or count mismatch
+declines before publication) over the INLINE / arena / SHM_RAW tiers,
+aux keeperless — no convert back, no serialize pass, the same-language
+read paths dispatching the 0x49 first byte to the interop reader
+(`mizu_stream_read`, as they always did the foreign form). Declines
+convert the held batches to a value and re-enter through the caller’s
+own stage hook. Between the open and a region stage sits the provenance
+pass (`arrow_prov_match`, top-level sends only, peers with
+`MIZU_CAP_MIZL_REF`, outside churn; the top-level open is the core’s
+lazy one — `mizu_arrow_open_lazy`, then the pass wherever the O(1)
+`mizu_arrow_size_floor` already clears the gate, then
 `mizu_arrow_validate` — so a matched string column skips its O(rows)
 offsets walk, and a frame under the floor matches after the exact size):
 every live
@@ -327,15 +331,25 @@ Cross-cutting invariants (shared by channel and pool):
   serialized stream), `ARENA` (channel-only spill arena), `SHM_RAW` (a
   serialized stream in a spill region — the consumer copies out before
   its done signal, so surrender to the producer’s free list is
-  deterministic). The three serialize tiers carry the compact codec
-  (`src/codec.c`) ahead of R_Serialize: a self-describing framing (first
-  byte `MIZU_CODEC_MAGIC` where an R stream carries ‘B’, so readers
-  dispatch on it and the slot header is untouched) for NULL, symbols,
-  atomic vectors (attributes included), strings, list/vector trees,
-  calls, closures, S4 objects (slots ride the attribute pairs, the S4
-  bit a tag flag or the S4SXP node), and primitives as values (by name —
-  a resolve flag on the symbol framing, reverse-looked-up against base
-  on write) — R_Serialize’s per-call VECSXP(1099) ref hash table (and
+  deterministic). The serialized byte-stream reservation is likewise
+  core-owned (`mizu_stage_bytes`, vendored `stage_bytes.c`; the INLINE
+  stamp is the `mizu_ext.h` dual-form fast path): exact `n` on INLINE /
+  channel arena / SHM_RAW (INLINE aux 0, arena offset aux, SHM_RAW
+  exact-length aux), the pre-spill reap and ordinary SPILL retain, with
+  hdr/payload untouched on failure. The binding writes against exact
+  capacity and verifies the exact count; keeperless is applied only
+  after a complete self-contained INLINE write, REF-bearing pins stay
+  binding-side, and a short write or R longjmp publishes nothing,
+  leaving the checkout for the next operation’s rollback. The three
+  serialize tiers carry the compact codec (`src/codec.c`) ahead of
+  R_Serialize: a self-describing framing (first byte `MIZU_CODEC_MAGIC`
+  where an R stream carries ‘B’, so readers dispatch on it and the slot
+  header is untouched) for NULL, symbols, atomic vectors (attributes
+  included), strings, list/vector trees, calls, closures, S4 objects
+  (slots ride the attribute pairs, the S4 bit a tag flag or the S4SXP
+  node), and primitives as values (by name — a resolve flag on the
+  symbol framing, reverse-looked-up against base on write) —
+  R_Serialize’s per-call VECSXP(1099) ref hash table (and
   R_Unserialize’s read table) is the fixed cost it removes. The writer
   rejects ALTREP anywhere in the graph, so a codec stream carries no
   view identifier and pins no retain entry (`mizu_keeperless`, core-side
@@ -477,12 +491,19 @@ Cross-cutting invariants (shared by channel and pool):
   mismatch returning 0 so the plain size pass is the fallback), retiring
   the foreign size pass’s string walks. The same-language path keeps the
   capped probe plus the plain size pass — a recording probe would have
-  to walk fully, netting zero: it is already at its two-walk floor. The
-  string walks take one `STRING_PTR_RO` call per walk on R \>= 4.5 via
-  view.h’s `mizu_view_str_base`/`mizu_view_str_elt` (ALTREP keeps
-  STRING_ELT — a data-pointer request could materialize a view); the
-  residual R-vs-pymizu string-stage gap is libR’s call-based CHARSXP
-  accessors (LENGTH/R_CHAR), the public-API floor (dev/bench/notes.md,
+  to walk fully, netting zero: it is already at its two-walk floor.
+  Within that size pass, `mizu_view_layout_plan` records each attribute
+  blob’s encoded size and form in pre-order;
+  `mizu_view_layout_write_plan` consumes them in the same order and
+  release-checks per-blob and full consumption, so the write pays no
+  second attribute-size walk. Top-level, nested-task and
+  `mizu_view_create()` writes carry the matching plan; probe-only
+  callers pass NULL. The string walks take one `STRING_PTR_RO` call per
+  walk on R \>= 4.5 via view.h’s
+  `mizu_view_str_base`/`mizu_view_str_elt` (ALTREP keeps STRING_ELT — a
+  data-pointer request could materialize a view); the residual
+  R-vs-pymizu string-stage gap is libR’s call-based CHARSXP accessors
+  (LENGTH/R_CHAR), the public-API floor (dev/bench/notes.md,
   2026-10-04). Top-level pairlists stay on the serialize tiers (MIZL
   coerces LISTSXP to VECSXP; an S4 pairlist would lose the bit in the
   coercion). Lifetime is a cross-process refcount in the region header’s
