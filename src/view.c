@@ -2281,6 +2281,7 @@ struct mizu_view_write_ctx {
   SEXP x;
   SEXP cont;
   SEXP shm_ptr;
+  SEXP result;          /* set on success; protected by the caller */
   size_t total;
   mizu_view_layout_plan *plan;
   int wrapped;
@@ -2296,7 +2297,14 @@ static SEXP mizu_view_write_run(void *data) {
   if (mizu_test_view_mode() == MIZU_TEST_VIEW_FAIL_WRITE)
     Rf_error("mizu test: post-checkout unwind");
 #endif
-  return mizu_view_make_result(c->shm, &c->shm_ptr, &c->wrapped);
+  c->result = mizu_view_make_result(c->shm, &c->shm_ptr, &c->wrapped);
+  /* the result crosses in the ctx (the caller protects it on arrival —
+     nothing allocates in between), never the unwind channel or a container
+     slot: an R_UnwindProtect return value arrives shared (NAMED) and a
+     VECSXP slot references it (REFCNT). The view must leave NAMED 0 so a
+     first in-place write COWs in place rather than duplicating off the
+     class. */
+  return R_NilValue;
 }
 
 static void mizu_view_write_cleanup(void *data, Rboolean jump) {
@@ -2333,10 +2341,11 @@ SEXP mizu_view_create(SEXP x) {
 #endif
 
   SEXP cont = PROTECT(R_MakeUnwindCont());
-  struct mizu_view_write_ctx ctx = { shm, x, cont, R_NilValue, total, &plan, 0 };
-  SEXP result = R_UnwindProtect(mizu_view_write_run, &ctx,
-                                mizu_view_write_cleanup, &ctx, cont);
-  UNPROTECT(1);
+  struct mizu_view_write_ctx ctx = { shm, x, cont, R_NilValue, R_NilValue, total, &plan, 0 };
+  R_UnwindProtect(mizu_view_write_run, &ctx,
+                  mizu_view_write_cleanup, &ctx, cont);
+  SEXP result = PROTECT(ctx.result);
+  UNPROTECT(2);
   if (ctx.wrapped) R_ReleaseObject(ctx.shm_ptr);
   return result;
 }
