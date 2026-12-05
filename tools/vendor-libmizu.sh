@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="9a93fb61ab12bc4d58ca7294f1e1cb3cd635da08"  # libmizu: Harden concurrency and lifetime handling (#22)
+PIN="dfa9f947654c506e93f7d6d29ee4d6afbe027905"  # libmizu: Reduce Arrow and keeperless result overhead (#23)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

@@ -210,7 +210,7 @@ test_that("a nested ERR fallback stays within its boundary", {
   tryCatch(pool_end(p), error = function(e) NULL)
 })
 
-test_that("a publish reserve failure is infrastructure", {
+test_that("keeper reservation is deferred to retained results", {
   skip_if_no_test_hooks()
   p <- pool_pair()
   on.exit({
@@ -218,6 +218,11 @@ test_that("a publish reserve failure is infrastructure", {
     tryCatch(pool_end(p), error = function(e) NULL)
   })
   t <- mizu_submit(p[["ctrl"]], 42L)
+  .Call(mizu:::mizu_test_rk_fail, TRUE)
+  expect_identical(pool_step(p), 1L)
+  expect_identical(.Call(mizu:::mizu_test_rk_fail, FALSE), TRUE)
+  expect_identical(mizu_collect(t, timeout = 5), 42L)
+  t2 <- mizu_submit(p[["ctrl"]], numeric(100000))
   .Call(mizu:::mizu_test_rk_fail, TRUE)
   expect_error(pool_step(p))
   .Call(mizu:::mizu_test_rk_fail, FALSE)
