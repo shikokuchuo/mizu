@@ -350,12 +350,20 @@ test_that("arming a spin channel errors", {
   on.exit(channel_end(p))
   expect_error(mizu_recv_async(p[["host"]]), class = "mizu_error")
   expect_null(.Call(mizu:::mizu_chan_notify_peek, p[["host"]])[["mode"]])
+  expect_error(mizu_recv_batch_async(p[["host"]]), class = "mizu_error")
   expect_error(
-    mizu_recv_handler(p[["host"]], function(x) invisible()),
+    mizu_recv_handler(
+      p[["host"]],
+      function(x) invisible(),
+      batch = TRUE
+    ),
     "spin channel",
     class = "mizu_error"
   )
-  expect_null(.Call(mizu:::mizu_chan_notify_peek, p[["host"]])[["mode"]])
+  state <- .Call(mizu:::mizu_chan_notify_peek, p[["host"]])
+  expect_null(state[["mode"]])
+  expect_null(state[["fn"]])
+  expect_identical(state[["batch"]], FALSE)
 })
 
 test_that("edge trigger: N publishes while armed send exactly one signal", {
@@ -465,6 +473,16 @@ test_that("a notify record freed mid-registry leaves the list intact", {
   mizu_send(p3[["peer"]], 5L)
   expect_true(pump_until(function() length(got$xs) == 1L))
   expect_identical(got$xs[[1L]], 5L)
+})
+
+test_that("destroy releases an armed notify record idempotently", {
+  skip_if_no_promises()
+  p <- channel_pair()
+  on.exit(.Call(mizu:::mizu_channel_destroy, p[["peer"]]))
+  mizu_recv_handler(p[["host"]], function(x) invisible())
+  expect_null(.Call(mizu:::mizu_channel_destroy, p[["host"]]))
+  expect_null(.Call(mizu:::mizu_channel_destroy, p[["host"]]))
+  expect_no_error(later::run_now())
 })
 
 test_that("batch handler: a burst over the quantum splits with order and no loss", {
@@ -974,6 +992,7 @@ test_that("a timed-out collection releases its tasks for re-enrollment", {
 
 test_that("pre-announce enrollment validates every task before settling", {
   skip_if_no_test_hooks()
+  skip_if_no_promises()
   p <- pool_pair()
   on.exit(pool_end(p))
   ctrl <- p[["ctrl"]]
@@ -997,7 +1016,7 @@ test_that("pre-announce enrollment validates every task before settling", {
   expect_identical(enroll(list(t1), 0L), TRUE)
   expect_identical(.Call(mizu:::mizu_test_pool_notify_state, ctrl), 0L)
   expect_error(
-    enroll(list(t1, t2), 1L),
+    mizu_collect_any_async(list(t1, t2)),
     "collected or invalidated",
     class = "mizu_error"
   )
@@ -1005,7 +1024,7 @@ test_that("pre-announce enrollment validates every task before settling", {
   expect_identical(mizu_pool_dump(ctrl)[["tasks"]][["waiter"]], -1L)
   t3 <- mizu_submit(ctrl, 3L)
   expect_error(
-    enroll(list(t3, t2), 2L),
+    mizu_collect_all_async(list(t3, t2)),
     "collected or invalidated",
     class = "mizu_error"
   )

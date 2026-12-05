@@ -59,6 +59,29 @@ SEXP mizu_test_stage_bytes_fail(SEXP mode) {
   return Rf_ScalarInteger(old);
 }
 
+static int cancel_result_armed;
+
+void mizu_test_cancel_result_now(mizu_result_sink *sink) {
+  if (!cancel_result_armed) return;
+  cancel_result_armed = 0;
+  mizu_task task = mizu_task_make(sink->seq, sink->rs_index);
+  (void) mizu_pool_cancel(sink->p, &task);
+}
+
+SEXP mizu_test_cancel_result(SEXP on) {
+  if (TYPEOF(on) != LGLSXP || XLENGTH(on) != 1 || LOGICAL(on)[0] == NA_LOGICAL)
+    Rf_error("mizu test: expected one non-NA logical");
+  const int old = cancel_result_armed;
+  cancel_result_armed = LOGICAL(on)[0];
+  return Rf_ScalarLogical(old);
+}
+
+SEXP mizu_test_rk_fail(SEXP on) {
+  if (TYPEOF(on) != LGLSXP || XLENGTH(on) != 1 || LOGICAL(on)[0] == NA_LOGICAL)
+    Rf_error("mizu test: expected one non-NA logical");
+  return Rf_ScalarLogical(mizu_pool_rk_test_fail_set(LOGICAL(on)[0]));
+}
+
 void mizu_test_alloc_count_reset(void) {
   alloc_count = 0;
 #ifdef MIZU_DEBUG
@@ -140,30 +163,32 @@ void mizu_test_read_len_mutation(const mizu_slot_hdr *hdr) {
   ((mizu_slot_hdr *) (uintptr_t) hdr)->len = 0;
 }
 
+static int test_codec_read_task(const unsigned char *bytes, size_t len) {
+  mizu_codec_task_read task;
+  SEXP expr = mizu_codec_read_task(bytes, len, &task);
+  if (expr == NULL) return 0;
+  PROTECT(expr);
+  SEXP args = mizu_codec_read_task_args(&task);
+  if (args == NULL) {
+    UNPROTECT(1);
+    return 0;
+  }
+  PROTECT(args);
+  UNPROTECT(2);
+  return 1;
+}
+
 SEXP mizu_codec_read_task_call(SEXP bytes) {
   if (TYPEOF(bytes) != RAWSXP) Rf_error("mizu: expected a raw vector");
-  SEXP expr, args;
-  const int task = mizu_codec_read_task(RAW(bytes), (size_t) XLENGTH(bytes),
-                                        &expr, &args);
-  if (task) {
-    PROTECT(expr);
-    PROTECT(args);
-    UNPROTECT(2);
-  }
-  return Rf_ScalarLogical(task);
+  return Rf_ScalarLogical(
+    test_codec_read_task(RAW(bytes), (size_t) XLENGTH(bytes))
+  );
 }
 
 SEXP mizu_codec_read_task_alloc_call(SEXP bytes) {
   if (TYPEOF(bytes) != RAWSXP) Rf_error("mizu: expected a raw vector");
   mizu_test_alloc_count_reset();
-  SEXP expr, args;
-  const int task = mizu_codec_read_task(RAW(bytes), (size_t) XLENGTH(bytes),
-                                        &expr, &args);
-  if (task) {
-    PROTECT(expr);
-    PROTECT(args);
-    UNPROTECT(2);
-  }
+  const int task = test_codec_read_task(RAW(bytes), (size_t) XLENGTH(bytes));
   return Rf_ScalarReal(task ? (double) alloc_count : NA_REAL);
 }
 
@@ -265,6 +290,18 @@ SEXP mizu_test_layout_write(SEXP x, SEXP capacity, SEXP foreign) {
   if (mizu_view_layout_size_plan(x, fx, NULL, 0, &plan) == 0)
     Rf_error("mizu test: value has no shared-memory layout");
   return Rf_ScalarReal((double) mizu_view_layout_write_plan(
+    dst, test_view_capacity, x, fx, &plan));
+}
+
+SEXP mizu_test_layout_write_staged(SEXP x, SEXP capacity, SEXP foreign) {
+  unsigned char *dst = test_view_dest_reset(capacity);
+  const int fx = Rf_asLogical(foreign) == TRUE;
+  mizu_view_layout_plan plan;
+  if (mizu_view_layout_size_plan(x, fx, NULL, 0, &plan) == 0)
+    Rf_error("mizu test: value has no shared-memory layout");
+  memset(dst + MIZU_ZC_REFCOUNT_OFF, 0,
+         MIZU_HEADER_SIZE - MIZU_ZC_REFCOUNT_OFF);
+  return Rf_ScalarReal((double) mizu_view_layout_write_plan_staged(
     dst, test_view_capacity, x, fx, &plan));
 }
 

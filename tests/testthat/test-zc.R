@@ -7,6 +7,10 @@ chan_ledger <- function(ch) {
 }
 chan_fl <- function(ch) .Call(mizu:::mizu_channel_stat, ch)[["fl_entries"]]
 
+test_that("the region terminus probe rejects a plain vector", {
+  expect_identical(rc_of(runif(10L)), integer())
+})
+
 test_that("tier selection: big atomic vectors cross as views, others copy", {
   skip_on_cran() # a 2^27 compact sequence: 512 MiB if any path materializes it
   p <- channel_pair(arena_size = 0)
@@ -336,6 +340,20 @@ test_that("a REF-sent view is not retained across later stages (R-09)", {
   channel_end(p)
 })
 
+test_that("root-view reads arm exactly one counted loan", {
+  p <- channel_pair(arena_size = 0)
+  mizu_send(p[["host"]], runif(100000))
+  v <- mizu_recv(p[["peer"]], 5)
+  expect_identical(rc_of(v), c(2L, 0L))
+  mizu_send(p[["peer"]], v)
+  w <- mizu_recv(p[["host"]], 5)
+  expect_identical(rc_of(w), c(2L, 1L))
+  mizu_send(p[["host"]], w)
+  v2 <- mizu_recv(p[["peer"]], 5)
+  expect_identical(rc_of(v2), c(3L, 1L))
+  channel_end(p)
+})
+
 test_that("an unknown layout flags word rejects as corrupt, the ring flows on (R-16, R-21)", {
   hush_error_print()
   p <- channel_pair(arena_size = 0)
@@ -582,6 +600,33 @@ test_that("REF reads keep the validated identifier length", {
   expect_identical(as.numeric(z), x)
 })
 
+test_that("zc checkout clears recycled root and nested reserved bands", {
+  p <- foreign_pair(caps = 7L, arena_size = 0)
+  on.exit(channel_end(p))
+  x <- runif(100000L)
+  x[1L] <- NA_real_
+  mizu_send(p$host, list(list(x)))
+  first <- mizu_recv(p$peer, 5)
+  expect_identical(.Call(mizu:::mizu_zc_view_check, first), TRUE)
+  name <- .Call(mizu:::mizu_zc_view_name, first)
+  rm(first)
+  invisible(gc())
+
+  y <- runif(100000L)
+  mizu_send(p$host, list(list(y)))
+  second <- mizu_recv(p$peer, 5)
+  expect_identical(.Call(mizu:::mizu_zc_view_name, second), name)
+  expect_identical(rc_of(second), c(2L, 0L))
+  peek <- view_peek(second)
+  clean_validity <- c(raw(8L), as.raw(rep(0xff, 8L)))
+  expect_identical(peek(28L, 12L), raw(12L))
+  expect_identical(peek(40L, 16L), clean_validity)
+  expect_identical(peek(56L, 8L), raw(8L))
+  expect_identical(peek(128L + 28L, 12L), raw(12L))
+  expect_identical(peek(128L + 56L, 8L), raw(8L))
+  expect_identical(second[[1L]][[1L]], y)
+})
+
 test_that("serialize and layout writers enforce destination capacity", {
   skip_if_no_test_hooks()
   canary <- as.raw(rep(0xA5, 128L))
@@ -589,6 +634,22 @@ test_that("serialize and layout writers enforce destination capacity", {
     bytes <- .Call(mizu:::mizu_test_write_bytes, cap + 128L)
     expect_identical(bytes[seq_len(64L)], canary[seq_len(64L)])
     expect_identical(bytes[65:128 + cap], canary[65:128])
+  }
+  expect_staged_match <- function(value, used, foreign) {
+    expect_identical(
+      .Call(mizu:::mizu_test_layout_write, value, used, foreign),
+      used
+    )
+    want <- .Call(mizu:::mizu_test_write_bytes, as.integer(used) + 128L)
+    expect_identical(
+      .Call(mizu:::mizu_test_layout_write_staged, value, used, foreign),
+      used
+    )
+    expect_identical(
+      .Call(mizu:::mizu_test_write_bytes, as.integer(used) + 128L),
+      want
+    )
+    expect_canaries(as.integer(used))
   }
 
   x <- list(a = 1:10, b = "payload")
@@ -616,6 +677,7 @@ test_that("serialize and layout writers enforce destination capacity", {
       total
     )
     expect_canaries(as.integer(total))
+    expect_staged_match(value, total, FALSE)
     for (cap in c(total - 1, 0)) {
       expect_error(
         .Call(mizu:::mizu_test_layout_write, value, cap, FALSE),
@@ -640,6 +702,7 @@ test_that("serialize and layout writers enforce destination capacity", {
       used
     )
     expect_canaries(as.integer(used))
+    expect_staged_match(value, used, TRUE)
     for (cap in c(used - 1, 0)) {
       expect_error(
         .Call(mizu:::mizu_test_layout_write, value, cap, TRUE),
@@ -663,6 +726,7 @@ test_that("serialize and layout writers enforce destination capacity", {
     total
   )
   expect_canaries(as.integer(total))
+  expect_staged_match(planned, total, FALSE)
   expect_error(
     .Call(mizu:::mizu_test_layout_write, planned, total - 1, FALSE),
     "layout write exceeds destination capacity",

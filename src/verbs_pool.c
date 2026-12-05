@@ -56,6 +56,7 @@ static void pool_binding(mizu_r_handle *h, mizu_binding *b, int worker) {
   b->stage = mizu_r_stage_pool;
   b->read = mizu_r_read_pool;
   b->exec = worker ? mizu_r_exec_pool : NULL;
+  b->flags = worker ? MIZU_BINDING_EXEC_UNWIND : 0;
   b->check = mizu_r_check;
   b->drop = mizu_r_drop;
   b->sweep = mizu_r_sweep;
@@ -82,16 +83,12 @@ static SEXP pool_wrap(mizu_r_handle *h) {
   return xp;
 }
 
-static void mizu_pool_finalizer(SEXP xp) {
-  mizu_r_handle *h = (mizu_r_handle *) R_ExternalPtrAddr(xp);
-  if (h == NULL) return;
-  /* the fork guard the verbs carry: a forked child that finalizes a handle
-     (a quit() runs exit finalizers) must not destroy the parent's pool —
-     the destroy would broadcast shutdown and unlink its regions; abandon
-     releases only the child's own copies (mapping, heap) instead */
+static void pool_release(mizu_r_handle *h) {
   if (h->core != NULL) {
     /* the notify record's watch and state refs release ahead of the destroy */
     mizu_r_notify_teardown(h);
+    /* the fork guard the verbs carry: a forked child must not destroy the
+       parent's pool; abandon releases only its own mapping and heap */
     if (h->self_pid == mizu_self_pid()) {
       /* a controller destroy broadcasts shutdown (no wait); a participant
          releases its slot */
@@ -99,9 +96,15 @@ static void mizu_pool_finalizer(SEXP xp) {
     } else {
       mizu_pool_abandon((mizu_pool *) h->core);
     }
+    h->core = NULL;
   }
-  h->core = NULL;
-  if (mizu_curpool_xp == xp) mizu_curpool_xp = R_NilValue;
+  if (mizu_curpool_xp == h->xp) mizu_curpool_xp = R_NilValue;
+}
+
+static void mizu_pool_finalizer(SEXP xp) {
+  mizu_r_handle *h = (mizu_r_handle *) R_ExternalPtrAddr(xp);
+  if (h == NULL) return;
+  pool_release(h);
   free(h);
   R_ClearExternalPtr(xp);
 }
@@ -292,9 +295,7 @@ SEXP mizu_pool_destroy_call(SEXP xp) {
   mizu_r_handle *h = pool_get(xp);
   if (h->role != MIZU_ROLE_CONTROLLER)
     Rf_error("mizu: only the controller can destroy a pool");
-  mizu_r_notify_teardown(h);
-  mizu_pool_destroy((mizu_pool *) h->core);
-  h->core = NULL;
+  pool_release(h);
   return R_NilValue;
 }
 
@@ -679,7 +680,7 @@ NORET static void pool_batch_raise(pool_batch_s *b, SEXP cond) {
     SET_VECTOR_ELT(accepted, (R_xlen_t) i, mizu_task_wrap(b->xp, &b->ts[i]));
   cond = PROTECT(mizu_cond_set_field(cond, "accepted", accepted));
   b->wrapped = 1;
-  if (!b->finished) mizu_pool_submit_wake(b->p, b->done);
+  if (!b->finished) mizu_pool_submit_batch_abandon_wake(b->p, b->done);
   mizu_cond_signal(cond);
   UNPROTECT(3);                    /* unreachable: mizu_cond_signal is NORET */
 }
@@ -763,8 +764,6 @@ SEXP mizu_pool_step_call(SEXP xp, SEXP timeout) {
   if (TYPEOF(VECTOR_ELT(h->prot, 0)) != ENVSXP)
     Rf_error("mizu: no evaluator registered on this worker handle");
   mizu_pool *p = (mizu_pool *) h->core;
-  /* the core heals the eval mark at step entry; the binding's copy follows */
-  h->eval_marked = 0;
   int rc = mizu_pool_step(p, mizu_timeout_ms(mizu_r_timeout_arg(timeout)));
   if (rc == MIZU_STEP_SHUTDOWN && mizu_pool_errcat(p) != MIZU_ERRCAT_NONE)
     pool_raise(p);   /* an exec infrastructure failure, not a real shutdown */
@@ -777,7 +776,6 @@ SEXP mizu_pool_run(SEXP xp, SEXP timeout) {
     Rf_error("mizu: no evaluator registered on this worker handle");
   (void) timeout;
   mizu_pool *p = (mizu_pool *) h->core;
-  h->eval_marked = 0;
   mizu_worker_exit ex = mizu_pool_worker_run(p);
   switch (ex) {
   case MIZU_EXIT_SHUTDOWN:
@@ -791,7 +789,7 @@ SEXP mizu_pool_run(SEXP xp, SEXP timeout) {
 
 /* worker_main's dispatch on what the run produced: an exit code (INTSXP)
    passes through; a caught condition is this task's ERR result when the
-   eval marker says a task eval was in flight (mizu_pool_unwind_sink mints
+   execution recovery marker is active (mizu_pool_exec_recovery_sink mints
    its sink), else infrastructure failure (1) taking the worker down. */
 SEXP mizu_pool_run_outcome(SEXP xp, SEXP cond) {
   mizu_r_handle *h = pool_get_worker(xp);
@@ -801,15 +799,14 @@ SEXP mizu_pool_run_outcome(SEXP xp, SEXP cond) {
      current-pool binding reads NULL (a stepped task re-sets it) */
   mizu_curpool_xp = R_NilValue;
   mizu_result_sink sink;
-  if (!mizu_pool_unwind_sink((mizu_pool *) h->core, &sink))
+  if (!mizu_pool_exec_recovery_sink((mizu_pool *) h->core, &sink))
     return Rf_ScalarInteger(1);
-  h->eval_marked = 0;   /* the unwind sink consumed the mark */
   /* the outcome sequence on the unwind path: the flatten emits no
      refs; the argument loans ride the views' ordinary release records */
   mizu_zc_ref_reset();
-  mizu_r_publish_err(&sink, cond, mizu_curpool_ident);
+  const int rc = mizu_r_publish_err(&sink, cond, mizu_curpool_ident);
   mizu_zc_ref_reset();
-  return Rf_ScalarInteger(0);
+  return Rf_ScalarInteger(rc < 0 ? 1 : 0);
 }
 
 /* Test-only: claim up to n injection entries onto this worker's own deque. */

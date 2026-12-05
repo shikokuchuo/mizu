@@ -11,7 +11,7 @@ PKG_CFLAGS = $(MIZU_DEBUG_$(MIZU_DEBUG)_CFLAGS) \
 # serialize.o) plus the vendored libmizu core (the transport + region layer).
 # Vendored files come from tools/vendor-libmizu.sh — never edited in place.
 OBJECTS = arrow.o bounded.o codec.o condition.o entity.o init.o interop.o liveness.o map.o \
-          notify_r.o payload.o preamble.o rng.o serialize.o stage_r.o verbs.o \
+          notify_bridge.o notify_r.o payload.o preamble.o rng.o serialize.o stage_r.o verbs.o \
           verbs_channel.o verbs_pool.o view.o wrap.o zc.o \
           vendor/libmizu/api.o vendor/libmizu/arrow.o \
           vendor/libmizu/channel.o \
@@ -32,7 +32,7 @@ all: $(SHLIB)
 
 # R's makefiles track no header dependencies: without this, editing a header
 # recompiles nothing and one mizu.so links objects built from two headers.
-$(OBJECTS): mizu.h mizu_assert.h arrow.h view.h vendor/libmizu/mizu.h \
+$(OBJECTS): mizu.h mizu_assert.h arrow.h view.h notify_bridge.h vendor/libmizu/mizu.h \
             vendor/libmizu/mizu_ext.h vendor/libmizu/mizu_attr.h \
             vendor/libmizu/internal.h
 

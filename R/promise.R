@@ -82,6 +82,14 @@ chan_disarm <- function(state) {
   invisible()
 }
 
+chan_arm_as <- function(state, mode, fn = NULL, batch = FALSE) {
+  avail <- .Call(mizu_chan_notify_arm, state[["ch"]], state)
+  state[["mode"]] <- mode
+  state[["fn"]] <- fn
+  state[["batch"]] <- isTRUE(batch)
+  avail
+}
+
 chan_fifo_push <- function(state, w) {
   w[["next"]] <- NULL
   if (is.null(state[["fifo_head"]])) {
@@ -401,10 +409,9 @@ mizu_recv_async <- function(ch, timeout = Inf) {
   # raised inside the action into a rejection, but arming failures (a spin
   # channel, a dead peer) are call-site errors. A signal landing between
   # here and the registration below schedules a drain that runs after the
-  # action (FIFO), so nothing is missed. The mode is set only once the
-  # arm stands: a failed arm leaves no consumer behind.
-  avail <- .Call(mizu_chan_notify_arm, ch, state)
-  state[["mode"]] <- "promise"
+  # action (FIFO), so nothing is missed. The consumer fields are set only
+  # once the arm stands: a failed arm leaves no consumer behind.
+  avail <- chan_arm_as(state, "promise")
   promises::promise(function(resolve, reject) {
     w <- new.env(parent = emptyenv())
     w[["resolve"]] <- resolve
@@ -442,8 +449,7 @@ mizu_recv_batch_async <- function(ch, n = 256L, timeout = Inf) {
       call. = FALSE
     )
   }
-  avail <- .Call(mizu_chan_notify_arm, ch, state)
-  state[["mode"]] <- "promise"
+  avail <- chan_arm_as(state, "promise")
   promises::promise(function(resolve, reject) {
     w <- new.env(parent = emptyenv())
     w[["resolve"]] <- resolve
@@ -487,10 +493,7 @@ mizu_recv_handler <- function(ch, fn, batch = FALSE) {
       call. = FALSE
     )
   }
-  avail <- .Call(mizu_chan_notify_arm, ch, state)
-  state[["mode"]] <- "handler"
-  state[["fn"]] <- fn
-  state[["batch"]] <- isTRUE(batch)
+  avail <- chan_arm_as(state, "handler", fn, batch)
   if (avail) {
     chan_drain(state)
   }
@@ -568,6 +571,40 @@ pool_enroll <- function(state, w, tasks, wrap = NULL) {
     waiter_mode[[w[["kind"]]]],
     wrap
   )
+}
+
+enrolled_promise <- function(
+  state,
+  w,
+  tasks,
+  wrap = NULL,
+  timeout = Inf,
+  pending = NULL,
+  promised = NULL
+) {
+  pool <- state[["pool"]]
+  ready <- pool_enroll(state, w, tasks, wrap)
+  if (!is.null(promised)) {
+    promised[["promised"]] <- TRUE
+  }
+  promises::promise(function(resolve, reject) {
+    w[["resolve"]] <- resolve
+    w[["reject"]] <- reject
+    if (ready) {
+      settle_waiter(w)
+    } else if (!is.null(pending)) {
+      pending()
+    } else if (is.finite(timeout)) {
+      w[["timer"]] <- later::later(
+        function() {
+          if (.Call(mizu_pool_notify_remove, pool, w)) {
+            reject(cond_timeout())
+          }
+        },
+        timeout
+      )
+    }
+  })
 }
 
 # Resolve or reject a settled waiter (unlinked by the scan, its announces
@@ -737,25 +774,7 @@ mizu_collect_all_async <- function(tasks, timeout = Inf) {
   w <- new.env(parent = emptyenv())
   w[["kind"]] <- "all"
   w[["tasks"]] <- tasks
-  ready <- pool_enroll(state, w, tasks)
-  promises::promise(function(resolve, reject) {
-    w[["resolve"]] <- resolve
-    w[["reject"]] <- reject
-    if (ready) {
-      settle_waiter(w)
-    } else if (is.finite(timeout)) {
-      # the removal withdraws the announces: the tasks return to
-      # blocking-collectible; FALSE means the drain settled it first
-      w[["timer"]] <- later::later(
-        function() {
-          if (.Call(mizu_pool_notify_remove, pool, w)) {
-            reject(cond_timeout())
-          }
-        },
-        timeout
-      )
-    }
-  })
+  enrolled_promise(state, w, tasks, timeout = timeout)
 }
 
 #' @rdname mizu_collect_all_async
@@ -771,23 +790,7 @@ mizu_collect_any_async <- function(tasks, timeout = Inf) {
   w <- new.env(parent = emptyenv())
   w[["kind"]] <- "any"
   w[["tasks"]] <- tasks
-  ready <- pool_enroll(state, w, tasks)
-  promises::promise(function(resolve, reject) {
-    w[["resolve"]] <- resolve
-    w[["reject"]] <- reject
-    if (ready) {
-      settle_waiter(w)
-    } else if (is.finite(timeout)) {
-      w[["timer"]] <- later::later(
-        function() {
-          if (.Call(mizu_pool_notify_remove, pool, w)) {
-            reject(cond_timeout())
-          }
-        },
-        timeout
-      )
-    }
-  })
+  enrolled_promise(state, w, tasks, timeout = timeout)
 }
 
 #' @rdname mizu_collect_all_async
@@ -810,23 +813,7 @@ mizu_collect_async <- function(task, timeout = Inf) {
   w <- new.env(parent = emptyenv())
   w[["kind"]] <- "task"
   w[["tasks"]] <- list(task)
-  ready <- pool_enroll(state, w, w[["tasks"]])
-  promise <- promises::promise(function(resolve, reject) {
-    w[["resolve"]] <- resolve
-    w[["reject"]] <- reject
-    if (ready) {
-      settle_waiter(w)
-    } else if (is.finite(timeout)) {
-      w[["timer"]] <- later::later(
-        function() {
-          if (.Call(mizu_pool_notify_remove, pool, w)) {
-            reject(cond_timeout())
-          }
-        },
-        timeout
-      )
-    }
-  })
+  promise <- enrolled_promise(state, w, w[["tasks"]], timeout = timeout)
   w[["promise"]] <- promise
   promise
 }
@@ -903,17 +890,14 @@ as.promise.mizu_map <- function(x) {
   # the enroll runs ahead of setting promised: a failed enroll (a stopped
   # pool, a conflicting runner) is a call-site error and must leave the
   # handle blocking-collectible
-  ready <- pool_enroll(state, w, st[["handles"]], st[["wrap"]])
-  x[["promised"]] <- TRUE
-  promise <- promises::promise(function(resolve, reject) {
-    w[["resolve"]] <- resolve
-    w[["reject"]] <- reject
-    if (ready) {
-      settle_waiter(w)
-    } else {
-      arm_watchdog()
-    }
-  })
+  promise <- enrolled_promise(
+    state,
+    w,
+    st[["handles"]],
+    st[["wrap"]],
+    pending = arm_watchdog,
+    promised = x
+  )
   w[["promise"]] <- promise
   x[["promise"]] <- promise
   promise

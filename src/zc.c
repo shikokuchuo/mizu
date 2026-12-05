@@ -215,6 +215,11 @@ static void mizu_zc_rel_arm(mizu_zc_rel *rel, const mizu_shm *shm) {
   rel->armed = 1;
 }
 
+static inline void mizu_zc_rel_ref(mizu_zc_rel *rel, mizu_shm *shm) {
+  mizu_zc_ref(shm);
+  mizu_zc_rel_arm(rel, shm);
+}
+
 static void mizu_zc_gc_run(void *data) {
   (void) data;
   Rf_eval(mizu_priv(MIZU_PRIV_GC_MINOR), R_BaseEnv);
@@ -704,11 +709,12 @@ int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps) {
 void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                    size_t total, mizu_handle *h, void *ctx, int foreign,
                    mizu_view_layout_plan *plan) {
-  mizu_shm *shm = mizu_spill_get_raise(h, (size_t) total);
+  mizu_shm *shm = mizu_spill_get_zc_raise(h, (size_t) total);
   size_t used = plan != NULL ?
-    mizu_view_layout_write_plan((unsigned char *) shm->addr, total, x, foreign,
-                                plan) :
-    mizu_view_layout_write((unsigned char *) shm->addr, total, x, foreign);
+    mizu_view_layout_write_plan_staged((unsigned char *) shm->addr, total, x,
+                                       foreign, plan) :
+    mizu_view_layout_write_staged((unsigned char *) shm->addr, total, x,
+                                  foreign);
   if (used > total || ((!foreign || TYPEOF(x) == STRSXP) && used != total))
     Rf_error("mizu: layout write disagrees with its size pass");
   /* the aux code must match the layout's root sexptype: class-only
@@ -929,8 +935,7 @@ SEXP mizu_zc_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
   PROTECT(name_xp);
   SEXP rel_xp = PROTECT(R_ExternalPtrProtected(name_xp));
   SEXP view = PROTECT(mizu_zc_wrap0(shm, name_xp, rel_xp, hdr->aux));
-  mizu_zc_ref(shm);
-  mizu_zc_rel_arm((mizu_zc_rel *) R_ExternalPtrAddr(rel_xp), shm);
+  mizu_zc_rel_ref((mizu_zc_rel *) R_ExternalPtrAddr(rel_xp), shm);
   UNPROTECT(3);
   return view;
 }
@@ -941,6 +946,7 @@ SEXP mizu_zc_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
    terminus and read its mizu_shm (mizu's name_xp and the view layer's
    wraps both terminate there). R_NilValue for anything else. */
 static SEXP mizu_view_terminus(SEXP x) {
+  if (!mizu_view_check(x)) return R_NilValue;
   SEXP hop = R_ExternalPtrProtected(R_altrep_data1(x));
   while (TYPEOF(hop) == EXTPTRSXP) {
     if (R_ExternalPtrTag(hop) == mizu_shm_tag_sym) return hop;
@@ -967,29 +973,45 @@ void mizu_zc_ref_mark(SEXP x) {
                            memory_order_acq_rel);
 }
 
-int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
-                     uint32_t inline_max, SEXP x) {
-  if (!mizu_view_check(x)) return 0;
+/* The checked REF identifier, R_NilValue when the view must cross by value.
+   Fresh identifiers leave UNPROTECTED; the caller protects before any
+   allocation. The foreign filter stays ahead of the REFHELD mark. */
+SEXP mizu_zc_ref_id(SEXP x, uint32_t max_len, int foreign, uint32_t caps) {
+  if (!mizu_view_check(x)) return R_NilValue;
   /* data2 set on a vector or string view means COW-materialized: the
      release already fired (the region may be recycled) and the private
      copy may hold mutations — such a view must cross by value. A list
      view's data2 is only the element cache: reads never detach it (the
      release fires at the finalizer), so list views REF at any time. */
-  if (TYPEOF(x) != VECSXP && R_altrep_data2(x) != R_NilValue) return 0;
+  if (TYPEOF(x) != VECSXP && R_altrep_data2(x) != R_NilValue)
+    return R_NilValue;
   SEXP id = PROTECT(mizu_view_shm_name(x));
+  if (id == R_NilValue) {
+    UNPROTECT(1);
+    return R_NilValue;
+  }
+  const size_t len = strlen(CHAR(STRING_ELT(id, 0)));
+  /* a locally re-attributed view crosses by value: the REF resolves the
+     region's attributes and would silently drop the local edit */
+  if (len == 0 || len > (size_t) max_len ||
+      !mizu_view_attrs_match(x, id) ||
+      (foreign && !mizu_zc_ref_foreign_ok(x, caps))) {
+    UNPROTECT(1);
+    return R_NilValue;
+  }
+  UNPROTECT(1);
+  return id;
+}
+
+int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
+                     uint32_t inline_max, SEXP x) {
+  SEXP id = PROTECT(mizu_zc_ref_id(x, inline_max, 0, 0));
   if (id == R_NilValue) {
     UNPROTECT(1);
     return 0;
   }
   const char *s = CHAR(STRING_ELT(id, 0));
-  size_t len = strlen(s);
-  /* a locally re-attributed view crosses by value: the REF resolves the
-     region's attributes and would silently drop the local edit */
-  if (len == 0 || len > (size_t) inline_max ||
-      !mizu_view_attrs_match(x, id)) {
-    UNPROTECT(1);
-    return 0;
-  }
+  const size_t len = strlen(s);
   hdr->kind = MIZU_KIND_REF;
   hdr->len = (uint32_t) len;
   hdr->aux = 0;
@@ -1018,8 +1040,7 @@ SEXP mizu_zc_ref_read(const unsigned char *payload, uint32_t len,
   SEXP view;
   if (path_len == 0) {
     view = PROTECT(mizu_zc_wrap0(shm, name_xp, rel_xp, 0));
-    mizu_zc_ref(shm);
-    mizu_zc_rel_arm((mizu_zc_rel *) R_ExternalPtrAddr(rel_xp), shm);
+    mizu_zc_rel_ref((mizu_zc_rel *) R_ExternalPtrAddr(rel_xp), shm);
   } else {
     view = PROTECT(mizu_view_walk_path((unsigned char *) shm->addr,
                                   (int64_t) shm->size, path, path_len,
@@ -1031,8 +1052,7 @@ SEXP mizu_zc_ref_read(const unsigned char *payload, uint32_t len,
       if (o != NULL && o->release == NULL) {
         o->release = mizu_zc_rel_fire;
         o->release_arg = (void *) rel_xp;
-        mizu_zc_ref(shm);
-        mizu_zc_rel_arm((mizu_zc_rel *) R_ExternalPtrAddr(rel_xp), shm);
+        mizu_zc_rel_ref((mizu_zc_rel *) R_ExternalPtrAddr(rel_xp), shm);
         if (TYPEOF(view) == VECSXP) {
           mizu_view_list *lv =
             (mizu_view_list *) R_ExternalPtrAddr(R_altrep_data1(view));
@@ -1176,8 +1196,7 @@ static void mizu_zc_wire_resolve(SEXP view, mizu_shm *shm) {
   rel->loans_cap = 0;
   o->release = mizu_zc_wire_rel;
   o->release_arg = rel;
-  mizu_zc_ref(shm);
-  mizu_zc_rel_arm(rel, shm);
+  mizu_zc_rel_ref(rel, shm);
   if (TYPEOF(view) == VECSXP) {
     mizu_view_list *lv =
       (mizu_view_list *) R_ExternalPtrAddr(R_altrep_data1(view));
@@ -1195,9 +1214,6 @@ SEXP mizu_zc_view_check_call(SEXP x) {
    else. Reads through the view's own chain (the refcount word is page 0,
    mapped at least RO on every holder). */
 SEXP mizu_zc_refcount_call(SEXP x) {
-  /* the chain walk reads ALTREP slots: gate on view identity first —
-     on a plain vector data1 aliases the length field */
-  if (!mizu_view_check(x)) return Rf_allocVector(INTSXP, 0);
   SEXP terminus = mizu_view_terminus(x);
   mizu_shm *shm = terminus == R_NilValue ? NULL :
     (mizu_shm *) R_ExternalPtrAddr(terminus);

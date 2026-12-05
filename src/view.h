@@ -166,6 +166,8 @@ static inline int mizu_view_flags_known(const unsigned char *base) {
 
 // view.c ----------------------------------------------------------------------
 
+const void *mizu_view_data_ro(SEXP x);
+
 /* mori-vendor: strip begin altrep-fini-comment */
 /* The embedder roots a fresh NIL-filled VECSXP(MIZU_VIEW_CACHE_MAX) for the
    session and hands it over; the layer borrows it (no preserve). fini
@@ -273,6 +275,13 @@ size_t mizu_view_layout_size_plan(SEXP x, int foreign, const size_t *sums,
 size_t mizu_view_layout_write_plan(unsigned char *base, size_t capacity,
                                    SEXP x, int foreign,
                                    mizu_view_layout_plan *plan);
+/* mori-vendor: strip begin staged-layout-writers */
+size_t mizu_view_layout_write_staged(unsigned char *base, size_t capacity,
+                                     SEXP x, int foreign);
+size_t mizu_view_layout_write_plan_staged(unsigned char *base, size_t capacity,
+                                          SEXP x, int foreign,
+                                          mizu_view_layout_plan *plan);
+/* mori-vendor: strip end staged-layout-writers */
 
 /* View introspection: C-level is_shared, the identifier formatter, the
    identifier parser, and a path walk over an already-open region (keeper

@@ -14,6 +14,12 @@ python3 "$root/tools/test_vendor_libmizu.py"
 tar --exclude=.git --exclude=.posit --exclude='*.o' --exclude='*.so' \
   --exclude='*.dll' -C "$root" -cf - . | tar -C "$work/source" -xf -
 
+if grep -nE '(Rinternals|Rdefines|Rversion)\.h|R_ext/|\bSEXP\b|\bRf_[[:alnum:]_]+|\bR_[[:alnum:]_]+' \
+    "$work/source/src/notify_bridge.c" "$work/source/src/notify_bridge.h"; then
+  echo 'notify bridge contains R API dependencies' >&2
+  exit 1
+fi
+
 MIZU_DEBUG=1 MIZU_TEST_HOOKS=1 R CMD INSTALL --preclean --clean \
   --library="$work/lib-hooks" "$work/source"
 export R_LIBS="$work/lib-hooks${R_LIBS:+:$R_LIBS}"

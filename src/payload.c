@@ -141,6 +141,13 @@ mizu_shm *mizu_spill_get_raise(mizu_handle *h, size_t n) {
   return shm;
 }
 
+mizu_shm *mizu_spill_get_zc_raise(mizu_handle *h, size_t n) {
+  mizu_shm *shm;
+  if (mizu_stage_spill_get_zc(h, n, &shm) != MIZU_OK)
+    payload_reservation_raise(n);
+  return shm;
+}
+
 static unsigned char *payload_reserve(mizu_slot_hdr *hdr,
                                       unsigned char *payload,
                                       uint32_t inline_max, size_t n,

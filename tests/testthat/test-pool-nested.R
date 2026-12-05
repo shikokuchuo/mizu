@@ -163,6 +163,162 @@ test_that("a task error after nested activity publishes to its own slot", {
   pool_end(p)
 })
 
+test_that("nested result publication stays inside its task boundary", {
+  skip_if_no_test_hooks()
+  p <- pool_pair()
+  on.exit({
+    .Call(mizu:::mizu_test_stage_bytes_fail, 0L)
+    pool_end(p)
+  })
+  value <- list(structure(quote(a + b), pad = strrep("x", 2048)))
+  t <- mizu_submit(
+    p[["ctrl"]],
+    {
+      s <- mizu_submit(mizu_current_pool(), identity(value), value = value)
+      .Call(mizu:::mizu_test_stage_bytes_fail, 1L)
+      tryCatch(mizu_collect(s, timeout = 5), error = conditionMessage)
+    },
+    value = value
+  )
+  expect_identical(pool_step(p), 1L)
+  result <- mizu_collect(t, timeout = 5)
+  expect_match(result, "cannot create payload region", fixed = TRUE)
+  expect_identical(
+    unname(mizu_pool_info(p[["ctrl"]])[["tasks"]]),
+    rep(0L, 7L)
+  )
+  .Call(mizu:::mizu_test_stage_bytes_fail, 0L)
+  t2 <- mizu_submit(p[["ctrl"]], 42L)
+  pool_step(p)
+  expect_identical(mizu_collect(t2, timeout = 5), 42L)
+})
+
+test_that("a nested ERR fallback stays within its boundary", {
+  skip_if_no_test_hooks()
+  p <- pool_pair(slot_size = 128L)
+  on.exit({
+    .Call(mizu:::mizu_test_stage_bytes_fail, 0L)
+    tryCatch(pool_end(p), error = function(e) NULL)
+  })
+  t <- mizu_submit(p[["ctrl"]], {
+    s <- mizu_submit(mizu_current_pool(), stop("inner boom"))
+    .Call(mizu:::mizu_test_stage_bytes_fail, 1L)
+    mizu_collect(s, timeout = 5)
+  })
+  expect_error(pool_step(p))
+  .Call(mizu:::mizu_test_stage_bytes_fail, 0L)
+  tryCatch(pool_end(p), error = function(e) NULL)
+})
+
+test_that("a publish reserve failure is infrastructure", {
+  skip_if_no_test_hooks()
+  p <- pool_pair()
+  on.exit({
+    .Call(mizu:::mizu_test_rk_fail, FALSE)
+    tryCatch(pool_end(p), error = function(e) NULL)
+  })
+  t <- mizu_submit(p[["ctrl"]], 42L)
+  .Call(mizu:::mizu_test_rk_fail, TRUE)
+  expect_error(pool_step(p))
+  .Call(mizu:::mizu_test_rk_fail, FALSE)
+  tryCatch(pool_end(p), error = function(e) NULL)
+})
+
+test_that("a nested ERR reserve failure is infrastructure", {
+  skip_if_no_test_hooks()
+  p <- pool_pair(slot_size = 128L)
+  on.exit({
+    .Call(mizu:::mizu_test_rk_fail, FALSE)
+    tryCatch(pool_end(p), error = function(e) NULL)
+  })
+  t <- mizu_submit(p[["ctrl"]], {
+    s <- mizu_submit(mizu_current_pool(), stop("inner boom"))
+    .Call(mizu:::mizu_test_rk_fail, TRUE)
+    mizu_collect(s, timeout = 5)
+  })
+  expect_error(pool_step(p))
+  .Call(mizu:::mizu_test_rk_fail, FALSE)
+  tryCatch(pool_end(p), error = function(e) NULL)
+})
+
+test_that("a post-publish nested trace error is infrastructure", {
+  p <- pool_pair()
+  mizu_pool_trace(p[["wk"]], function(event, id) {
+    if (event == "done") stop("hook boom")
+  })
+  t <- mizu_submit(p[["ctrl"]], {
+    s <- mizu_submit(mizu_current_pool(), 42L)
+    mizu_collect(s, timeout = 5)
+  })
+  expect_error(pool_step(p))
+  mizu_pool_trace(p[["wk"]], NULL)
+  pool_end(p)
+})
+
+test_that("a contained foreign result failure clears the result policy", {
+  skip_if_no_test_hooks()
+  p <- pool_pair()
+  on.exit({
+    .Call(mizu:::mizu_test_stage_bytes_fail, 0L)
+    pool_end(p)
+  })
+  spec <- mizu_call("base::identity", as.list(seq_len(100L)))
+  t <- mizu_submit(
+    p[["ctrl"]],
+    {
+      s <- .Call(
+        mizu:::mizu_pool_submit_spec,
+        mizu_current_pool(),
+        spec,
+        Inf,
+        c(3L, 0L)
+      )
+      .Call(mizu:::mizu_test_stage_bytes_fail, 1L)
+      tryCatch(mizu_collect(s, timeout = 5), error = function(e) quote(a + b))
+    },
+    spec = spec
+  )
+  expect_identical(pool_step(p), 1L)
+  expect_identical(mizu_collect(t, timeout = 5), quote(a + b))
+  .Call(mizu:::mizu_test_stage_bytes_fail, 0L)
+  t2 <- mizu_submit(p[["ctrl"]], 42L)
+  pool_step(p)
+  expect_identical(mizu_collect(t2, timeout = 5), 42L)
+})
+
+test_that("a cancelled nested error consumes its claim", {
+  skip_if_no_test_hooks()
+  p <- pool_pair()
+  on.exit({
+    .Call(mizu:::mizu_test_stage_bytes_fail, 0L)
+    .Call(mizu:::mizu_test_cancel_result, FALSE)
+    pool_end(p)
+  })
+  value <- list(structure(quote(a + b), pad = strrep("x", 2048)))
+  t <- mizu_submit(
+    p[["ctrl"]],
+    {
+      s <- mizu_submit(mizu_current_pool(), identity(value), value = value)
+      .Call(mizu:::mizu_test_cancel_result, TRUE)
+      .Call(mizu:::mizu_test_stage_bytes_fail, 1L)
+      tryCatch(mizu_collect(s, timeout = 5), error = conditionMessage)
+    },
+    value = value
+  )
+  expect_identical(pool_step(p), 1L)
+  result <- mizu_collect(t, timeout = 5)
+  expect_match(result, "cancelled|already collected", perl = TRUE)
+  expect_identical(
+    unname(mizu_pool_info(p[["ctrl"]])[["tasks"]]),
+    rep(0L, 7L)
+  )
+  .Call(mizu:::mizu_test_stage_bytes_fail, 0L)
+  .Call(mizu:::mizu_test_cancel_result, FALSE)
+  t2 <- mizu_submit(p[["ctrl"]], 42L)
+  pool_step(p)
+  expect_identical(mizu_collect(t2, timeout = 5), 42L)
+})
+
 test_that("classed conditions survive help-mode containment", {
   p <- pool_pair()
   cond <- structure(

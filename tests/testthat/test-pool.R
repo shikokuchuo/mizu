@@ -123,6 +123,13 @@ test_that("mizu_pool_attach validates the token", {
   expect_error(mizu_pool_attach(NA_character_), "must be a character string")
 })
 
+test_that("pool destroy is finalizer-safe", {
+  ctrl <- .Call(mizu:::mizu_pool_create, 1L, 8L, 64L, 64L, 64L, 512L)
+  expect_null(.Call(mizu:::mizu_pool_destroy, ctrl))
+  rm(ctrl)
+  expect_no_error(invisible(gc()))
+})
+
 test_that("mizu_pool_dump remaps the worker language", {
   ctrl <- .Call(mizu:::mizu_pool_create, 1L, 8L, 64L, 64L, 64L, 512L)
   expect_identical(mizu_pool_dump(ctrl)[["language"]], "none")

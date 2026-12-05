@@ -457,6 +457,14 @@ test_that("destroying the host first releases the region name", {
   .Call(mizu:::mizu_channel_destroy, p[["peer"]])
 })
 
+test_that("channel destroy is idempotent and finalizer-safe", {
+  host <- .Call(mizu:::mizu_channel_create, quote(NULL), 64L, 256L, 0L, FALSE)
+  .Call(mizu:::mizu_channel_destroy, host)
+  expect_null(.Call(mizu:::mizu_channel_destroy, host))
+  rm(host)
+  expect_no_error(invisible(gc()))
+})
+
 test_that("create resolves the default temp dir without TMPDIR", {
   skip_on_cran() # unsets TMPDIR process-wide; the fallback is outside tempdir()
   old <- Sys.getenv("TMPDIR", unset = NA)

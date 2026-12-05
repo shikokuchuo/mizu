@@ -323,7 +323,7 @@ channel_pair <- function(
     ident
   )
   peer <- att[[1L]]
-  .Call(mizu:::mizu_channel_ready_set, peer)
+  .Call(mizu:::mizu_channel_ready_set, peer, NULL)
   if (!.Call(mizu:::mizu_channel_ready_wait, host, 10)) {
     stop("channel peer not ready")
   }

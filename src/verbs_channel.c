@@ -91,25 +91,28 @@ static SEXP chan_wrap(mizu_r_handle *h) {
   return xp;
 }
 
-static void mizu_chan_finalizer(SEXP xp) {
-  mizu_r_handle *h = (mizu_r_handle *) R_ExternalPtrAddr(xp);
-  if (h == NULL) return;
+static void chan_release(mizu_r_handle *h) {
+  if (h->core == NULL) return;
+  /* the notify record's watch and state refs release ahead of the destroy */
+  mizu_r_notify_teardown(h);
   /* the fork guard the verbs carry: a forked child that finalizes a handle
      (a quit() runs exit finalizers) must not destroy the parent's channel —
      the destroy would set its close bit and unlink its regions; abandon
      releases only the child's own copies (mapping, heap) instead */
-  if (h->core != NULL) {
-    /* the notify record's watch and state refs release ahead of the destroy */
-    mizu_r_notify_teardown(h);
-    if (h->self_pid == mizu_self_pid()) {
-      /* destroy signals close and runs the non-blocking rendezvous check —
-         unlink only on the peer's bit or its confirmed death */
-      mizu_channel_destroy((mizu_channel *) h->core);
-    } else {
-      mizu_channel_abandon((mizu_channel *) h->core);
-    }
+  if (h->self_pid == mizu_self_pid()) {
+    /* destroy signals close and runs the non-blocking rendezvous check —
+       unlink only on the peer's bit or its confirmed death */
+    mizu_channel_destroy((mizu_channel *) h->core);
+  } else {
+    mizu_channel_abandon((mizu_channel *) h->core);
   }
   h->core = NULL;
+}
+
+static void mizu_chan_finalizer(SEXP xp) {
+  mizu_r_handle *h = (mizu_r_handle *) R_ExternalPtrAddr(xp);
+  if (h == NULL) return;
+  chan_release(h);
   free(h);
   R_ClearExternalPtr(xp);
 }
@@ -256,10 +259,8 @@ SEXP mizu_channel_ready_wait_call(SEXP xp, SEXP timeout) {
 /* Startup walk-back: signal close so a late-attaching peer exits instead of
    parking against a host that gave up, then unlink everything. */
 SEXP mizu_channel_destroy_call(SEXP xp) {
-  mizu_r_handle *h = chan_get(xp);
-  mizu_r_notify_teardown(h);
-  mizu_channel_destroy((mizu_channel *) h->core);
-  h->core = NULL;
+  mizu_r_handle *h = chan_peek(xp);
+  if (h != NULL) chan_release(h);
   return R_NilValue;
 }
 
@@ -312,7 +313,10 @@ SEXP mizu_channel_attach_call(SEXP suffix_sexp, SEXP ident_sexp) {
   return out;
 }
 
-SEXP mizu_channel_ready_set_call(SEXP xp) {
+SEXP mizu_channel_ready_set_call(SEXP xp, SEXP drop) {
+  /* Evaluating the required drop argument completes peer materialization
+     before the core publishes ready. */
+  (void) drop;
   mizu_channel *c = chan_core(xp);
   if (mizu_channel_ready_set(c) != MIZU_OK) chan_raise(c);
   return R_NilValue;
@@ -521,9 +525,7 @@ SEXP mizu_channel_close_call(SEXP xp, SEXP timeout) {
   if (st == MIZU_ERR) chan_raise(c);
   if (st == MIZU_OK) {
     /* rendezvoused: the handle is dead — destroy releases it */
-    mizu_r_notify_teardown(h);
-    mizu_channel_destroy(c);
-    h->core = NULL;
+    chan_release(h);
     return Rf_ScalarLogical(TRUE);
   }
   return Rf_ScalarLogical(FALSE);   /* MIZU_TIMEOUT: destroy retries it */

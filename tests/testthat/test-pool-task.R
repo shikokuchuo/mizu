@@ -32,6 +32,19 @@ test_that("a task round-trips every result payload kind", {
   pool_end(p)
 })
 
+test_that("split task decoding handles constant and ordinary closure tasks", {
+  p <- pool_pair()
+  f <- evalq(function(x) x + 1L, globalenv())
+  constant <- mizu_submit(p[["ctrl"]], NULL)
+  closure <- mizu_submit(p[["ctrl"]], f(x), f = f, x = 41L)
+  while (pool_step(p) == 1L) {
+    NULL
+  }
+  expect_null(mizu_collect(constant, timeout = 5))
+  expect_identical(mizu_collect(closure, timeout = 5), 42L)
+  pool_end(p)
+})
+
 test_that("codec streams carry task args and attributed results", {
   p <- pool_pair()
   # named args cross as a codec stream (the envelope is a named list)
@@ -148,7 +161,7 @@ test_that("a decode failure on demand is the task's ERR (exec fault flag)", {
   pool_end(p)
 })
 
-test_that("a nested collect keeps the outer task's eval mark on unwind", {
+test_that("a nested collect keeps the outer task's recovery mark on unwind", {
   p <- pool_pair()
   t <- mizu_submit(p[["ctrl"]], {
     s <- mizu_submit(mizu_current_pool(), 40 + 2)
@@ -735,7 +748,7 @@ test_that("a corrupt task payload is the task's ERR, not worker death", {
     Inf,
     0L
   ) # unnamed argument list
-  # the eval mark arms at exec entry, ahead of the decode: a shape-check
+  # the recovery mark arms at exec entry, ahead of the decode: a shape-check
   # failure unwinds as this task's ERR, and the worker keeps serving
   pool_step(p)
   expect_error(mizu_collect(t1, timeout = 5), "corrupt task payload")
@@ -753,7 +766,7 @@ test_that("a raise inside the OK publish is the task's error, not worker death (
   skip_if(n == 0L, "serialize recursion does not hit the C-stack limit here")
   p <- pool_pair()
   # a result nested past the probed C-stack raise: the guarded stage
-  # walkers raise inside the OK publish — armed across it, the eval mark
+  # walkers raise inside the OK publish — armed across it, the recovery mark
   # routes the raise to this task's ERR instead of taking the worker down
   t <- mizu_submit(
     p$ctrl,

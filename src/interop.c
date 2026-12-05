@@ -374,7 +374,7 @@ static int ix_qualify_date(SEXP x) {
     }
     return 1;
   }
-  return ix_date_integral(REAL(x), n);
+  return ix_date_integral((const double *) mizu_view_data_ro(x), n);
 }
 
 /* A plain POSIXct: class exactly c("POSIXct", "POSIXt"), attributes
@@ -975,7 +975,7 @@ static int ixw_vector_geometry(mizu_ixw *w, int wire_type, uint64_t n,
 static void ixw_atomic_put(mizu_ixw *w, int wire_type, SEXP x) {
   const R_xlen_t n = XLENGTH(x);
   if (!ixw_vector_geometry(w, wire_type, (uint64_t) n, NULL)) return;
-  const void *p = ALTREP(x) ? DATAPTR_OR_NULL(x) : mizu_vec_ptr(x);
+  const void *p = ALTREP(x) ? DATAPTR_OR_NULL(x) : mizu_view_data_ro(x);
   if (p != NULL) {
     IXW_PUT(w, mizu_ix_put_vec, wire_type, p, (uint64_t) n);
     return;
@@ -1627,14 +1627,15 @@ static void ixw_zc_leaf(mizu_ixw *w, SEXP x) {
     return;
   }
 #endif
-  if (mizu_stage_spill_get(w->h, total, &shm) != MIZU_OK) {
+  if (mizu_stage_spill_get_zc(w->h, total, &shm) != MIZU_OK) {
     w->abandon = 1;
     w->depth = -1;
     return;
   }
   size_t used = plan != NULL ?
-    mizu_view_layout_write_plan((unsigned char *) shm->addr, total, x, 1, plan) :
-    mizu_view_layout_write((unsigned char *) shm->addr, total, x, 1);
+    mizu_view_layout_write_plan_staged((unsigned char *) shm->addr, total, x,
+                                       1, plan) :
+    mizu_view_layout_write_staged((unsigned char *) shm->addr, total, x, 1);
   if (used > total || (TYPEOF(x) == STRSXP && used != total))
     Rf_error("mizu: layout write disagrees with its size pass");
   const size_t ref_size = 2 + shm->name_len;
@@ -1675,25 +1676,17 @@ static void ixw_node(mizu_ixw *w, SEXP x) {
       IXW_PUT(w, mizu_ix_put_ref, CHAR(cs), (uint32_t) LENGTH(cs));
       return;
     }
-    if (mizu_view_check(x) &&
-        (TYPEOF(x) == VECSXP || R_altrep_data2(x) == R_NilValue)) {
-      SEXP id = PROTECT(mizu_view_shm_name(x));
-      /* attrs_match: a locally re-attributed view falls through to the
-         value write — the ref leaf resolves the region's attributes and
-         would silently drop the local edit */
-      if (id != R_NilValue && mizu_view_attrs_match(x, id) &&
-          (w->h == NULL || mizu_zc_ref_foreign_ok(x, w->caps))) {
+    if (mizu_view_check(x)) {
+      SEXP id = PROTECT(mizu_zc_ref_id(x, MIZU_VIEW_REF_SPAN_MAX,
+                                      w->h != NULL, w->caps));
+      if (id != R_NilValue) {
         const char *s = CHAR(STRING_ELT(id, 0));
         const uint32_t len = (uint32_t) strlen(s);
-        /* the leaf's u8 length: a path identifier past 255 bytes takes
-           the value write like any unreferenceable view */
-        if (len > 0 && len <= 255) {
-          IXW_PUT(w, mizu_ix_put_ref, s, len);
-          mizu_zc_ref_mark(x);
-          if (w->plan != NULL) w->plan->has_ref = 1;
-          UNPROTECT(1);
-          return;
-        }
+        IXW_PUT(w, mizu_ix_put_ref, s, len);
+        mizu_zc_ref_mark(x);
+        if (w->plan != NULL) w->plan->has_ref = 1;
+        UNPROTECT(1);
+        return;
       }
       UNPROTECT(1);
     }
@@ -2870,7 +2863,7 @@ static SEXP ix_tsn_landing(SEXP result, SEXP attrs) {
   SEXP out = PROTECT(Rf_allocVector(REALSXP, n));
   double *o = REAL(out);
   /* the read-only Dataptr returns the region buffer: no COW, no release */
-  const int64_t *v = (const int64_t *) DATAPTR_RO(result);
+  const int64_t *v = (const int64_t *) mizu_view_data_ro(result);
   for (R_xlen_t i = 0; i < n; i++)
     o[i] = v[i] == MIZU_NA_INT64 ? NA_REAL : (double) v[i] * 1e-9;
   Rf_setAttrib(out, posix ? ix_tzone_sym : ix_units_sym, posix ? tz : units);

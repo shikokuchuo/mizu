@@ -2154,6 +2154,7 @@ test_that("a spec task argument re-sends a view by reference", {
   mizu_send(ch$host, x)
   v <- mizu_recv(ch$peer, 5)
   t <- mizu_submit_call(p$ctrl, mizu_call("base::sum", v))
+  expect_identical(rc_of(v), c(2L, 1L))
   pool_step(p)
   expect_identical(mizu_collect(t, 5), sum(x))
 })
@@ -2167,6 +2168,7 @@ test_that("a spec task falls back to a value write short of ref caps", {
   p <- pool_pair(ident = c(2L, 0L)) # an R pool advertising no capabilities
   on.exit(pool_end(p), add = TRUE)
   t <- mizu_submit_call(p$ctrl, mizu_call("base::paste0", v, collapse = "|"))
+  expect_identical(rc_of(v), c(2L, 0L))
   pool_step(p)
   expect_identical(
     mizu_collect(t, 5),
