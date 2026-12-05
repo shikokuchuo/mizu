@@ -70,7 +70,8 @@ debug/hook symbols and rejects `mizu_test_*`,
 release while requiring production `mizu_arrow_write`. The guarded seams
 cover notify unwind / endpoint failures and state, direct task decoding
 and allocation counts, empty paths, byte-reservation failure/overflow
-and writer short/longjmp, and read-header mutation;
+and writer short/longjmp, read-header mutation, nested outcome
+cancellation, and keeper-reserve failure.
 [`mizu_pool_dump()`](https://shikokuchuo.net/mizu/dev/reference/mizu_pool_dump.md)’s
 per-task `waiter` word is the stale-announce oracle. Ordinary release
 installs define neither `MIZU_DEBUG` nor `MIZU_TEST_HOOKS`;
@@ -103,6 +104,20 @@ renders the navbar “Articles” entry as a flat link instead of a
 dropdown).
 
 ### Architecture
+
+Only worker pool bindings use `MIZU_BINDING_EXEC_UNWIND` and
+`mizu_pool_exec_recovery_mark()` / `_sink()` / `_active()` for
+nonlocal-exit recovery. `mizu_pool_submit_batch_abandon_wake()` wakes
+workers after a binding abandons a batch but keeps its accepted tasks.
+Nested execution catches evaluation and result-publication failures. A
+failed publish clears recovery identity and becomes an infrastructure
+error, not a second task result. `mizu_stage_spill_get_zc()` checks out
+SHM_VEC regions and clears their reserved bands. Staged view writers
+skip this clear, while direct writers keep the clearing contract. Task
+decoding protects `expr` before decoding `args`. `notify_bridge.c` is
+the R-free watch callback for any thread, `notify_r.c` owns R records
+and drains, and `R/promise.R` centralizes arm/enroll ordering.
+`mizu_view_data_ro()` returns read-only view pointers.
 
 The design authority is upstream: `libmizu/include/mizu.h` (the stable
 public API contract — vendored verbatim as `src/vendor/libmizu/mizu.h`),
