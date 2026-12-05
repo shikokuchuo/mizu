@@ -52,7 +52,7 @@ if (!s_ok || u_ok) {
 host <- .Call(mizu:::mizu_channel_create, quote(NULL), 64L, 256L, 4096, FALSE)
 att <- .Call(mizu:::mizu_channel_attach, .Call(mizu:::mizu_channel_suffix, host), NULL)
 peer <- att[[1L]]
-.Call(mizu:::mizu_channel_ready_set, peer)
+.Call(mizu:::mizu_channel_ready_set, peer, NULL)
 stopifnot(.Call(mizu:::mizu_channel_ready_wait, host, 10))
 mizu_send(host, deep(d))
 mizu_send(host, "tail")

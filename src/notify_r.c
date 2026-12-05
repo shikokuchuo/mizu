@@ -10,8 +10,24 @@
 #include <stdlib.h>
 #include <string.h>
 #include "mizu.h"
+#include "notify_bridge.h"
 
-typedef uint64_t (*mizu_eln2_fn)(void (*)(void *), void *, double, int);
+#ifdef MIZU_DEBUG
+# ifdef _WIN32
+# include <windows.h>
+static DWORD mizu_notify_main_thread;
+# else
+# include <pthread.h>
+static pthread_t mizu_notify_main_thread;
+# endif
+static int mizu_notify_on_main(void) {
+# ifdef _WIN32
+  return GetCurrentThreadId() == mizu_notify_main_thread;
+# else
+  return pthread_equal(pthread_self(), mizu_notify_main_thread);
+# endif
+}
+#endif
 
 typedef struct mizu_r_notify_s {
   struct mizu_r_notify_s *next;   /* the live-record registry (unload fini) */
@@ -60,7 +76,7 @@ static const char *const ntfy_labels[4] = {
 
 static void ntfy_reg_free(mizu_r_notify *rec);
 
-static mizu_eln2_fn mizu_eln2;
+static mizu_notify_schedule_fn mizu_eln2;
 static mizu_r_notify *mizu_notify_registry;
 static SEXP mizu_ntfy_chan_tag;
 static SEXP mizu_ntfy_pool_tag;
@@ -71,6 +87,13 @@ static SEXP mizu_ntfy_value_sym;
 static void mizu_notify_drain(void *);
 
 void mizu_notify_init(void) {
+#ifdef MIZU_DEBUG
+# ifdef _WIN32
+  mizu_notify_main_thread = GetCurrentThreadId();
+# else
+  mizu_notify_main_thread = pthread_self();
+# endif
+#endif
   mizu_ntfy_chan_tag = Rf_install("mizu_channel");
   mizu_ntfy_pool_tag = Rf_install("mizu_pool");
   mizu_ntfy_task_tag = Rf_install("mizu_task");
@@ -87,12 +110,20 @@ static void mizu_load_later(void) {
   SEXP call = PROTECT(Rf_lang2(Rf_install("loadNamespace"), str));
   Rf_eval(call, R_BaseEnv);
   UNPROTECT(2);
-  mizu_eln2 = (mizu_eln2_fn) R_GetCCallable("later", "execLaterNative2");
+  mizu_eln2 = (mizu_notify_schedule_fn) R_GetCCallable("later",
+                                                       "execLaterNative2");
+  mizu_notify_bridge_register(offsetof(mizu_r_notify, scheduled),
+                              offsetof(mizu_r_notify, refs), mizu_eln2,
+                              mizu_notify_drain);
 }
 
 // The record registry (R_unload_mizu stops every live watch) -------------------
 
 static void mizu_r_notify_free(mizu_r_notify *rec) {
+  MIZU_R_ASSERT(mizu_notify_on_main());
+  MIZU_R_ASSERT(rec->rh == NULL && !rec->armed && !rec->watching);
+  MIZU_R_ASSERT(rec->n == 0 && rec->ents == NULL);
+  MIZU_R_ASSERT(atomic_load_explicit(&rec->refs, memory_order_acquire) == 0);
   if (mizu_notify_registry == rec) {
     mizu_notify_registry = rec->next;
   } else {
@@ -107,12 +138,15 @@ static void mizu_r_notify_free(mizu_r_notify *rec) {
 }
 
 static void mizu_r_notify_unref(mizu_r_notify *rec) {
-  if (atomic_fetch_sub_explicit(&rec->refs, 1, memory_order_acq_rel) == 1)
-    mizu_r_notify_free(rec);
+  MIZU_R_ASSERT(mizu_notify_on_main());
+  const int refs = atomic_fetch_sub_explicit(&rec->refs, 1, memory_order_acq_rel);
+  MIZU_R_ASSERT(refs > 0);
+  if (refs == 1) mizu_r_notify_free(rec);
 }
 
 /* Records stay; their handles' teardown unrefs as usual. */
 void mizu_notify_fini(void) {
+  MIZU_R_ASSERT(mizu_notify_on_main());
   for (mizu_r_notify *rec = mizu_notify_registry; rec != NULL;
        rec = rec->next) {
     if (rec->watching) {
@@ -133,8 +167,10 @@ void mizu_notify_fini(void) {
    here. A queued drain past this point sees rh NULL and frees the record
    when its own ref releases. */
 void mizu_r_notify_teardown(mizu_r_handle *h) {
+  MIZU_R_ASSERT(mizu_notify_on_main());
   mizu_r_notify *rec = h->notify;
   if (rec == NULL) return;
+  MIZU_R_ASSERT(rec->rh == h);
   h->notify = NULL;
   ntfy_reg_free(rec);
   rec->rh = NULL;
@@ -155,20 +191,6 @@ void mizu_r_notify_teardown(mizu_r_handle *h) {
 }
 
 // The watch -> later bridge -----------------------------------------------------
-
-/* The core's watch callback (any thread, no R API): coalesce the burst to
-   one main-thread drain. The ref increment pairs with the drain's cleanup
-   release, so the record outlives the handle's teardown when one races. */
-static void mizu_r_notify_cb(void *ctx) {
-  mizu_r_notify *rec = (mizu_r_notify *) ctx;
-  int expected = 0;
-  if (atomic_compare_exchange_strong_explicit(&rec->scheduled, &expected, 1,
-                                              memory_order_acq_rel,
-                                              memory_order_acquire)) {
-    atomic_fetch_add_explicit(&rec->refs, 1, memory_order_relaxed);
-    mizu_eln2(mizu_notify_drain, rec, 0.0, 0);
-  }
-}
 
 /* The main-thread drain (later's queue): clear the coalescing flag first —
    a signal landing mid-drain schedules a fresh callback, which finds the
@@ -197,7 +219,9 @@ static void mizu_notify_drain_clean(void *d, Rboolean jump) {
 }
 
 static void mizu_notify_drain(void *data) {
+  MIZU_R_ASSERT(mizu_notify_on_main());
   mizu_r_notify *rec = (mizu_r_notify *) data;
+  MIZU_R_ASSERT(atomic_load_explicit(&rec->refs, memory_order_acquire) > 0);
   atomic_store_explicit(&rec->scheduled, 0, memory_order_release);
   /* the cont contract: NULL (R makes the token), never R_NilValue — the
      epilogue SETCARs the result onto the token */
@@ -210,6 +234,8 @@ static void mizu_notify_drain(void *data) {
 /* First-arm record create: later loaded (raises), the record on the
    registry, the create ref held until teardown. */
 static mizu_r_notify *mizu_r_notify_alloc(mizu_r_handle *h, int is_pool) {
+  MIZU_R_ASSERT(mizu_notify_on_main());
+  MIZU_R_ASSERT(h->notify == NULL);
   mizu_load_later();
   mizu_r_notify *rec = calloc(1, sizeof(*rec));
   if (rec == NULL) Rf_error("mizu: allocation failure");
@@ -220,6 +246,7 @@ static mizu_r_notify *mizu_r_notify_alloc(mizu_r_handle *h, int is_pool) {
   rec->next = mizu_notify_registry;
   mizu_notify_registry = rec;
   h->notify = rec;
+  MIZU_R_ASSERT(atomic_load_explicit(&rec->refs, memory_order_relaxed) == 1);
   return rec;
 }
 
@@ -247,14 +274,17 @@ NORET static void ntfy_pool_raise(mizu_pool *p) {
    itself runs at the caller (its availability report differs). */
 static void mizu_r_notify_ensure_armed(mizu_r_handle *h, SEXP state,
                                        int is_pool) {
+  MIZU_R_ASSERT(mizu_notify_on_main());
   if (TYPEOF(state) != ENVSXP) Rf_error("mizu: expected a notify state env");
   mizu_r_notify *rec = h->notify;
   if (rec == NULL) rec = mizu_r_notify_alloc(h, is_pool);
+  MIZU_R_ASSERT(rec->rh == h && rec->is_pool == is_pool);
   if (!rec->watching) {
     mizu_status st = is_pool ?
-      mizu_pool_notify_watch((mizu_pool *) h->core, mizu_r_notify_cb, rec) :
-      mizu_channel_notify_watch((mizu_channel *) h->core, mizu_r_notify_cb,
-                                rec);
+      mizu_pool_notify_watch((mizu_pool *) h->core, mizu_notify_watch_callback,
+                             rec) :
+      mizu_channel_notify_watch((mizu_channel *) h->core,
+                                mizu_notify_watch_callback, rec);
     if (st != MIZU_OK) {
       if (is_pool) ntfy_pool_raise((mizu_pool *) h->core);
       ntfy_chan_raise((mizu_channel *) h->core);
@@ -267,12 +297,17 @@ static void mizu_r_notify_ensure_armed(mizu_r_handle *h, SEXP state,
     rec->state = state;
     rec->armed = 1;
     atomic_fetch_add_explicit(&rec->refs, 1, memory_order_relaxed);
+  } else {
+    MIZU_R_ASSERT(rec->state == state);
   }
 }
 
 static void mizu_r_notify_disarm(mizu_r_handle *h) {
+  MIZU_R_ASSERT(mizu_notify_on_main());
   mizu_r_notify *rec = h->notify;
   if (rec == NULL || !rec->armed) return;
+  MIZU_R_ASSERT(rec->rh == h && rec->state != NULL);
+  MIZU_R_ASSERT(atomic_load_explicit(&rec->refs, memory_order_acquire) >= 2);
   if (rec->is_pool) {
     (void) mizu_pool_notify_arm((mizu_pool *) h->core, 0);
   } else {
@@ -364,6 +399,8 @@ static const uint64_t *ent_words(const ntfy_ent *e) {
 }
 
 static void ntfy_reg_free(mizu_r_notify *rec) {
+  MIZU_R_ASSERT(mizu_notify_on_main());
+  MIZU_R_ASSERT(rec->rh != NULL);
   for (R_xlen_t i = 0; i < rec->n; i++) free(rec->ents[i].words);
   free(rec->ents);
   rec->ents = NULL;
@@ -379,6 +416,8 @@ static void ntfy_reg_free(mizu_r_notify *rec) {
 /* Room for one more entry: an allocating step of an enrollment, run
    after the announces and ahead of the arm. */
 static void ntfy_reg_reserve(mizu_r_notify *rec) {
+  MIZU_R_ASSERT(mizu_notify_on_main());
+  MIZU_R_ASSERT(rec->rh != NULL && rec->n <= rec->cap);
   if (rec->n < rec->cap) return;
   R_xlen_t cap = rec->cap == 0 ? 8 : rec->cap * 2;
   ntfy_ent *ents = realloc(rec->ents, (size_t) cap * sizeof(*ents));
@@ -489,7 +528,9 @@ static void ent_withdraw_shared(mizu_pool *p, const ntfy_ent *e,
    empty (a settle or a timeout detach never disarms) — only the scan's
    empty-entry branch drops it, on a wake that finds nothing enrolled. */
 static void ntfy_reg_drop(mizu_r_handle *h, R_xlen_t i) {
+  MIZU_R_ASSERT(mizu_notify_on_main());
   mizu_r_notify *rec = h->notify;
+  MIZU_R_ASSERT(rec != NULL && rec->rh == h && i >= 0 && i < rec->n);
   ntfy_ent *e = &rec->ents[i];
   rec->nwords -= e->n;
   free(e->words);
@@ -830,6 +871,7 @@ static void ntfy_batch_clean(void *d, Rboolean jump) {
    runs again) keeps its entry enrolled. Collective and map waiters settle
    R-side — one gather per collection already. */
 SEXP mizu_pool_notify_scan(SEXP pool_xp, SEXP max_sexp) {
+  MIZU_R_ASSERT(mizu_notify_on_main());
   mizu_r_handle *h = mizu_r_handle_peek(pool_xp, mizu_ntfy_pool_tag, "pool");
   mizu_r_notify *rec = h == NULL ? NULL : h->notify;
   const int max = Rf_asInteger(max_sexp);
@@ -921,6 +963,7 @@ SEXP mizu_pool_notify_scan(SEXP pool_xp, SEXP max_sexp) {
    with the stopped condition. Total on a released pool: ent_withdraw's
    probes read FREE and skip. */
 SEXP mizu_pool_notify_flush(SEXP pool_xp) {
+  MIZU_R_ASSERT(mizu_notify_on_main());
   mizu_r_handle *h = mizu_r_handle_peek(pool_xp, mizu_ntfy_pool_tag, "pool");
   mizu_r_notify *rec = h == NULL ? NULL : h->notify;
   if (rec == NULL || rec->n == 0) return Rf_allocVector(VECSXP, 0);

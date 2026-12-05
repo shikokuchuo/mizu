@@ -2564,3 +2564,31 @@ nested-layout and Arrow differences sit within theirs. No best-known update.
 | `arrow_factor` (us/send) | 153.7648 | 148.4188 | -3.4704 (9.9482) | 0.977 |
 
 Status: hook suite 6742 pass and release suite 6446 pass / 0 fail / 0 warn; release objects clean.
+
+## 2026-12-05 — Phase 2 recovery, lifetime and decode split (working tree)
+
+A/B isolation, log only: `dc7e89e` against the Phase 2 working tree. R 4.6.2,
+Apple clang 21 with the usual `-flto`, M4 Pro; freshly installed identical
+release arms with no debug or test hooks. Twelve alternating AB/BA pairs per
+row, two warmups per arm, using `paired_ab.py` single-measurement commands.
+The constant row contains 50000 tasks per sample, the closure row 5000, and the
+raw SHM_VEC row 100 send/receive/GC cycles. No best-known update.
+
+| row | baseline median | candidate median | paired difference median (IQR) | paired ratio median (IQR) |
+|---|---:|---:|---:|---:|
+| `task-decode-constant` (s) | 0.0625 | 0.0615 | -0.0010 (0.0053) | 0.984 (0.085) |
+| `task-decode-closure` (s) | 0.0145 | 0.0150 | +0.0000 (0.0010) | 1.000 (0.068) |
+| `raw-shm-vec-r` (s) | 0.7045 | 0.7090 | +0.0100 (0.0548) | 1.014 (0.077) |
+| `async-handler` (s) | 0.0220 | 0.0215 | -0.0015 (0.0048) | 0.938 (0.235) |
+| `async-collect-all` optimized (s) | 0.0205 | 0.0205 | +0.0005 (0.0043) | 1.023 (0.193) |
+
+Both hook-built allocation controls remain unchanged at 0.000 allocations per
+constant decode and 11.000 per ordinary closure decode (1000 decodes per arm).
+The raw-staging delta sits inside its paired spread. The first collect-all
+helper added per-collection callback closures and measured 1.049; replacing
+those callbacks with direct timeout and promised-state handling removed that
+cost, so the final row is reported instead. No repeatable slowdown remains.
+
+Status: full release suite 6478 pass / 0 fail / 0 warn; focused ready-arity
+suite 1213 pass; optimized promise suite 787 pass; debug/hook suite 6831 pass
+with clean release objects; R CMD check 0 errors / 0 warnings / 0 notes.

@@ -139,8 +139,8 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
                        mizu_r_stage_channel);
     return 0;
   }
-  if ((!foreign || mizu_zc_ref_foreign_ok(x, rh->peer_caps)) &&
-      mizu_zc_ref_stage(hdr, payload, inline_max, x)) {
+  if (mizu_zc_ref_stage(hdr, payload, inline_max, x, foreign,
+                        rh->peer_caps)) {
     /* a mizu-native view crosses by reference (REF) at any size — required
        once SHM_VEC views exist: the serialize-hook fallback resolves
        uncounted, and the producer could recycle under the far side's view;
@@ -637,8 +637,9 @@ void *mizu_r_read_pool(const mizu_slot_hdr *hdr, const unsigned char *payload,
    (prot[0], set by mizu_pool_set_eval). Two error disciplines, chosen by
    the caller, and both cover the frame decode as well as the eval: a
    task-frame decode failure is the task's ERR, never worker death. The
-   worker loop's hot path (catching = 0) arms no handler at all: the eval
-   marker (mizu_pool_eval_mark) rides the whole exec — set at entry,
+   worker loop's hot path (catching = 0) arms no handler at all: the
+   execution recovery marker (mizu_pool_exec_recovery_mark) rides the whole
+   exec — set at entry,
    cleared at every normal return — so a user error anywhere in the body
    longjmps out of mizu_pool_step with the task's identity recorded (the
    core's pool_execute writes the cur_* sink fields ahead of the exec
@@ -894,31 +895,38 @@ static SEXP pool_task_body(void *data) {
       Rf_error("mizu: task in a foreign private codec");
     }
   }
-  SEXP expr = R_NilValue, args = R_NilValue;
   const uint32_t kind = c->hdr->kind;
   const uint32_t entry_len = c->hdr->len;
-  if (kind == MIZU_KIND_INLINE && entry_len <= c->limit &&
-      mizu_codec_read_task(c->payload, (size_t) entry_len,
-                           &expr, &args)) {
-    PROTECT(expr);
-    PROTECT(args);
-  } else {
-    /* a spilled private frame reads from the bytes the dispatch already
-       resolved — a second open would be a cache probe at best */
-    SEXP pl = kind == MIZU_KIND_SHM_RAW && bytes != NULL ?
-      mizu_stream_read(bytes, blen, c->ctx, 0) :
-      mizu_payload_read(c->hdr, kind, c->payload, (uint32_t) c->limit,
-                        c->ctx, 0);
-    if (c->ctx->gone) {
-      c->died = 1;
-      return R_NilValue;
+  if (kind == MIZU_KIND_INLINE && entry_len <= c->limit) {
+    mizu_codec_task_read task;
+    SEXP expr = mizu_codec_read_task(c->payload, (size_t) entry_len, &task);
+    if (expr != NULL) {
+      PROTECT(expr);
+      SEXP args = mizu_codec_read_task_args(&task);
+      if (args != NULL) {
+        PROTECT(args);
+        SEXP value = pool_eval_expr(c->prot, expr, args);
+        UNPROTECT(2);              /* expr, args */
+        return value;
+      }
+      UNPROTECT(1);                /* expr */
     }
-    if (pl == NULL || TYPEOF(pl) != VECSXP || Rf_xlength(pl) != 2 ||
-        TYPEOF(VECTOR_ELT(pl, 1)) != VECSXP)
-      Rf_error("mizu: corrupt task payload");
-    expr = PROTECT(VECTOR_ELT(pl, 0));
-    args = PROTECT(VECTOR_ELT(pl, 1));
   }
+  /* a spilled private frame reads from the bytes the dispatch already
+     resolved — a second open would be a cache probe at best */
+  SEXP pl = kind == MIZU_KIND_SHM_RAW && bytes != NULL ?
+    mizu_stream_read(bytes, blen, c->ctx, 0) :
+    mizu_payload_read(c->hdr, kind, c->payload, (uint32_t) c->limit,
+                      c->ctx, 0);
+  if (c->ctx->gone) {
+    c->died = 1;
+    return R_NilValue;
+  }
+  if (pl == NULL || TYPEOF(pl) != VECSXP || Rf_xlength(pl) != 2 ||
+      TYPEOF(VECTOR_ELT(pl, 1)) != VECSXP)
+    Rf_error("mizu: corrupt task payload");
+  SEXP expr = PROTECT(VECTOR_ELT(pl, 0));
+  SEXP args = PROTECT(VECTOR_ELT(pl, 1));
   SEXP value = pool_eval_expr(c->prot, expr, args);
   UNPROTECT(2);                    /* expr, args */
   return value;
@@ -932,7 +940,7 @@ static SEXP pool_task_body(void *data) {
    no classed condition inline) the tiered stage carries the terminal
    fallback out of line. Shared by exec's catching paths and the unwind path
    (mizu_pool_run_outcome). */
-void mizu_r_publish_err(mizu_result_sink *sink, SEXP cond, uint64_t ident) {
+int mizu_r_publish_err(mizu_result_sink *sink, SEXP cond, uint64_t ident) {
   /* the ERR format keys on the task stream's submitter identity:
      a foreign submitter gets the neutral error stream every binding
      reads — the private flatten would be unreadable there. Bounded by
@@ -943,17 +951,17 @@ void mizu_r_publish_err(mizu_result_sink *sink, SEXP cond, uint64_t ident) {
   if (ident != 0 && (ident & 0xff) != MIZU_LANG_R) {
     size_t en = mizu_interop_write_err((unsigned char *) sink->payload,
                                        sink->inline_max, cond);
-    mizu_result_publish_err(sink, (void *) cond, (uint32_t) en);
-    return;
+    return mizu_result_publish_err(sink, (void *) cond, (uint32_t) en);
   }
   SEXP flat =
     PROTECT(mizu_condition_flatten(cond, (size_t) sink->inline_max));
   size_t n =
     mizu_codec_write(sink->payload, (size_t) sink->inline_max, flat);
-  mizu_result_publish_err(sink, (void *) flat,
-                         n != 0 && n <= (size_t) sink->inline_max ?
-                         (uint32_t) n : 0);
+  const int rc = mizu_result_publish_err(sink, (void *) flat,
+                                        n != 0 && n <= (size_t) sink->inline_max ?
+                                        (uint32_t) n : 0);
   UNPROTECT(1);
+  return rc;
 }
 
 /* The evaluating worker's own pool extptr: set per task by the exec hook
@@ -963,7 +971,64 @@ void mizu_r_publish_err(mizu_result_sink *sink, SEXP cond, uint64_t ident) {
    exists for a file-scope SEXP). */
 SEXP mizu_curpool_xp;
 
-/* The worker's task: the eval mark rides the whole exec — set here ahead
+/* Decode, evaluate and publish as one outcome boundary. Nested execution
+   catches around this whole function, so a result-stage longjmp is contained
+   by the inner task just as a decode or eval error is. */
+static SEXP pool_task_outcome(void *data) {
+  struct mizu_task_ctx *c = (struct mizu_task_ctx *) data;
+  mizu_r_handle *rh = (mizu_r_handle *) c->ctx->binding_ctx;
+  SEXP value = pool_task_body(c);
+  if (c->died) {
+    mizu_result_publish_lost(c->sink);
+    return R_NilValue;
+  }
+#ifdef MIZU_TEST_HOOKS
+  mizu_test_cancel_result_now(c->sink);
+#endif
+  SEXP v = PROTECT(value);
+  mizu_zc_ref_reset();
+  int rc;
+  if (c->ok) {
+    const uint64_t ident = *c->identp;
+    if (ident != 0 && (ident & 0xff) != MIZU_LANG_R) {
+      rh->peer_lang = (uint32_t) (ident & 0xff);
+      rh->peer_caps = (uint32_t) (ident >> 32);
+      rc = mizu_result_publish(c->sink, (void *) v);
+      rh->peer_lang = 0;
+      rh->peer_caps = 0;
+    } else {
+      rc = mizu_result_publish(c->sink, (void *) v);
+    }
+  } else {
+    rc = mizu_r_publish_err(c->sink, v, *c->identp);
+  }
+  if (rc < 0) c->ok = -1;
+  mizu_zc_ref_reset();
+  UNPROTECT(1);
+  return R_NilValue;
+}
+
+typedef struct {
+  mizu_result_sink *sink;
+  SEXP cond;
+  uint64_t ident;
+  int rc;
+  int done;
+} pool_err_call;
+
+static SEXP pool_err_call_run(void *data) {
+  pool_err_call *call = (pool_err_call *) data;
+  call->rc = mizu_r_publish_err(call->sink, call->cond, call->ident);
+  call->done = 1;
+  return R_NilValue;
+}
+
+static int pool_exec_infra(mizu_pool *p) {
+  mizu_pool_exec_recovery_mark(p, 0);
+  return 1;
+}
+
+/* The worker's task: the recovery mark rides the whole exec — set here ahead
    of the body, cleared only after the outcome write, both under
    catching = 0 only (the design comment above) — so a longjmp out of the
    body OR out of the OK publish's stage (a deep result's R_CheckStack
@@ -975,78 +1040,47 @@ int mizu_r_exec_pool(const mizu_slot_hdr *hdr, const unsigned char *payload,
                      mizu_read_ctx *ctx) {
   mizu_pool *p = sink->p;
   mizu_r_handle *rh = (mizu_r_handle *) ctx->binding_ctx;
-  /* the boundary collection runs here: this step's reap (ahead of the
-     exec) dropped the previous task's REF-result retain, so its argument
-     view and task env are unreachable and still in New space — collected,
-     not promoted. A nested exec skips it: a collection mid-outer-task
-     would only promote the outer task's live views. */
   if (!catching) mizu_zc_gc_boundary();
-  /* the submitter-identity word: a nested exec's lives on this stack frame
-     (pymizu's sub_ident discipline — helping must not clobber the outer
-     task's word); the outermost exec's is the global itself, left readable
-     for the unwind path should the body longjmp */
   uint64_t ident_word = 0;
   struct mizu_task_ctx c =
     { rh->prot, hdr, payload, limit, ctx, sink,
       catching ? &ident_word : &mizu_curpool_ident, rh->exec_fail, 0, 1 };
   if (!catching) {
-    mizu_pool_eval_mark(p, 1);
-    rh->eval_marked = 1;
+    mizu_pool_exec_recovery_mark(p, 1);
   }
-  /* the current-pool global rides the task body only: the catching = 0
-     unwind may longjmp past the restore (the worker is unwinding;
-     accepted) */
   SEXP old_pool = mizu_curpool_xp;
   mizu_curpool_xp = rh->xp;
-  SEXP value = catching ? R_tryCatchError(pool_task_body, &c,
+  SEXP value = catching ? R_tryCatchError(pool_task_outcome, &c,
                                           pool_task_handler, &c) :
-                          pool_task_body(&c);
+                          pool_task_outcome(&c);
   mizu_curpool_xp = old_pool;
-  if (c.died) {
-    /* the enqueuer died and its region went along: the task can never run
-       anywhere — it fails as LOST (no death verdict on the worker), and
-       the drain continues */
-    mizu_result_publish_lost(sink);
-    if (!catching) {
-      mizu_pool_eval_mark(p, 0);
-      rh->eval_marked = 0;
+  if (c.ok < 0) return pool_exec_infra(p);
+  if (!c.ok) {
+    rh->peer_lang = 0;
+    rh->peer_caps = 0;
+    /* A trace hook can raise after the publish CAS. Only a live claim may
+       be replaced by this task's ERR; a completed slot is infrastructure. */
+    mizu_task task = mizu_task_make(sink->seq, sink->rs_index);
+    const int state = mizu_pool_task_state(p, &task);
+    if (state != MIZU_RS_RUNNING && state != MIZU_RS_CANCEL) {
+      mizu_zc_ref_reset();
+      return pool_exec_infra(p);
     }
-    return 0;
-  }
-  SEXP v = PROTECT(value);
-  /* the outcome sequence: one mark-list reset for the whole write
-     (the result write, or the ERR flatten inside the containment),
-     and one after it — the emission records hold views */
-  mizu_zc_ref_reset();
-  if (c.ok) {
-    /* a foreign submitter's result stages under the foreign writer
-       policy (the capability mask rides the handle through the publish);
-       the body's gate already preflighted the fit inside the containment */
-    const uint64_t ident = *c.identp;
-    if (ident != 0 && (ident & 0xff) != MIZU_LANG_R) {
-      rh->peer_lang = (uint32_t) (ident & 0xff);
-      rh->peer_caps = (uint32_t) (ident >> 32);
-      mizu_result_publish(sink, (void *) v);
-      rh->peer_lang = 0;
-      rh->peer_caps = 0;
+    value = PROTECT(value);
+    mizu_zc_ref_reset();
+    pool_err_call call = { sink, value, *c.identp, 0, 0 };
+    if (catching) {
+      (void) R_tryCatchError(pool_err_call_run, &call, pool_task_handler, &c);
     } else {
-      mizu_result_publish(sink, (void *) v);
+      pool_err_call_run(&call);
     }
-  } else {
-    mizu_r_publish_err(sink, v, *c.identp);
+    mizu_zc_ref_reset();
+    UNPROTECT(1);
+    if (!call.done || call.rc < 0) return pool_exec_infra(p);
   }
-  /* the second reset: the write's emission record has served the
-     publish. The argument loans themselves ride the views' ordinary
-     release records — GC-gated like every other view flow (no public
-     exact reference count exists to prove a task kept none) */
-  mizu_zc_ref_reset();
-  /* the mark stays armed across the publish: a raise inside it is this
-     task's error, and the unwind path mints its ERR */
   if (!catching) {
-    mizu_pool_eval_mark(p, 0);
-    rh->eval_marked = 0;
+    mizu_pool_exec_recovery_mark(p, 0);
   }
-  UNPROTECT(1);                    /* v */
   return 0;
 }
 
@@ -1055,7 +1089,7 @@ int mizu_r_exec_pool(const mizu_slot_hdr *hdr, const unsigned char *payload,
 /* The trace thunk: the core's emit sites call through the handle's
    registration; the R closure rides prot[1]. An error raised here longjmps
    like any infrastructure error at the emit site — never the in-flight
-   task's own error, so the eval mark lifts around the R call (restored on
+   task's own error, so the recovery mark lifts around the R call (restored on
    return; the emit sites are not the task's computation, its own "done"
    emit at the publish included). */
 void mizu_r_trace(mizu_trace_event event, uint64_t task_id, void *ctx) {
@@ -1072,10 +1106,10 @@ void mizu_r_trace(mizu_trace_event event, uint64_t task_id, void *ctx) {
   SEXP tid = PROTECT(Rf_mkString(buf));
   SEXP call = PROTECT(Rf_lang3(fn, ev, tid));
   mizu_pool *p = (mizu_pool *) rh->core;
-  const int marked = rh->eval_marked;
-  if (marked) mizu_pool_eval_mark(p, 0);
+  const int marked = mizu_pool_exec_recovery_active(p);
+  if (marked) mizu_pool_exec_recovery_mark(p, 0);
   Rf_eval(call, R_GlobalEnv);
-  if (marked) mizu_pool_eval_mark(p, 1);
+  if (marked) mizu_pool_exec_recovery_mark(p, 1);
   UNPROTECT(3);
 }
 

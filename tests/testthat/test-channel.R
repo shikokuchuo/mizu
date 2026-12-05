@@ -420,6 +420,19 @@ test_that("attach rejects a non-R drop and reads a source drop", {
   .Call(mizu:::mizu_channel_close, out[[1L]], 5)
 })
 
+test_that("the peer drop finishes before readiness is published", {
+  host <- .Call(mizu:::mizu_channel_create, quote(NULL), 64L, 256L, 0L, FALSE)
+  suffix <- .Call(mizu:::mizu_channel_suffix, host)
+  peer <- .Call(mizu:::mizu_channel_attach, suffix, NULL)[[1L]]
+  on.exit(channel_end(list(host = host, peer = peer)))
+  set_ready <- function(ch, expr) .Call(mizu:::mizu_channel_ready_set, ch, expr)
+
+  expect_error(set_ready(peer, stop("drop boom")), "drop boom")
+  expect_false(.Call(mizu:::mizu_channel_ready_wait, host, 0))
+  set_ready(peer, NULL)
+  expect_true(.Call(mizu:::mizu_channel_ready_wait, host, 5))
+})
+
 test_that("create fails when the liveness directory is unusable", {
   skip_on_cran() # OS file-creation failure paths via a process-wide env var
   old <- Sys.getenv("MIZU_LIVENESS_DIR", unset = NA)
@@ -455,6 +468,14 @@ test_that("destroying the host first releases the region name", {
   .Call(mizu:::mizu_channel_destroy, p[["host"]])
   expect_false(.Call(mizu:::mizu_channel_alive, p[["host"]]))
   .Call(mizu:::mizu_channel_destroy, p[["peer"]])
+})
+
+test_that("channel destroy is idempotent and finalizer-safe", {
+  host <- .Call(mizu:::mizu_channel_create, quote(NULL), 64L, 256L, 0L, FALSE)
+  .Call(mizu:::mizu_channel_destroy, host)
+  expect_null(.Call(mizu:::mizu_channel_destroy, host))
+  rm(host)
+  expect_no_error(invisible(gc()))
 })
 
 test_that("create resolves the default temp dir without TMPDIR", {

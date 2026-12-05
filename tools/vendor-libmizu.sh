@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="7982c7b016ada6a348426473134e12089fef7d38"  # libmizu: Speed up inline Arrow frame writes (#21)
+PIN="dfa9f947654c506e93f7d6d29ee4d6afbe027905"  # libmizu: Reduce Arrow and keeperless result overhead (#23)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

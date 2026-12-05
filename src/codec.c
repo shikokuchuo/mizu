@@ -1011,40 +1011,41 @@ SEXP mizu_codec_read(const unsigned char *buf, size_t len) {
 
 /* Task-frame read: a pool task payload is list(expr, args) — on this tier
    a SC_VEC of length 2. Reading the frame directly skips materializing
-   the outer list, and an empty args reads as the shared empty vector (the
-   worker binds from it read-only), so a constant task allocates nothing
-   here at all. On success *expr and *args cross UNPROTECTED — the caller
-   PROTECTs before any allocation (nothing allocates between). A
-   non-task-frame is a 0 return, never an error: the caller falls back to
-   the generic read, whose shape validation stays the single authority. A
-   truncated or trailing stream raises, exactly as the generic read
-   raises. */
-int mizu_codec_read_task(const unsigned char *buf, size_t len, SEXP *expr,
-                         SEXP *args) {
-  if (len < 2 || buf[0] != MIZU_CODEC_MAGIC) return 0;
+   the outer list. The split lets the caller PROTECT expr before the args
+   read allocates. C NULL from the first step means not a task frame (a
+   constant NULL expr is R_NilValue); C NULL from the second means trailing
+   bytes, so the caller takes the generic-read fallback. Other malformed
+   fields raise exactly as the generic read raises. Empty args are the
+   shared read-only vector, so a constant task allocates nothing here. */
+SEXP mizu_codec_read_task(const unsigned char *buf, size_t len,
+                          mizu_codec_task_read *task) {
+  if (len < 2 || buf[0] != MIZU_CODEC_MAGIC) return NULL;
   mizu_scr r = { buf + 1, buf + len };
   uint32_t tag = scr_u8(&r);
   if ((tag & SC_TYPE_MASK) != SC_VEC ||
       (tag & (SC_HASATTR | SC_HASTAG | SC_HASS4)))
-    return 0;
-  if (scr_u64(&r) != 2) return 0;
-  *expr = PROTECT(scr_node(&r, 1));
+    return NULL;
+  if (scr_u64(&r) != 2) return NULL;
+  SEXP expr = scr_node(&r, 1);
+  task->p = r.p;
+  task->end = r.end;
+  return expr;
+}
+
+SEXP mizu_codec_read_task_args(mizu_codec_task_read *task) {
+  mizu_scr r = { task->p, task->end };
   const unsigned char *save = r.p;
   uint32_t atag = scr_u8(&r);
+  SEXP args;
   if ((atag & SC_TYPE_MASK) == SC_VEC &&
       !(atag & (SC_HASATTR | SC_HASTAG | SC_HASS4)) && scr_u64(&r) == 0) {
-    *args = mizu_empty_args();
+    args = mizu_empty_args();
   } else {
     r.p = save;
-    *args = scr_node(&r, 1);
+    args = scr_node(&r, 1);
   }
-  PROTECT(*args);
-  if (r.p != r.end) {
-    UNPROTECT(2);
-    return 0;
-  }
-  UNPROTECT(2);
-  return 1;
+  if (r.p != r.end) return NULL;
+  return args;
 }
 
 // .Call test surface -------------------------------------------------------------

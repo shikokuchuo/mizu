@@ -86,9 +86,6 @@ typedef struct mizu_r_handle_s {
   int role;                 /* pool: MIZU_ROLE_*; channel: -1 */
   int exec_fail;            /* pool, test-only: fail the next task-frame
                                decode (mizu_pool_exec_fail) */
-  int eval_marked;          /* pool worker: the binding's copy of the eval
-                               mark's armed state, for the trace thunk's
-                               lift-and-restore (the core has no read API) */
   int pin_slot;             /* prot slot of the pin chain */
   int decline_slot;         /* prot slot of the decline record (a stashed
                                condition, R_NilValue when empty) */
@@ -186,8 +183,13 @@ size_t mizu_serialize_bounded(unsigned char *dst, size_t limit, SEXP object);
    stream carries no view identifier and needs no pin. */
 size_t mizu_codec_write(unsigned char *dst, size_t limit, SEXP object);
 SEXP mizu_codec_read(const unsigned char *buf, size_t len);
-int mizu_codec_read_task(const unsigned char *buf, size_t len, SEXP *expr,
-                         SEXP *args);
+typedef struct mizu_codec_task_read_s {
+  const unsigned char *p;
+  const unsigned char *end;
+} mizu_codec_task_read;
+SEXP mizu_codec_read_task(const unsigned char *buf, size_t len,
+                          mizu_codec_task_read *task);
+SEXP mizu_codec_read_task_args(mizu_codec_task_read *task);
 SEXP mizu_empty_args(void);
 /* The frame-aware codec tier (codec.c), called from the two same-language
    codec sites after the plain pass declined: one past-gate ArrowTabular can
@@ -409,10 +411,11 @@ int mizu_raw_type(SEXP x, size_t *out_len);
 SEXP mizu_wire_alloc(int type, R_xlen_t n);
 int mizu_str1_stage(mizu_slot_hdr *hdr, unsigned char *payload,
                     uint32_t inline_max, SEXP x);
-/* The service-form spill checkout, raising mizu_error_shm on create
-   failure (the stager's raise-on-failure discipline). Shared by the
-   payload and zc spill paths. */
+/* Service-form spill checkouts, raising mizu_error_shm on create failure
+   (the stager's raise-on-failure discipline). The zc form also clears the
+   root layout's reserved band for its no-clear writer. */
 mizu_shm *mizu_spill_get_raise(mizu_handle *h, size_t n);
+mizu_shm *mizu_spill_get_zc_raise(mizu_handle *h, size_t n);
 /* The per-handle pin (stage_r.c): one cons cell pushed on the prot-anchored
    pin chain and registered as the core's opaque token via mizu_stage_pin;
    the drop hook tombstones the cell. The cons precedes mizu_stage_pin, so a
@@ -542,8 +545,9 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
 void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                    size_t total, mizu_handle *h, void *ctx, int foreign,
                    mizu_view_layout_plan *plan);
+SEXP mizu_zc_ref_id(SEXP x, uint32_t max_len, int foreign, uint32_t caps);
 int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
-                      uint32_t inline_max, SEXP x);
+                      uint32_t inline_max, SEXP x, int foreign, uint32_t caps);
 /* The foreign-handle SHM_VEC gate: the baseline layouts (an
    attribute-free atomic — ALTREP admitted, the layout write copying
    through *_GET_REGION — or a class-only integer64) plus whatever the
@@ -551,9 +555,6 @@ int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
    peer's set takes the interop writer instead. */
 int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
                              uint32_t caps, mizu_view_layout_plan *plan);
-/* The REF half of the filter: a view re-sent top-level crosses by
-   reference only when the peer wraps its layout. */
-int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps);
 SEXP mizu_zc_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
                   int *gone, mizu_zc_cache *oc);
 SEXP mizu_zc_ref_read(const unsigned char *payload, uint32_t len,
@@ -633,7 +634,7 @@ void mizu_r_batch_anchor_push(SEXP v);
 int mizu_r_exec_pool(const mizu_slot_hdr *hdr, const unsigned char *payload,
                      size_t limit, mizu_result_sink *sink, int catching,
                      mizu_read_ctx *ctx);
-void mizu_r_publish_err(mizu_result_sink *sink, SEXP cond, uint64_t ident);
+int mizu_r_publish_err(mizu_result_sink *sink, SEXP cond, uint64_t ident);
 void mizu_r_trace(mizu_trace_event event, uint64_t task_id, void *ctx);
 int mizu_r_check(void *ctx);
 void mizu_r_drop(void *ctx, void *pin);
@@ -820,7 +821,7 @@ SEXP mizu_channel_suffix(SEXP);
 SEXP mizu_channel_ready_wait_call(SEXP, SEXP);
 SEXP mizu_channel_destroy_call(SEXP);
 SEXP mizu_channel_attach_call(SEXP, SEXP);
-SEXP mizu_channel_ready_set_call(SEXP);
+SEXP mizu_channel_ready_set_call(SEXP, SEXP);
 SEXP mizu_channel_send_call(SEXP, SEXP);
 SEXP mizu_channel_send_error_call(SEXP, SEXP);
 SEXP mizu_channel_send_batch_call(SEXP, SEXP);
@@ -954,6 +955,7 @@ SEXP mizu_test_view_path_entry_empty(SEXP);
 SEXP mizu_view_create(SEXP);
 SEXP mizu_test_serialize_write(SEXP, SEXP);
 SEXP mizu_test_layout_write(SEXP, SEXP, SEXP);
+SEXP mizu_test_layout_write_staged(SEXP, SEXP, SEXP);
 SEXP mizu_test_layout_size(SEXP, SEXP);
 SEXP mizu_test_write_bytes(SEXP);
 SEXP mizu_test_view_fault(SEXP);
@@ -986,6 +988,9 @@ SEXP mizu_test_interop_account(SEXP, SEXP);
 extern int mizu_stage_bytes_test_fail;
 int mizu_test_stage_bytes_overflow(void);
 SEXP mizu_test_stage_bytes_fail(SEXP);
+void mizu_test_cancel_result_now(mizu_result_sink *);
+SEXP mizu_test_cancel_result(SEXP);
+SEXP mizu_test_rk_fail(SEXP);
 SEXP mizu_test_read_mutation(SEXP);
 void mizu_test_read_kind_mutation(const mizu_slot_hdr *);
 void mizu_test_read_len_mutation(const mizu_slot_hdr *);

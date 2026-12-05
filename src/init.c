@@ -84,7 +84,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"mizu_channel_ready_wait",     (DL_FUNC) &mizu_channel_ready_wait_call,   2},
   {"mizu_channel_destroy",        (DL_FUNC) &mizu_channel_destroy_call,      1},
   {"mizu_channel_attach",         (DL_FUNC) &mizu_channel_attach_call,       2},
-  {"mizu_channel_ready_set",      (DL_FUNC) &mizu_channel_ready_set_call,    1},
+  {"mizu_channel_ready_set",      (DL_FUNC) &mizu_channel_ready_set_call,    2},
   {"mizu_channel_send",           (DL_FUNC) &mizu_channel_send_call,         2},
   {"mizu_channel_send_error",     (DL_FUNC) &mizu_channel_send_error_call,   2},
   {"mizu_channel_send_batch",     (DL_FUNC) &mizu_channel_send_batch_call,   2},
@@ -203,6 +203,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"mizu_test_view_path_entry_empty", (DL_FUNC) &mizu_test_view_path_entry_empty, 1},
   {"mizu_test_serialize_write",   (DL_FUNC) &mizu_test_serialize_write,       2},
   {"mizu_test_layout_write",      (DL_FUNC) &mizu_test_layout_write,          3},
+  {"mizu_test_layout_write_staged", (DL_FUNC) &mizu_test_layout_write_staged, 3},
   {"mizu_test_layout_size",       (DL_FUNC) &mizu_test_layout_size,           2},
   {"mizu_test_write_bytes",       (DL_FUNC) &mizu_test_write_bytes,           1},
   {"mizu_test_view_fault",        (DL_FUNC) &mizu_test_view_fault,            1},
@@ -219,6 +220,8 @@ static const R_CallMethodDef CallEntries[] = {
   {"mizu_test_interop_geometry",  (DL_FUNC) &mizu_test_interop_geometry,      2},
   {"mizu_test_interop_account",   (DL_FUNC) &mizu_test_interop_account,       2},
   {"mizu_test_stage_bytes_fail",  (DL_FUNC) &mizu_test_stage_bytes_fail,      1},
+  {"mizu_test_cancel_result",     (DL_FUNC) &mizu_test_cancel_result,         1},
+  {"mizu_test_rk_fail",           (DL_FUNC) &mizu_test_rk_fail,               1},
   {"mizu_test_read_mutation",     (DL_FUNC) &mizu_test_read_mutation,         1},
 #endif
   {NULL, NULL, 0}

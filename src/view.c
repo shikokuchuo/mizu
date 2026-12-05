@@ -214,6 +214,10 @@ static inline int mizu_view_shm_eligible(int type) {
 
 // Type-dispatched data pointer (avoids non-API DATAPTR) -----------------------
 
+const void *mizu_view_data_ro(SEXP x) {
+  return DATAPTR_RO(x);
+}
+
 static inline void *mizu_view_data_ptr(SEXP x) {
   switch (TYPEOF(x)) {
   case REALSXP:  return (void *) REAL(x);
@@ -506,7 +510,7 @@ static R_xlen_t mizu_view_vec_Length(SEXP x) {
 static const void *mizu_view_vec_Dataptr_or_null(SEXP x) {
   SEXP d2 = R_altrep_data2(x);
   if (d2 != R_NilValue)
-    return DATAPTR_RO(d2);
+    return mizu_view_data_ro(d2);
   mizu_view_vec *v = (mizu_view_vec *) R_ExternalPtrAddr(R_altrep_data1(x));
   return v->data;
 }
@@ -515,7 +519,7 @@ static void *mizu_view_vec_Dataptr(SEXP x, Rboolean writable) {
 
   SEXP d2 = R_altrep_data2(x);
   if (d2 != R_NilValue)
-    return mizu_view_data_ptr(d2);
+    return writable ? mizu_view_data_ptr(d2) : (void *) mizu_view_data_ro(d2);
 
   mizu_view_vec *v = (mizu_view_vec *) R_ExternalPtrAddr(R_altrep_data1(x));
 
@@ -585,7 +589,7 @@ static R_xlen_t mizu_view_vec_region(SEXP x, R_xlen_t i, R_xlen_t n,
   const char *src;
   R_xlen_t len;
   if (d2 != R_NilValue) {
-    src = (const char *) DATAPTR_RO(d2);
+    src = (const char *) mizu_view_data_ro(d2);
     len = XLENGTH(d2);
   } else {
     mizu_view_vec *v = (mizu_view_vec *) R_ExternalPtrAddr(R_altrep_data1(x));
@@ -633,7 +637,7 @@ static SEXP mizu_view_vec_Extract_subset(SEXP x, SEXP indx, SEXP call) {
   const void *src;
   R_xlen_t nx;
   if (d2 != R_NilValue) {
-    src = DATAPTR_RO(d2);
+    src = mizu_view_data_ro(d2);
     nx = XLENGTH(d2);
   } else {
     mizu_view_vec *v = (mizu_view_vec *) R_ExternalPtrAddr(R_altrep_data1(x));
@@ -651,13 +655,13 @@ static SEXP mizu_view_vec_Extract_subset(SEXP x, SEXP indx, SEXP call) {
     TYPE *out = (TYPE *) dst; \
     const TYPE *s = (const TYPE *) src; \
     if (TYPEOF(indx) == INTSXP) { \
-      const int *pi = (const int *) DATAPTR_RO(indx); \
+      const int *pi = (const int *) mizu_view_data_ro(indx); \
       for (R_xlen_t i = 0; i < n; i++) { \
         const int ii = pi[i]; \
         if (ii > 0 && ii <= nx) out[i] = s[ii - 1]; else { NA_STMT; } \
       } \
     } else { \
-      const double *pd = (const double *) DATAPTR_RO(indx); \
+      const double *pd = (const double *) mizu_view_data_ro(indx); \
       const double hi = (double) nx + 1.0; \
       for (R_xlen_t i = 0; i < n; i++) { \
         const double di = pd[i]; \
@@ -789,13 +793,13 @@ static R_xlen_t mizu_view_u64_Length(SEXP x) {
 
 static const void *mizu_view_u64_Dataptr_or_null(SEXP x) {
   SEXP d2 = R_altrep_data2(x);
-  return d2 != R_NilValue ? DATAPTR_RO(d2) : NULL;
+  return d2 != R_NilValue ? mizu_view_data_ro(d2) : NULL;
 }
 
 static void *mizu_view_u64_Dataptr(SEXP x, Rboolean writable) {
   SEXP d2 = R_altrep_data2(x);
   if (d2 != R_NilValue)
-    return mizu_view_data_ptr(d2);
+    return writable ? mizu_view_data_ptr(d2) : (void *) mizu_view_data_ro(d2);
 
   mizu_view_u64 *v = (mizu_view_u64 *) R_ExternalPtrAddr(R_altrep_data1(x));
   if (!writable)
@@ -830,7 +834,7 @@ static R_xlen_t mizu_view_u64_Get_region(SEXP x, R_xlen_t i, R_xlen_t n,
   const double *src;
   R_xlen_t len;
   if (d2 != R_NilValue) {
-    src = (const double *) DATAPTR_RO(d2);
+    src = (const double *) mizu_view_data_ro(d2);
     len = XLENGTH(d2);
   } else {
     mizu_view_u64 *v = (mizu_view_u64 *) R_ExternalPtrAddr(R_altrep_data1(x));
@@ -948,14 +952,14 @@ static SEXP mizu_view_string_Elt(SEXP x, R_xlen_t i) {
 static const void *mizu_view_string_Dataptr_or_null(SEXP x) {
   SEXP d2 = R_altrep_data2(x);
   if (d2 != R_NilValue)
-    return DATAPTR_RO(d2);
+    return mizu_view_data_ro(d2);
   return NULL;
 }
 
 static void *mizu_view_string_Dataptr(SEXP x, Rboolean writable) {
   SEXP d2 = R_altrep_data2(x);
   if (d2 != R_NilValue)
-    return (void *) DATAPTR_RO(d2);
+    return (void *) mizu_view_data_ro(d2);
 
   mizu_view_str *s = (mizu_view_str *) R_ExternalPtrAddr(R_altrep_data1(x));
   R_xlen_t n = s->length;
@@ -967,7 +971,7 @@ static void *mizu_view_string_Dataptr(SEXP x, Rboolean writable) {
 
   mizu_view_release_once(&s->owned);
 
-  return (void *) DATAPTR_RO(mat);
+  return (void *) mizu_view_data_ro(mat);
 }
 
 static SEXP mizu_view_string_Duplicate(SEXP x, Rboolean deep) {
@@ -1260,7 +1264,8 @@ static void *mizu_view_list_Dataptr(SEXP x, Rboolean writable) {
     R_set_altrep_data2(x, cache);
     UNPROTECT(1);
   }
-  return mizu_view_data_ptr(R_altrep_data2(x));
+  SEXP d2 = R_altrep_data2(x);
+  return writable ? mizu_view_data_ptr(d2) : (void *) mizu_view_data_ro(d2);
 }
 
 /* COW: modification produces a regular list */
@@ -1532,7 +1537,7 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
                                     mizu_view_layout_plan *plan);
 static int mizu_view_na_present(int type, const void *src, uint64_t n);
 static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
-                                     SEXP x, int foreign,
+                                     SEXP x, int foreign, int clear_header,
                                      mizu_view_layout_plan *plan);
 static int mizu_view_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
                                     int64_t *attrs, int *na_free);
@@ -1674,7 +1679,7 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
    clean leaves' unspent validity bytes). A plan supplies each attribute
    blob's recorded size; string and serialized leaves report their own. */
 static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
-                                     SEXP x, int foreign,
+                                     SEXP x, int foreign, int clear_header,
                                      mizu_view_layout_plan *plan) {
 
   R_CheckStack();
@@ -1687,10 +1692,11 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
     Rf_error("mizu: list layout geometry overflow");
   mizu_view_need(capacity, 0, cur);
 
-  /* Reserved header bytes [24-63] are zeroed on every write: an embedder
-     may recycle regions, so no stale field may survive a reuse. */
-  mizu_view_fill(base, capacity, MIZU_ZC_REFCOUNT_OFF, 0,
-                 MIZU_HEADER_SIZE - MIZU_ZC_REFCOUNT_OFF);
+  /* Nested headers always clear here. A staged root's band was cleared by
+     its zc checkout; direct roots retain the self-clearing contract. */
+  if (clear_header)
+    mizu_view_fill(base, capacity, MIZU_ZC_REFCOUNT_OFF, 0,
+                   MIZU_HEADER_SIZE - MIZU_ZC_REFCOUNT_OFF);
   uint32_t flags = Rf_isS4(x) ? MIZU_VIEW_FLAG_S4 : 0u;
   mizu_view_put(base, capacity, MIZU_VIEW_FLAGS_OFF, &flags, 4);
 
@@ -1732,7 +1738,7 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
       SEXP coerced = (type == LISTSXP) ? Rf_coerceVector(elt, VECSXP) : elt;
       PROTECT(coerced);
       size_t written = mizu_view_nested_write(base + cur, capacity - cur,
-                                              coerced, foreign, plan);
+                                              coerced, foreign, 1, plan);
       entry.sexptype = VECSXP;
       entry.attrs_size = 0;
       entry.length = (int64_t) XLENGTH(coerced);
@@ -1769,7 +1775,7 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
             break;
           }
         } else {
-          memcpy(base + cur, DATAPTR_RO(elt), raw_size);
+          memcpy(base + cur, mizu_view_data_ro(elt), raw_size);
         }
       }
       if (elt_attrs != R_NilValue && !int64)
@@ -2029,7 +2035,8 @@ static int mizu_view_na_present(int type, const void *src, uint64_t n) {
    atomic admitted on a foreign handle, zc.c's baseline) copies through
    *_GET_REGION — never expanded on the sender. */
 static size_t mizh_write(unsigned char *base, size_t capacity, SEXP x,
-                         int foreign, mizu_view_layout_plan *plan) {
+                         int foreign, int clear_header,
+                         mizu_view_layout_plan *plan) {
 
   int int64 = mizu_view_is_int64_any(x);
   int type = TYPEOF(x);
@@ -2040,7 +2047,8 @@ static size_t mizh_write(unsigned char *base, size_t capacity, SEXP x,
     Rf_error("mizu: atomic layout geometry overflow");
   mizu_view_need(capacity, 0, body_size);
 
-  mizu_view_fill(base, capacity, 0, 0, MIZU_HEADER_SIZE);
+  if (clear_header)
+    mizu_view_fill(base, capacity, 0, 0, MIZU_HEADER_SIZE);
   if (ALTREP(x) && DATAPTR_OR_NULL(x) == NULL) {
     switch (type) {
     case LGLSXP:
@@ -2058,7 +2066,7 @@ static size_t mizh_write(unsigned char *base, size_t capacity, SEXP x,
       break;
     }
   } else {
-    memcpy(base + MIZU_HEADER_SIZE, DATAPTR_RO(x), data_size);
+    memcpy(base + MIZU_HEADER_SIZE, mizu_view_data_ro(x), data_size);
   }
 
   size_t attrs_size = 0;
@@ -2139,11 +2147,13 @@ static size_t mizs_size(SEXP x, mizu_view_layout_plan *plan) {
    header fields are written last, once both sizes are known. The string
    block carries its own validity bitmap — no header section. */
 static size_t mizs_write(unsigned char *base, size_t capacity, SEXP x,
-                         int foreign, mizu_view_layout_plan *plan) {
+                         int foreign, int clear_header,
+                         mizu_view_layout_plan *plan) {
 
   R_xlen_t n = XLENGTH(x);
   mizu_view_need(capacity, 0, MIZU_HEADER_SIZE);
-  mizu_view_fill(base, capacity, 0, 0, MIZU_HEADER_SIZE);
+  if (clear_header)
+    mizu_view_fill(base, capacity, 0, 0, MIZU_HEADER_SIZE);
   size_t str_size = mizu_view_write_strings(base + MIZU_HEADER_SIZE,
                                             capacity - MIZU_HEADER_SIZE,
                                             x, foreign);
@@ -2239,8 +2249,9 @@ size_t mizu_view_layout_size_plan(SEXP x, int foreign, const size_t *sums,
 /* mori-vendor: strip end layout-size-wrappers */
 
 static size_t mizu_view_layout_write_impl(unsigned char *base, size_t capacity,
-                                          SEXP x, int foreign,
+                                          SEXP x, int foreign, int staged,
                                           mizu_view_layout_plan *plan) {
+  const int clear_header = !staged;
   int type = TYPEOF(x);
   if (type == VECSXP || type == LISTSXP) {
     if (type == LISTSXP) {
@@ -2248,31 +2259,53 @@ static size_t mizu_view_layout_write_impl(unsigned char *base, size_t capacity,
     } else {
       PROTECT(x);
     }
-    size_t total = mizu_view_nested_write(base, capacity, x, foreign, plan);
+    size_t total = mizu_view_nested_write(base, capacity, x, foreign,
+                                          clear_header, plan);
     UNPROTECT(1);
     return total;
   }
-  if (type == STRSXP) return mizs_write(base, capacity, x, foreign, plan);
+  if (type == STRSXP)
+    return mizs_write(base, capacity, x, foreign, clear_header, plan);
   if (!mizu_view_shm_eligible(type))
     Rf_error("mizu: value has no shared-memory layout");
-  return mizh_write(base, capacity, x, foreign, plan);
+  return mizh_write(base, capacity, x, foreign, clear_header, plan);
 }
 
 /* mori-vendor: strip begin layout-write-wrapper */
 size_t mizu_view_layout_write(unsigned char *base, size_t capacity, SEXP x,
                               int foreign) {
-  return mizu_view_layout_write_impl(base, capacity, x, foreign, NULL);
+  return mizu_view_layout_write_impl(base, capacity, x, foreign, 0, NULL);
 }
 /* mori-vendor: strip end layout-write-wrapper */
 
 size_t mizu_view_layout_write_plan(unsigned char *base, size_t capacity,
                                    SEXP x, int foreign,
                                    mizu_view_layout_plan *plan) {
-  size_t total = mizu_view_layout_write_impl(base, capacity, x, foreign, plan);
+  size_t total = mizu_view_layout_write_impl(base, capacity, x, foreign, 0,
+                                             plan);
   if (plan->at != plan->n)
     Rf_error("mizu: layout write disagrees with its size pass");
   return total;
 }
+
+/* mori-vendor: strip begin staged-layout-writers */
+/* Embedder-only: the zc checkout owns the staged root's reserved-band clear;
+   direct and mori writes keep the self-clearing variants above. */
+size_t mizu_view_layout_write_staged(unsigned char *base, size_t capacity,
+                                     SEXP x, int foreign) {
+  return mizu_view_layout_write_impl(base, capacity, x, foreign, 1, NULL);
+}
+
+size_t mizu_view_layout_write_plan_staged(unsigned char *base, size_t capacity,
+                                          SEXP x, int foreign,
+                                          mizu_view_layout_plan *plan) {
+  size_t total = mizu_view_layout_write_impl(base, capacity, x, foreign, 1,
+                                             plan);
+  if (plan->at != plan->n)
+    Rf_error("mizu: layout write disagrees with its size pass");
+  return total;
+}
+/* mori-vendor: strip end staged-layout-writers */
 
 /* Until the producer wrap is preserved the fresh region is C-owned;
    afterwards its two finalizers own the mapping and name. */

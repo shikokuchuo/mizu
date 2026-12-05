@@ -13,7 +13,14 @@ test_that("the direct task decoder is available in the hook build", {
   expect_identical(.Call(mizu:::mizu_codec_read_task_alloc_call, task), 0)
   f <- evalq(function(x) x + 1, globalenv())
   closure_task <- .Call(mizu:::mizu_codec_write_call, list(f, list(1L)))
+  expect_true(.Call(mizu:::mizu_codec_read_task_call, closure_task))
   expect_gt(.Call(mizu:::mizu_codec_read_task_alloc_call, closure_task), 0)
+  trailing <- c(task, as.raw(0))
+  expect_false(.Call(mizu:::mizu_codec_read_task_call, trailing))
+  expect_error(
+    .Call(mizu:::mizu_codec_read_call, trailing),
+    "corrupt payload stream"
+  )
   expect_false(.Call(
     mizu:::mizu_codec_read_task_call,
     .Call(

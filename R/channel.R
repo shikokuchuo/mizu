@@ -324,7 +324,7 @@ peer_main <- function(token) {
   # below — this fires only on an abnormal unwinding (e.g. the err send in
   # the error handler itself failing), so the host still reads CLOSED
   on.exit(.Call(mizu_channel_close_signal, ch))
-  .Call(mizu_channel_ready_set, ch)
+  .Call(mizu_channel_ready_set, ch, expr)
   env <- new.env(parent = globalenv())
   env[["ch"]] <- ch
   status <- 0L
