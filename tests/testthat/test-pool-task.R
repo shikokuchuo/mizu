@@ -45,6 +45,51 @@ test_that("split task decoding handles constant and ordinary closure tasks", {
   pool_end(p)
 })
 
+test_that("an attributed task envelope takes the generic decode fallback", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  task <- structure(list(quote(41L + 1L), list()), names = c("expr", "args"))
+  t <- .Call(mizu:::mizu_pool_submit, p[["ctrl"]], task, Inf, 0L)
+  pool_step(p)
+  expect_identical(mizu_collect(t, timeout = 5), 42L)
+
+  bad <- .Call(mizu:::mizu_pool_submit, p[["ctrl"]], 1L, Inf, 0L)
+  pool_step(p)
+  expect_error(mizu_collect(bad, timeout = 5), "corrupt task payload")
+})
+
+test_that("a trailing direct task stream takes the generic decode fallback", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  t <- mizu_submit(p[["ctrl"]], NULL)
+  rw <- .Call(
+    mizu:::mizu_region_open,
+    mizu_pool_info(p[["ctrl"]])[["name"]],
+    TRUE
+  )
+  base <- 128L + 256L + 8L * 128L + 256L + 256L
+  len <- readBin(
+    .Call(mizu:::mizu_peek, rw, base + 28L, 4L),
+    "integer",
+    n = 1L,
+    size = 4L,
+    endian = "little"
+  )
+  .Call(
+    mizu:::mizu_poke,
+    rw,
+    base + 28L,
+    writeBin(len + 1L, raw(), size = 4L, endian = "little")
+  )
+  .Call(mizu:::mizu_poke, rw, base + 40L + len, as.raw(0L))
+  pool_step(p)
+  expect_error(mizu_collect(t, timeout = 5), "corrupt payload stream")
+
+  alive <- mizu_submit(p[["ctrl"]], "alive")
+  pool_step(p)
+  expect_identical(mizu_collect(alive, timeout = 5), "alive")
+})
+
 test_that("codec streams carry task args and attributed results", {
   p <- pool_pair()
   # named args cross as a codec stream (the envelope is a named list)
