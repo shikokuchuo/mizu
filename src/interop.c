@@ -1676,20 +1676,17 @@ static void ixw_node(mizu_ixw *w, SEXP x) {
       IXW_PUT(w, mizu_ix_put_ref, CHAR(cs), (uint32_t) LENGTH(cs));
       return;
     }
-    if (mizu_view_check(x)) {
-      SEXP id = PROTECT(mizu_zc_ref_id(x, MIZU_VIEW_REF_SPAN_MAX,
-                                      w->h != NULL, w->caps));
-      if (id != R_NilValue) {
-        const char *s = CHAR(STRING_ELT(id, 0));
-        const uint32_t len = (uint32_t) strlen(s);
-        IXW_PUT(w, mizu_ix_put_ref, s, len);
-        mizu_zc_ref_mark(x);
-        if (w->plan != NULL) w->plan->has_ref = 1;
-        UNPROTECT(1);
-        return;
-      }
+    SEXP id = PROTECT(mizu_zc_ref_id(x, MIZU_VIEW_REF_SPAN_MAX,
+                                    w->h != NULL, w->caps));
+    if (id != R_NilValue) {
+      SEXP cs = STRING_ELT(id, 0);
+      IXW_PUT(w, mizu_ix_put_ref, CHAR(cs), (uint32_t) LENGTH(cs));
+      mizu_zc_ref_mark(x);
+      if (w->plan != NULL) w->plan->has_ref = 1;
       UNPROTECT(1);
+      return;
     }
+    UNPROTECT(1);
     /* the plan's candidate record lives in the walk itself
        (the pre-scan's predicates are the gate's own, a REF-able view
        never a candidate — the branch above returned). A layout-eligible

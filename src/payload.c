@@ -278,8 +278,8 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
      The foreign filter runs ahead of the claim: a view whose layout the
      submitter cannot wrap takes the interop writer below as a value copy
      off the shared pages. */
-  if ((!foreign || mizu_zc_ref_foreign_ok(x, rh->peer_caps)) &&
-      mizu_zc_ref_stage(hdr, payload, inline_max, x)) {
+  if (mizu_zc_ref_stage(hdr, payload, inline_max, x, foreign,
+                        rh->peer_caps)) {
     mizu_r_pin(h, ctx, x);
     return;
   }

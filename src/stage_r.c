@@ -139,8 +139,8 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
                        mizu_r_stage_channel);
     return 0;
   }
-  if ((!foreign || mizu_zc_ref_foreign_ok(x, rh->peer_caps)) &&
-      mizu_zc_ref_stage(hdr, payload, inline_max, x)) {
+  if (mizu_zc_ref_stage(hdr, payload, inline_max, x, foreign,
+                        rh->peer_caps)) {
     /* a mizu-native view crosses by reference (REF) at any size — required
        once SHM_VEC views exist: the serialize-hook fallback resolves
        uncounted, and the producer could recycle under the far side's view;

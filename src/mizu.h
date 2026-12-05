@@ -547,7 +547,7 @@ void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                    mizu_view_layout_plan *plan);
 SEXP mizu_zc_ref_id(SEXP x, uint32_t max_len, int foreign, uint32_t caps);
 int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
-                      uint32_t inline_max, SEXP x);
+                      uint32_t inline_max, SEXP x, int foreign, uint32_t caps);
 /* The foreign-handle SHM_VEC gate: the baseline layouts (an
    attribute-free atomic — ALTREP admitted, the layout write copying
    through *_GET_REGION — or a class-only integer64) plus whatever the
@@ -555,9 +555,6 @@ int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
    peer's set takes the interop writer instead. */
 int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
                              uint32_t caps, mizu_view_layout_plan *plan);
-/* The REF half of the filter: a view re-sent top-level crosses by
-   reference only when the peer wraps its layout. */
-int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps);
 SEXP mizu_zc_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
                   int *gone, mizu_zc_cache *oc);
 SEXP mizu_zc_ref_read(const unsigned char *payload, uint32_t len,

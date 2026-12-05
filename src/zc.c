@@ -677,10 +677,9 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
 }
 
 /* The REF half of the filter: a view re-sent top-level crosses by
-   reference only when the peer wraps its layout (the claim marks the
-   region REFHELD, so the filter runs ahead of mizu_zc_ref_stage). */
-int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps) {
-  if (!mizu_view_check(x)) return 1;   /* not a view: REF never claims it */
+   reference only when the peer wraps its layout. It runs ahead of the
+   identifier walk and the claim's REFHELD mark. */
+static int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps) {
   switch (TYPEOF(x)) {
   case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP: case RAWSXP:
     if (!ANY_ATTRIB(x) || mizu_view_is_int64_any(x)) return 1;
@@ -977,7 +976,9 @@ void mizu_zc_ref_mark(SEXP x) {
    Fresh identifiers leave UNPROTECTED; the caller protects before any
    allocation. The foreign filter stays ahead of the REFHELD mark. */
 SEXP mizu_zc_ref_id(SEXP x, uint32_t max_len, int foreign, uint32_t caps) {
-  if (!mizu_view_check(x)) return R_NilValue;
+  if (!mizu_view_check(x) ||
+      (foreign && !mizu_zc_ref_foreign_ok(x, caps)))
+    return R_NilValue;
   /* data2 set on a vector or string view means COW-materialized: the
      release already fired (the region may be recycled) and the private
      copy may hold mutations — such a view must cross by value. A list
@@ -990,12 +991,11 @@ SEXP mizu_zc_ref_id(SEXP x, uint32_t max_len, int foreign, uint32_t caps) {
     UNPROTECT(1);
     return R_NilValue;
   }
-  const size_t len = strlen(CHAR(STRING_ELT(id, 0)));
+  const size_t len = (size_t) LENGTH(STRING_ELT(id, 0));
   /* a locally re-attributed view crosses by value: the REF resolves the
      region's attributes and would silently drop the local edit */
   if (len == 0 || len > (size_t) max_len ||
-      !mizu_view_attrs_match(x, id) ||
-      (foreign && !mizu_zc_ref_foreign_ok(x, caps))) {
+      !mizu_view_attrs_match(x, id)) {
     UNPROTECT(1);
     return R_NilValue;
   }
@@ -1004,18 +1004,18 @@ SEXP mizu_zc_ref_id(SEXP x, uint32_t max_len, int foreign, uint32_t caps) {
 }
 
 int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
-                     uint32_t inline_max, SEXP x) {
-  SEXP id = PROTECT(mizu_zc_ref_id(x, inline_max, 0, 0));
+                      uint32_t inline_max, SEXP x, int foreign, uint32_t caps) {
+  SEXP id = PROTECT(mizu_zc_ref_id(x, inline_max, foreign, caps));
   if (id == R_NilValue) {
     UNPROTECT(1);
     return 0;
   }
-  const char *s = CHAR(STRING_ELT(id, 0));
-  const size_t len = strlen(s);
+  SEXP cs = STRING_ELT(id, 0);
+  const size_t len = (size_t) LENGTH(cs);
   hdr->kind = MIZU_KIND_REF;
   hdr->len = (uint32_t) len;
   hdr->aux = 0;
-  memcpy(payload, s, len);
+  memcpy(payload, CHAR(cs), len);
   mizu_zc_ref_mark(x);
   UNPROTECT(1);
   return 1;
