@@ -75,9 +75,10 @@ static void chan_binding(mizu_r_handle *h, mizu_binding *b) {
 
 /* Build the extptr around a created/attached core handle: the prot chain
    ([0] the zc view cache's wrap table, [1] the pin chain, [2] the decline
-   record, [3] the notify state env) and the finalizer. */
+   record, [3] the notify state env, [4] the notify waiter workspace) and
+   the finalizer. */
 static SEXP chan_wrap(mizu_r_handle *h) {
-  SEXP prot = PROTECT(Rf_allocVector(VECSXP, 4));
+  SEXP prot = PROTECT(Rf_allocVector(VECSXP, 5));
   SET_VECTOR_ELT(prot, 0, Rf_allocVector(VECSXP, MIZU_OPEN_CACHE_MAX));
   h->zoc.wraps = VECTOR_ELT(prot, 0);
   h->prot = prot;

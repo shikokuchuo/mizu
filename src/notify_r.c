@@ -2,7 +2,7 @@
    armed handle one mizu_r_notify record bridging the core's persistent
    pure-C watch and later's main-thread queue. The record's refs: 1
    from create to handle teardown, +1 while armed
-   (state env preserved/released on the main thread only), +1 per
+   (state env borrowed from the handle prot slot), +1 per
    scheduled callback (released by the drain). All decrements are
    main-thread (the unwatch synchronizes with any in-flight callback
    first), so the count never races; the listener thread only increments. */
@@ -24,12 +24,14 @@ typedef struct mizu_r_notify_s {
   int worked;                     /* pool: the last scan settled entries — the
                                      sticky arm drops only on a wake that
                                      finds nothing enrolled */
-  SEXP state;                     /* the R state env, preserved while armed */
+  SEXP state;                     /* the R state env, borrowed while armed
+                                     (rooted in the handle prot slot) */
   /* the pool waiter registry (main thread only): one entry per enrolled
-     async consumer, the waiter envs in a parallel preserved VECSXP */
+     async consumer, the waiter envs in a parallel VECSXP rooted in the
+     handle prot slot */
   struct ntfy_ent_s *ents;
-  SEXP ws;                        /* VECSXP of waiter envs, preserved; NULL
-                                     until the first enrollment */
+  SEXP ws;                        /* VECSXP of waiter envs (prot-rooted);
+                                     NULL until the first enrollment */
   R_xlen_t n;                     /* live entries */
   R_xlen_t cap;
   size_t nwords;                  /* task words across every entry */
@@ -134,8 +136,8 @@ void mizu_r_notify_teardown(mizu_r_handle *h) {
   mizu_r_notify *rec = h->notify;
   if (rec == NULL) return;
   h->notify = NULL;
-  rec->rh = NULL;
   ntfy_reg_free(rec);
+  rec->rh = NULL;
   if (rec->watching) {
     rec->watching = 0;
     if (rec->is_pool) {
@@ -146,10 +148,7 @@ void mizu_r_notify_teardown(mizu_r_handle *h) {
   }
   if (rec->armed) {
     rec->armed = 0;
-    if (rec->state != NULL) {
-      R_ReleaseObject(rec->state);
-      rec->state = NULL;
-    }
+    rec->state = NULL;
     mizu_r_notify_unref(rec);
   }
   mizu_r_notify_unref(rec);   /* the create ref */
@@ -263,11 +262,9 @@ static void mizu_r_notify_ensure_armed(mizu_r_handle *h, SEXP state,
     rec->watching = 1;
   }
   if (!rec->armed) {
-    if (rec->state != state) {
-      if (rec->state != NULL) R_ReleaseObject(rec->state);
-      R_PreserveObject(state);
-      rec->state = state;
-    }
+    /* borrowed: the state env lives in the handle's prot slot for the
+       handle's lifetime, so the armed window needs no root of its own. */
+    rec->state = state;
     rec->armed = 1;
     atomic_fetch_add_explicit(&rec->refs, 1, memory_order_relaxed);
   }
@@ -282,10 +279,7 @@ static void mizu_r_notify_disarm(mizu_r_handle *h) {
     (void) mizu_channel_notify_arm((mizu_channel *) h->core, 0, NULL);
   }
   rec->armed = 0;
-  if (rec->state != NULL) {
-    R_ReleaseObject(rec->state);
-    rec->state = NULL;
-  }
+  rec->state = NULL;
   mizu_r_notify_unref(rec);
 }
 
@@ -304,6 +298,11 @@ SEXP mizu_chan_notify_peek(SEXP xp) {
 SEXP mizu_chan_notify_set(SEXP xp, SEXP state) {
   if (TYPEOF(xp) != EXTPTRSXP || R_ExternalPtrTag(xp) != mizu_ntfy_chan_tag)
     Rf_error("mizu: not a channel handle");
+  mizu_r_handle *h = (mizu_r_handle *) R_ExternalPtrAddr(xp);
+  /* the record borrows the slot env while armed: swapping it then would
+     dangle the record's pointer */
+  if (h != NULL && h->notify != NULL && h->notify->armed)
+    Rf_error("mizu: the notify state env is fixed while armed");
   SET_VECTOR_ELT(R_ExternalPtrProtected(xp), MIZU_CHAN_NTFY_SLOT, state);
   return state;
 }
@@ -318,6 +317,11 @@ SEXP mizu_pool_notify_peek(SEXP xp) {
 SEXP mizu_pool_notify_set(SEXP xp, SEXP state) {
   if (TYPEOF(xp) != EXTPTRSXP || R_ExternalPtrTag(xp) != mizu_ntfy_pool_tag)
     Rf_error("mizu: not a pool handle");
+  mizu_r_handle *h = (mizu_r_handle *) R_ExternalPtrAddr(xp);
+  /* the record borrows the slot env while armed: swapping it then would
+     dangle the record's pointer */
+  if (h != NULL && h->notify != NULL && h->notify->armed)
+    Rf_error("mizu: the notify state env is fixed while armed");
   SET_VECTOR_ELT(R_ExternalPtrProtected(xp), MIZU_POOL_NTFY_SLOT, state);
   return state;
 }
@@ -337,8 +341,8 @@ SEXP mizu_chan_notify_arm_call(SEXP xp, SEXP state) {
   mizu_r_notify_ensure_armed(h, state, 0);
   int avail = 0;
   if (mizu_channel_notify_arm(c, 1, &avail) != MIZU_OK) {
-    /* the same rollback as the pool enroll: a fresh arm cycle's preserved
-       state env does not outlive the raise */
+    /* the same rollback as the pool enroll: a fresh arm cycle does not
+       outlive the raise */
     if (!was_armed) mizu_r_notify_disarm(h);
     ntfy_chan_raise(c);
   }
@@ -366,7 +370,8 @@ static void ntfy_reg_free(mizu_r_notify *rec) {
   rec->n = rec->cap = 0;
   rec->nwords = 0;
   if (rec->ws != NULL) {
-    R_ReleaseObject(rec->ws);
+    SET_VECTOR_ELT(rec->rh->prot, rec->is_pool ? MIZU_POOL_NTFY_WS_SLOT :
+                    MIZU_CHAN_NTFY_WS_SLOT, R_NilValue);
     rec->ws = NULL;
   }
 }
@@ -382,8 +387,8 @@ static void ntfy_reg_reserve(mizu_r_notify *rec) {
   SEXP ws = PROTECT(Rf_allocVector(VECSXP, cap));
   for (R_xlen_t i = 0; i < rec->n; i++)
     SET_VECTOR_ELT(ws, i, VECTOR_ELT(rec->ws, i));
-  R_PreserveObject(ws);
-  if (rec->ws != NULL) R_ReleaseObject(rec->ws);
+  SET_VECTOR_ELT(rec->rh->prot, rec->is_pool ? MIZU_POOL_NTFY_WS_SLOT :
+                  MIZU_CHAN_NTFY_WS_SLOT, ws);
   rec->ws = ws;
   rec->cap = cap;
   UNPROTECT(1);

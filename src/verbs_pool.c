@@ -66,9 +66,9 @@ static void pool_binding(mizu_r_handle *h, mizu_binding *b, int worker) {
 /* Build the extptr around a created/joined/attached core handle: the prot
    chain ([0] eval env, [1] trace fn, [2] map cache, [3] the zc view cache's
    wrap table, [4] the pin chain, [5] the decline record, [6] the notify
-   state env) and the finalizer. */
+   state env, [7] the notify waiter workspace) and the finalizer. */
 static SEXP pool_wrap(mizu_r_handle *h) {
-  SEXP prot = PROTECT(Rf_allocVector(VECSXP, 7));
+  SEXP prot = PROTECT(Rf_allocVector(VECSXP, 8));
   SET_VECTOR_ELT(prot, 3, Rf_allocVector(VECSXP, MIZU_OPEN_CACHE_MAX));
   h->zoc.wraps = VECTOR_ELT(prot, 3);
   h->prot = prot;

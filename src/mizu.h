@@ -69,11 +69,14 @@ typedef struct mizu_zc_cache_s {
    (a mizu_channel or mizu_pool) is opaque; everything R-side rides here: the
    prot chain (GC-visible slots) and the zc view cache — keyed on SEXP views,
    so it cannot live in the R-free core. Channel prot: [0] zoc wraps,
-   [1] pin chain, [2] decline record, [3] notify state env. Pool prot:
-   [0] eval env, [1] trace fn, [2] map cache, [3] zoc wraps, [4] pin chain,
-   [5] decline record, [6] notify state env. */
+   [1] pin chain, [2] decline record, [3] notify state env, [4] notify
+   waiter workspace. Pool prot: [0] eval env, [1] trace fn, [2] map cache,
+   [3] zoc wraps, [4] pin chain, [5] decline record, [6] notify state env,
+   [7] notify waiter workspace. */
 #define MIZU_CHAN_NTFY_SLOT 3
 #define MIZU_POOL_NTFY_SLOT 6
+#define MIZU_CHAN_NTFY_WS_SLOT 4
+#define MIZU_POOL_NTFY_WS_SLOT 7
 typedef struct mizu_r_handle_s {
   mizu_handle *core;         /* the core handle; NULL after destroy */
   SEXP prot;                /* the extptr's prot chain */
