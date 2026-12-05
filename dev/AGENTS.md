@@ -136,10 +136,21 @@ The flow reverses for the view layer: `src/view.h`, `src/view.c`,
 `src/serialize.c` (the ALTREP consumer classes, the MIZH/MIZS/MIZL
 layout oracle/writer, the exact-size serialize streams) are first-class
 sources — mizu is their upstream, and mori vendors them from this repo
-(`tools/vendor-mizu.sh` there), applying the reverse substitution set
+(`tools/vendor.sh` there), applying the reverse substitution set
 (`mizu_view_` → `mori_`, the libmizu region names → mori’s vendored
 names, and the class names / extptr tags / error prefix onto mori’s
-namespace).
+namespace). The embedder-only stretches mori strips after substitution
+(the hook setters, the u64 landing class, the attrs interchange
+parse/match island, the exported layout wrappers, the remote-leaf
+directory walk, `mizu_view_release_now`, `mizu_view_altrep_fini`, the
+strict `mizu_view_is_int64`) are bracketed by paired
+`/* mori-vendor: strip begin <key> */` /
+`/* mori-vendor: strip end <key> */` comments: mori’s script deletes
+exactly those blocks and greps the result for their symbols. These
+markers are load-bearing vendoring anchors — keep them paired, keep the
+key spellings, move them with their code, and give any new embedder-only
+surface its own pair; never let mori anchor on code lines (code moves
+under an anchor, markers move with it).
 
 Arrow data is its own path, not the value tiers: the vendored core’s
 `arrow.c` writes the Arrow C Data Interface → MIZL frame (shared with
