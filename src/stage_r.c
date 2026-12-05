@@ -895,39 +895,38 @@ static SEXP pool_task_body(void *data) {
       Rf_error("mizu: task in a foreign private codec");
     }
   }
-  SEXP expr = NULL, args = NULL;
   const uint32_t kind = c->hdr->kind;
   const uint32_t entry_len = c->hdr->len;
-  mizu_codec_task_read task;
-  if (kind == MIZU_KIND_INLINE && entry_len <= c->limit)
-    expr = mizu_codec_read_task(c->payload, (size_t) entry_len, &task);
-  if (expr != NULL) {
-    PROTECT(expr);
-    args = mizu_codec_read_task_args(&task);
-    if (args != NULL) {
-      PROTECT(args);
-    } else {
-      UNPROTECT(1);
-      expr = NULL;
+  if (kind == MIZU_KIND_INLINE && entry_len <= c->limit) {
+    mizu_codec_task_read task;
+    SEXP expr = mizu_codec_read_task(c->payload, (size_t) entry_len, &task);
+    if (expr != NULL) {
+      PROTECT(expr);
+      SEXP args = mizu_codec_read_task_args(&task);
+      if (args != NULL) {
+        PROTECT(args);
+        SEXP value = pool_eval_expr(c->prot, expr, args);
+        UNPROTECT(2);              /* expr, args */
+        return value;
+      }
+      UNPROTECT(1);                /* expr */
     }
   }
-  if (expr == NULL) {
-    /* a spilled private frame reads from the bytes the dispatch already
-       resolved — a second open would be a cache probe at best */
-    SEXP pl = kind == MIZU_KIND_SHM_RAW && bytes != NULL ?
-      mizu_stream_read(bytes, blen, c->ctx, 0) :
-      mizu_payload_read(c->hdr, kind, c->payload, (uint32_t) c->limit,
-                        c->ctx, 0);
-    if (c->ctx->gone) {
-      c->died = 1;
-      return R_NilValue;
-    }
-    if (pl == NULL || TYPEOF(pl) != VECSXP || Rf_xlength(pl) != 2 ||
-        TYPEOF(VECTOR_ELT(pl, 1)) != VECSXP)
-      Rf_error("mizu: corrupt task payload");
-    expr = PROTECT(VECTOR_ELT(pl, 0));
-    args = PROTECT(VECTOR_ELT(pl, 1));
+  /* a spilled private frame reads from the bytes the dispatch already
+     resolved — a second open would be a cache probe at best */
+  SEXP pl = kind == MIZU_KIND_SHM_RAW && bytes != NULL ?
+    mizu_stream_read(bytes, blen, c->ctx, 0) :
+    mizu_payload_read(c->hdr, kind, c->payload, (uint32_t) c->limit,
+                      c->ctx, 0);
+  if (c->ctx->gone) {
+    c->died = 1;
+    return R_NilValue;
   }
+  if (pl == NULL || TYPEOF(pl) != VECSXP || Rf_xlength(pl) != 2 ||
+      TYPEOF(VECTOR_ELT(pl, 1)) != VECSXP)
+    Rf_error("mizu: corrupt task payload");
+  SEXP expr = PROTECT(VECTOR_ELT(pl, 0));
+  SEXP args = PROTECT(VECTOR_ELT(pl, 1));
   SEXP value = pool_eval_expr(c->prot, expr, args);
   UNPROTECT(2);                    /* expr, args */
   return value;
