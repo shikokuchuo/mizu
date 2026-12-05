@@ -18,7 +18,9 @@ static R_altrep_class_t mizu_view_logical_class;
 static R_altrep_class_t mizu_view_raw_class;
 static R_altrep_class_t mizu_view_complex_class;
 static R_altrep_class_t mizu_view_string_class;
+/* mori-vendor: strip begin u64-class-decl */
 R_altrep_class_t mizu_view_u64_class;
+/* mori-vendor: strip end u64-class-decl */
 static SEXP mizu_view_shm_tag;    /* tag on SHM mapping extptrs (addr is mizu_shm *) */
 static SEXP mizu_view_host_tag;   /* tag on host-only unlink extptrs (addr is mizu_shm *) */
 static SEXP mizu_view_owned_tag;  /* tag on every view ALTREP data1 extptr; addr type dispatched via TYPEOF(x) */
@@ -29,6 +31,7 @@ static mizu_view_resolve_hook_fn mizu_view_resolve_hook;
 
 static mizu_view_open_hook_fn mizu_view_open_hook;
 
+/* mori-vendor: strip begin wire-hook-setters */
 void mizu_view_set_wire_hooks(mizu_view_emit_hook_fn emit, mizu_view_resolve_hook_fn resolve) {
   mizu_view_emit_hook = emit;
   mizu_view_resolve_hook = resolve;
@@ -37,11 +40,13 @@ void mizu_view_set_wire_hooks(mizu_view_emit_hook_fn emit, mizu_view_resolve_hoo
 void mizu_view_set_open_hook(mizu_view_open_hook_fn hook) {
   mizu_view_open_hook = hook;
 }
+/* mori-vendor: strip end wire-hook-setters */
 
 static mizu_view_attrs_size_fn mizu_view_attrs_size_hook;
 static mizu_view_attrs_write_fn mizu_view_attrs_write_hook;
 static mizu_view_attrs_read_fn mizu_view_attrs_read_hook;
 
+/* mori-vendor: strip begin attrs-hook-setters */
 void mizu_view_set_attrs_hooks(mizu_view_attrs_size_fn size,
                                mizu_view_attrs_write_fn write,
                                mizu_view_attrs_read_fn read) {
@@ -55,6 +60,7 @@ static mizu_view_attrs_parse_fn mizu_view_attrs_parse_hook;
 void mizu_view_set_attrs_parse_hook(mizu_view_attrs_parse_fn parse) {
   mizu_view_attrs_parse_hook = parse;
 }
+/* mori-vendor: strip end attrs-hook-setters */
 
 static int mizu_view_size_add(size_t a, size_t b, size_t *out) {
   if (b > SIZE_MAX - a) return 0;
@@ -258,9 +264,11 @@ static int view_int64_classed(SEXP x, int altrep_ok) {
 #endif
 }
 
+/* mori-vendor: strip begin strict-int64-gate */
 int mizu_view_is_int64(SEXP x) {
   return view_int64_classed(x, 0);
 }
+/* mori-vendor: strip end strict-int64-gate */
 
 /* The ALTREP-tolerant half: the capability gates and the interop writer ask
    only whether the class rides the wire tag (an INT64 view's region header
@@ -705,6 +713,7 @@ SEXP mizu_view_vec_wrap(const void *data, R_xlen_t length, int sexptype,
   return result;
 }
 
+/* mori-vendor: strip begin u64-view-class */
 // ALTREP uint64 view (the MIZU_CAP_MIZL_U64V landing) ------------------------
 
 /* The region's u64 lanes stay authoritative — the read-only
@@ -876,6 +885,7 @@ SEXP mizu_view_u64_rewrap(SEXP x) {
   UNPROTECT(1);
   return result;
 }
+/* mori-vendor: strip end u64-view-class */
 
 // ALTSTRING methods -----------------------------------------------------------
 
@@ -2201,6 +2211,7 @@ static size_t mizu_view_layout_size_impl(SEXP x, int *ok, int foreign,
   return 0;
 }
 
+/* mori-vendor: strip begin layout-size-wrappers */
 size_t mizu_view_layout_size(SEXP x, int foreign) {
   int ok = 1;
   return mizu_view_layout_size_impl(x, &ok, foreign, NULL, NULL);
@@ -2225,6 +2236,7 @@ size_t mizu_view_layout_size_plan(SEXP x, int foreign, const size_t *sums,
   if (total == 0 || (sums != NULL && sp.left != 0)) return 0;
   return total;
 }
+/* mori-vendor: strip end layout-size-wrappers */
 
 static size_t mizu_view_layout_write_impl(unsigned char *base, size_t capacity,
                                           SEXP x, int foreign,
@@ -2246,10 +2258,12 @@ static size_t mizu_view_layout_write_impl(unsigned char *base, size_t capacity,
   return mizh_write(base, capacity, x, foreign, plan);
 }
 
+/* mori-vendor: strip begin layout-write-wrapper */
 size_t mizu_view_layout_write(unsigned char *base, size_t capacity, SEXP x,
                               int foreign) {
   return mizu_view_layout_write_impl(base, capacity, x, foreign, NULL);
 }
+/* mori-vendor: strip end layout-write-wrapper */
 
 size_t mizu_view_layout_write_plan(unsigned char *base, size_t capacity,
                                    SEXP x, int foreign,
@@ -2451,6 +2465,7 @@ int mizu_view_refable(SEXP x) {
   return !ANY_ATTRIB(x);
 }
 
+/* mori-vendor: strip begin attrs-match-island */
 /* A pairlist attribute set as a named list, for cross-form comparison
    (a region blob written under another R version's container form, the
    embedder form's dict): VECSXP passes through. */
@@ -2643,6 +2658,7 @@ int mizu_view_attrs_match(SEXP x, SEXP id) {
   UNPROTECT(5);
   return eq;
 }
+/* mori-vendor: strip end attrs-match-island */
 
 SEXP mizu_view_is_shared(SEXP x) {
   return Rf_ScalarLogical(mizu_view_check(x));
@@ -3072,12 +3088,15 @@ static SEXP mizu_view_unwrap_remote(unsigned char *base, int64_t region_size,
   return result;
 }
 
+/* mori-vendor: strip begin release-now */
 void mizu_view_release_now(SEXP x) {
   if (!mizu_view_check(x)) return;
   mizu_view_owned *o = (mizu_view_owned *) R_ExternalPtrAddr(R_altrep_data1(x));
   if (o != NULL) mizu_view_release_once(o);
 }
+/* mori-vendor: strip end release-now */
 
+/* mori-vendor: strip begin remote-leaf-walk */
 // Remote-leaf directory walk ----------------------------------------------------
 
 /* Iterates with an explicit stack (nesting depth is region-bounded, not
@@ -3142,6 +3161,7 @@ void mizu_view_mizl_remote_walk(unsigned char *base, int64_t region_size,
   free(st);
 #undef MIZU_WALK_FAIL
 }
+/* mori-vendor: strip end remote-leaf-walk */
 
 /* Vec and list classes: a STRSXP state is always an SHM identifier (their
    materialized fallbacks are atomic vectors or VECSXP, never STRSXP), so a
@@ -3247,6 +3267,7 @@ void mizu_view_altrep_init(DllInfo *dll, SEXP cache_wraps) {
   R_set_altcomplex_Get_region_method(mizu_view_complex_class,
                                      mizu_view_complex_Get_region);
 
+  /* mori-vendor: strip begin u64-registration */
   mizu_view_u64_class = R_make_altreal_class("mizu_u64", "mizu", dll);
   R_set_altrep_Length_method(mizu_view_u64_class, mizu_view_u64_Length);
   R_set_altvec_Dataptr_method(mizu_view_u64_class, mizu_view_u64_Dataptr);
@@ -3259,6 +3280,7 @@ void mizu_view_altrep_init(DllInfo *dll, SEXP cache_wraps) {
                                        mizu_view_u64_Serialized_state);
   R_set_altrep_Unserialize_method(mizu_view_u64_class,
                                   mizu_view_Unserialize);
+  /* mori-vendor: strip end u64-registration */
 
   mizu_view_string_class = R_make_altstring_class("mizu_string", "mizu", dll);
   R_set_altrep_Length_method(mizu_view_string_class, mizu_view_string_Length);
@@ -3272,6 +3294,8 @@ void mizu_view_altrep_init(DllInfo *dll, SEXP cache_wraps) {
   R_set_altrep_Unserialize_method(mizu_view_string_class, mizu_view_string_Unserialize);
 }
 
+/* mori-vendor: strip begin altrep-fini */
 void mizu_view_altrep_fini(void) {
   R_ReleaseObject(mizu_view_int64_class);
 }
+/* mori-vendor: strip end altrep-fini */

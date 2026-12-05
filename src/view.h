@@ -166,18 +166,24 @@ static inline int mizu_view_flags_known(const unsigned char *base) {
 
 // view.c ----------------------------------------------------------------------
 
+/* mori-vendor: strip begin altrep-fini-comment */
 /* The embedder roots a fresh NIL-filled VECSXP(MIZU_VIEW_CACHE_MAX) for the
    session and hands it over; the layer borrows it (no preserve). fini
    completes the unload: the individually preserved singletons' release. */
+/* mori-vendor: strip end altrep-fini-comment */
 void mizu_view_altrep_init(DllInfo *dll, SEXP cache_wraps);
+/* mori-vendor: strip begin altrep-fini-decl */
 void mizu_view_altrep_fini(void);
+/* mori-vendor: strip end altrep-fini-decl */
 
 /* bit64-compatible int64: the class singleton (constructed and preserved in
    mizu_view_altrep_init; its interned CHARSXP doubles as the probe's
    comparator) and the class-only gate — a REALSXP whose entire attribute
    set is class = "integer64". */
 extern SEXP mizu_view_int64_class;
+/* mori-vendor: strip begin strict-int64-decl */
 int mizu_view_is_int64(SEXP x);
+/* mori-vendor: strip end strict-int64-decl */
 int mizu_view_is_int64_any(SEXP x);
 
 /* SHM extptr finalizers, defined alongside the wrap constructors that
@@ -230,9 +236,12 @@ static inline SEXP mizu_view_restore_tail(SEXP view, unsigned char *blob,
    expanding the sender's vector) and the write builds the
    validity-bitmap section (mizu.h's [40-47]/[48-55] header words) fused
    after each atomic node's copy, returning the actual bytes used. */
+/* mori-vendor: strip begin layout-wrapper-decls */
 size_t mizu_view_layout_size(SEXP x, int foreign);
 size_t mizu_view_layout_write(unsigned char *base, size_t capacity, SEXP x,
                               int foreign);
+/* mori-vendor: strip end layout-wrapper-decls */
+/* mori-vendor: strip begin size-sums-decl */
 /* The size pass with the string leaves pre-measured: sums carries every
    STRSXP leaf's body size (the mizu_view_string_data_size the pass would
    compute) in the tree's pre-order, letting an eligibility walk that
@@ -244,6 +253,7 @@ size_t mizu_view_layout_write(unsigned char *base, size_t capacity, SEXP x,
    unchanged. */
 size_t mizu_view_layout_size_sums(SEXP x, int foreign, const size_t *sums,
                                   size_t nsums);
+/* mori-vendor: strip end size-sums-decl */
 
 typedef struct {
   size_t size;
@@ -256,8 +266,10 @@ typedef struct {
 /* Attribute sizes recorded in pre-order by the size pass and consumed by
    the write pass. Storage uses R_alloc(), tying the plan to the calling
    R frame; the write checks both per-blob counts and full consumption. */
+/* mori-vendor: strip begin size-plan-decl */
 size_t mizu_view_layout_size_plan(SEXP x, int foreign, const size_t *sums,
                                   size_t nsums, mizu_view_layout_plan *plan);
+/* mori-vendor: strip end size-plan-decl */
 size_t mizu_view_layout_write_plan(unsigned char *base, size_t capacity,
                                    SEXP x, int foreign,
                                    mizu_view_layout_plan *plan);
@@ -266,6 +278,7 @@ size_t mizu_view_layout_write_plan(unsigned char *base, size_t capacity,
    identifier parser, and a path walk over an already-open region (keeper
    flows to the returned view's chain). */
 int mizu_view_check(SEXP x);
+/* mori-vendor: strip begin u64-class-decls */
 /* The converting uint64 class (REALSXP, registered beside the vec
    classes): the landing for a verbatim uint64 frame column (an INT64
    leaf whose blob is exactly {u64 = TRUE}, MIZU_CAP_MIZL_U64V). The
@@ -277,6 +290,7 @@ int mizu_view_check(SEXP x);
    (the blob hook's marker landing), taking over its release record. */
 extern R_altrep_class_t mizu_view_u64_class;
 SEXP mizu_view_u64_rewrap(SEXP x);
+/* mori-vendor: strip end u64-class-decls */
 /* A view that would REF top-level, unadorned — the remote-leaf writer's
    gate (the REF tier's predicate plus no local attributes: a remote leaf
    carries the referenced column's own attributes, so a locally attributed
@@ -289,6 +303,7 @@ SEXP mizu_view_shm_name(SEXP x);
    identifier, so every stage's broken-id fallback carries it (the tree
    probe rejects; the layout's serialize branch writes the value). */
 SEXP mizu_view_remote_id(SEXP x);
+/* mori-vendor: strip begin attrs-match-decl */
 /* The top-level REF gates' divergence check: 1 when x's current attribute
    set and S4 bit equal the ones its identifier's resolve would apply —
    the region's own — so the REF round-trips them; 0 only on a CONFIRMED
@@ -299,6 +314,7 @@ SEXP mizu_view_remote_id(SEXP x);
    for a bad region with or without the gate. id is
    mizu_view_shm_name(x)'s. */
 int mizu_view_attrs_match(SEXP x, SEXP id);
+/* mori-vendor: strip end attrs-match-decl */
 /* The region mapping a view's keeper chain anchors at — the shm_tag
    terminus. Borrowed (the view pins it); NULL on a malformed chain or a
    finalized mapping. Callers gate on mizu_view_check: the chain and the
@@ -334,12 +350,15 @@ SEXP mizu_view_walk_path(unsigned char *base, int64_t region_size,
    R_NilValue on a malformed identifier; a gone region errors in the
    open. */
 SEXP mizu_view_resolve_id(const char *id, SEXP keeper);
+/* mori-vendor: strip begin release-now-decl */
 /* Fire a view's armed release record now, ahead of the GC (once-only: a
    no-op when unarmed or already fired). For a deterministic-release
    protocol — the caller's invariant is that nothing live can still read
    the pages without its own count. */
 void mizu_view_release_now(SEXP x);
+/* mori-vendor: strip end release-now-decl */
 
+/* mori-vendor: strip begin remote-walk-decl */
 /* The remote-leaf directory walk: report every tag-33 identifier span in
    an MIZL tree (recursively) to fn, once per occurrence (dedupe is the
    caller's). The lazy element reader counts a remote leaf's region only
@@ -350,6 +369,7 @@ void mizu_view_release_now(SEXP x);
 typedef void (*mizu_view_remote_fn)(const char *id, int len, void *ctx);
 void mizu_view_mizl_remote_walk(unsigned char *base, int64_t region_size,
                                 mizu_view_remote_fn fn, void *ctx);
+/* mori-vendor: strip end remote-walk-decl */
 
 /* Embedder wire hooks (optional; set once at embedder load): `emit` fires
    from the Serialized_state methods when an identifier — not a
@@ -360,7 +380,9 @@ void mizu_view_mizl_remote_walk(unsigned char *base, int64_t region_size,
    flag regions on escape and to count remote references on arrival. */
 typedef void (*mizu_view_emit_hook_fn)(SEXP view);
 typedef void (*mizu_view_resolve_hook_fn)(SEXP view, mizu_shm *shm);
+/* mori-vendor: strip begin wire-hooks-decl */
 void mizu_view_set_wire_hooks(mizu_view_emit_hook_fn emit, mizu_view_resolve_hook_fn resolve);
+/* mori-vendor: strip end wire-hooks-decl */
 
 /* Embedder open hook (optional; set once at embedder load): the identifier
    resolve paths dedupe consumer mappings through a process-global
@@ -374,7 +396,9 @@ void mizu_view_set_wire_hooks(mizu_view_emit_hook_fn emit, mizu_view_resolve_hoo
    the MIZU_VIEW_ prefix renames to MORI_CACHE_MAX and cannot collide. */
 #define MIZU_VIEW_CACHE_MAX 16
 typedef mizu_shm *(*mizu_view_open_hook_fn)(const char *name);
+/* mori-vendor: strip begin open-hook-decl */
 void mizu_view_set_open_hook(mizu_view_open_hook_fn hook);
+/* mori-vendor: strip end open-hook-decl */
 
 /* Embedder attribute-blob hooks (optional; set once at embedder load, as
    a triple). When set, the layout writer offers every non-empty
@@ -396,6 +420,7 @@ typedef size_t (*mizu_view_attrs_write_fn)(unsigned char *dst, size_t capacity,
                                            SEXP x);
 typedef SEXP (*mizu_view_attrs_read_fn)(SEXP result, const unsigned char *buf,
                                         size_t size);
+/* mori-vendor: strip begin attrs-hooks-decls */
 void mizu_view_set_attrs_hooks(mizu_view_attrs_size_fn size,
                                mizu_view_attrs_write_fn write,
                                mizu_view_attrs_read_fn read);
@@ -408,6 +433,7 @@ void mizu_view_set_attrs_hooks(mizu_view_attrs_size_fn size,
 typedef SEXP (*mizu_view_attrs_parse_fn)(const unsigned char *buf,
                                          size_t size);
 void mizu_view_set_attrs_parse_hook(mizu_view_attrs_parse_fn parse);
+/* mori-vendor: strip end attrs-hooks-decls */
 
 // Alignment macro and the MIZS string block geometry -------------------------
 
