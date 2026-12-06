@@ -8,6 +8,7 @@ static SEXP mizu_task_tag;
 static SEXP mizu_sig_tag;
 static SEXP mizu_class_pool;
 static SEXP mizu_class_task;
+static SEXP mizu_pool_map_cap_names;
 
 static void mizu_pool_finalizer(SEXP xp);
 static void mizu_task_finalizer(SEXP xp);
@@ -21,9 +22,18 @@ void mizu_pool_init(void) {
   R_PreserveObject(mizu_class_pool);
   mizu_class_task = Rf_mkString("mizu_task");
   R_PreserveObject(mizu_class_task);
+  SEXP names = PROTECT(Rf_allocVector(STRSXP, 4));
+  SET_STRING_ELT(names, 0, Rf_mkChar("live"));
+  SET_STRING_ELT(names, 1, Rf_mkChar("free_rs"));
+  SET_STRING_ELT(names, 2, Rf_mkChar("ring"));
+  SET_STRING_ELT(names, 3, Rf_mkChar("inline_entry"));
+  mizu_pool_map_cap_names = names;
+  R_PreserveObject(names);
+  UNPROTECT(1);
 }
 
 void mizu_pool_fini(void) {
+  R_ReleaseObject(mizu_pool_map_cap_names);
   R_ReleaseObject(mizu_class_task);
   R_ReleaseObject(mizu_class_pool);
 }
@@ -1306,21 +1316,16 @@ SEXP mizu_pool_dump_call(SEXP xp) {
    the injection cap, and the entry inline budget. */
 SEXP mizu_pool_map_caps_call(SEXP xp) {
   mizu_pool *p = pool_core(xp);
-  uint32_t free_rs, inj_cap, inline_entry;
-  /* map_caps records on the handle (pool_get); info_get thread-locally */
-  if (mizu_pool_map_caps(p, &free_rs, &inj_cap, &inline_entry) != 0)
+  uint32_t live, free_rs, inj_cap, inline_entry;
+  if (mizu_pool_map_caps(p, &free_rs, &inj_cap, &inline_entry, &live) != 0)
     pool_raise(p);
-  mizu_pool_info st = { .size = sizeof(mizu_pool_info) };
-  if (mizu_pool_info_get(p, &st) != MIZU_OK) mizu_r_raise_tls();
-  int live = 0;
-  for (uint32_t i = 0; i < st.max_workers; i++)
-    live += st.worker_state[i] == MIZU_WK_LIVE;
-  const char *names[] = { "live", "free_rs", "ring", "inline_entry", "" };
-  SEXP out = Rf_mkNamed(INTSXP, names);
-  INTEGER(out)[0] = live;
+  SEXP out = PROTECT(Rf_allocVector(INTSXP, 4));
+  Rf_setAttrib(out, R_NamesSymbol, mizu_pool_map_cap_names);
+  INTEGER(out)[0] = (int) live;
   INTEGER(out)[1] = (int) free_rs;
   INTEGER(out)[2] = (int) inj_cap;
   INTEGER(out)[3] = (int) inline_entry;
+  UNPROTECT(1);
   return out;
 }
 

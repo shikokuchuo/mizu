@@ -31,10 +31,6 @@ runner_pack <- function(r, gen, direct) {
   c(r, gen, if (direct) 1)
 }
 
-runner_unpack <- function(a) {
-  list(r = a[[1L]], gen = a[[2L]], direct = length(a) > 2L)
-}
-
 runner_payload <- function(st, r) {
   seeded <- !is.null(st[["seed_state"]])
   expr <- as.call(c(
@@ -2203,10 +2199,9 @@ map_stream_chunk <- function(n, r, x, s = NULL) {
 # collapse to one range and stay inside any slot's inline budget.
 map_runner <- function(n, a, s = NULL, ctx = NULL) {
   pool <- mizu_current_pool()
-  runner <- runner_unpack(a)
-  r <- runner[["r"]]
-  g <- runner[["gen"]]
-  tmpl <- runner[["direct"]]
+  r <- a[[1L]]
+  g <- a[[2L]]
+  tmpl <- length(a) > 2L
   if (is.null(ctx)) {
     ctx <- map_ctx(pool, n, private_single = TRUE)
   }

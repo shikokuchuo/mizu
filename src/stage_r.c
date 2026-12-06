@@ -1066,8 +1066,16 @@ int mizu_r_exec_pool(const mizu_slot_hdr *hdr, const unsigned char *payload,
   }
   pool_curpool_guard guard = { mizu_curpool_xp };
   mizu_curpool_xp = rh->xp;
-  SEXP value = R_UnwindProtect(catching ? pool_task_caught : pool_task_outcome,
-                               &c, pool_curpool_restore, &guard, NULL);
+  SEXP value;
+  if (catching) {
+    value = R_UnwindProtect(pool_task_caught, &c, pool_curpool_restore,
+                            &guard, NULL);
+  } else {
+    /* a continuous worker's longjmp lands in mizu_pool_run_outcome, which
+       clears the binding; only its normal return restores it here */
+    value = pool_task_outcome(&c);
+    pool_curpool_restore(&guard, FALSE);
+  }
   if (c.ok < 0) return pool_exec_infra(p);
   if (!c.ok) {
     rh->peer_lang = 0;

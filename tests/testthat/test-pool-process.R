@@ -111,6 +111,11 @@ test_that("a task error carries its condition across processes", {
   # the worker's loop re-enters after publishing the failure: the same
   # (only) worker serves the next task
   expect_identical(mizu_collect(mizu_submit(p, "alive"), timeout = 30), "alive")
+  t <- mizu_submit(p, {
+    nested <- mizu_submit(mizu_current_pool(), "nested")
+    mizu_collect(nested, timeout = 30)
+  })
+  expect_identical(mizu_collect(t, timeout = 30), "nested")
   expect_true(mizu_pool_stop(p, timeout = 10))
 })
 

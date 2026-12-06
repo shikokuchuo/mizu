@@ -469,8 +469,6 @@ SEXP mizu_payload_read(const mizu_slot_hdr *hdr, uint32_t kind,
 SEXP mizu_stream_read(const unsigned char *buf, size_t len,
                       mizu_read_ctx *ctx, int consume_foreign) {
   if (len == 0) Rf_error("mizu: corrupt payload stream");
-  if (mizu_stream_is_r_private(buf[0]))
-    return mizu_view_unserialize_from((unsigned char *) buf, len);
   switch (buf[0]) {
   case MIZU_INTEROP_MAGIC:
     /* the pool's collect-side result reader resolves a 0x13 leaf (a
@@ -481,6 +479,8 @@ SEXP mizu_stream_read(const unsigned char *buf, size_t len,
   case MIZU_CODEC_MAGIC:
     return mizu_codec_read(buf, len);
   default:
+    if (mizu_stream_is_r_private(buf[0]))
+      return mizu_view_unserialize_from((unsigned char *) buf, len);
     if (consume_foreign) {
       mizu_decline_foreign(ctx);
       return NULL;

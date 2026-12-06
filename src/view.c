@@ -2092,7 +2092,7 @@ static size_t mizh_write(unsigned char *base, size_t capacity, SEXP x,
   }
 
   uint32_t magic = MIZU_MAGIC_VEC;
-  int32_t sexptype = (int32_t) mizu_view_root_type(x);
+  int32_t sexptype = (int32_t) mizu_view_layout_type(type, int64);
   int64_t length = (int64_t) n;
   int64_t as64 = (int64_t) attrs_size;
   uint32_t flags = Rf_isS4(x) ? MIZU_VIEW_FLAG_S4 : 0u;

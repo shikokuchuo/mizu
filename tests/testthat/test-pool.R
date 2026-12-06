@@ -948,6 +948,13 @@ test_that("retiring a departed worker errors", {
 })
 
 test_that("the map capacity probe requires a live pool and a submitter slot", {
+  p <- pool_pair(workers = 2L)
+  caps <- .Call(mizu:::mizu_pool_map_caps, p[["ctrl"]])
+  expect_named(caps, c("live", "free_rs", "ring", "inline_entry"))
+  expect_identical(caps[["live"]], 2L)
+  .Call(mizu:::mizu_pool_leave, p[["wks"]][[2L]])
+  expect_identical(.Call(mizu:::mizu_pool_map_caps, p[["ctrl"]])[["live"]], 1L)
+  pool_end(p)
   p <- pool_pair(max_submitters = 1L)
   expect_error(
     .Call(mizu:::mizu_pool_map_caps, p[["wk"]]),

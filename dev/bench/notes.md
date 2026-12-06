@@ -2665,3 +2665,24 @@ repeatable slowdown remains. Both hook-built allocation controls remain at
 
 Status: exact-final release suite 6913 pass / 0 fail / 0 warn, with 46 expected
 skips; debug/hook suite, allocation controls and cross-language legs green.
+
+## 2026-12-06 — Map capability probe fast path (09ab3bb + working tree)
+
+A/B isolation, log only: `09ab3bb` against the working tree. R 4.6.2, Apple
+clang 21 with the usual `-flto`, M4 Pro; freshly installed identical release
+arms with no debug or test hooks. Twenty alternating AB/BA pairs, two driver
+warmups per arm, using fresh single-worker pool processes and 20000 probes per
+invocation. No best-known update.
+
+| row | baseline median | candidate median | paired difference median (IQR) | paired ratio median |
+|---|---:|---:|---:|---:|
+| `map-cap-probe` (us/probe) | 5.971 | 0.652 | -5.313 (0.0181) | 0.109 |
+
+The core now reports live workers directly through `mizu_pool_map_caps`, so the
+binding no longer builds a full pool-info snapshot for each probe. The returned
+names vector is cached rather than rebuilt.
+
+Status: full release suite 6917 pass / 0 fail / 0 warn, with 46 expected skips;
+debug/hook suite 7290 pass / 0 fail / 0 warn, with 7 expected skips. Allocation
+controls, clean release objects, and upstream unit, integration, amalgamation,
+ABI and vendor tooling checks green.

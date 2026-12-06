@@ -1,5 +1,6 @@
 skip_if_no_test_hooks <- function() {
-  testthat::skip_if_not(is.loaded("mizu_test_notify_longjmp", PACKAGE = "mizu"))
+  routines <- getDLLRegisteredRoutines("mizu")$.Call
+  testthat::skip_if_not("mizu_test_notify_longjmp" %in% names(routines))
 }
 
 test_constants <- mizu:::mizu_consts

@@ -578,24 +578,36 @@ static int arrow_bare_attr_name(SEXP sym) {
     sym == R_DimNamesSymbol || sym == R_ClassSymbol;
 }
 
-static int arrow_bare_attrs_ok(SEXP col) {
-  if (!ANY_ATTRIB(col)) return 1;
+static int arrow_bare_attrs_ok(SEXP col, int *is64) {
+  *is64 = 0;
+  if (!ANY_ATTRIB(col)) return !Rf_isS4(col);
   int ok = 1;
+  SEXP cls = R_NilValue;
   SEXP attrs = PROTECT(R_getAttributes(col));
   if (TYPEOF(attrs) == VECSXP) {
     SEXP names = PROTECT(Rf_getAttrib(attrs, R_NamesSymbol));
-    for (R_xlen_t i = 0, n = XLENGTH(attrs); i < n; i++)
-      if (!arrow_bare_attr_name(Rf_installChar(STRING_ELT(names, i)))) {
+    for (R_xlen_t i = 0, n = XLENGTH(attrs); i < n; i++) {
+      SEXP sym = Rf_installChar(STRING_ELT(names, i));
+      if (!arrow_bare_attr_name(sym)) {
         ok = 0;
         break;
       }
+      if (sym == R_ClassSymbol && cls == R_NilValue)
+        cls = VECTOR_ELT(attrs, i);
+    }
     UNPROTECT(1);
   } else {
-    for (SEXP a = attrs; a != R_NilValue; a = CDR(a))
+    for (SEXP a = attrs; a != R_NilValue; a = CDR(a)) {
       if (!arrow_bare_attr_name(TAG(a))) {
         ok = 0;
         break;
       }
+      if (TAG(a) == R_ClassSymbol && cls == R_NilValue) cls = CAR(a);
+    }
+  }
+  if (ok) {
+    *is64 = arrow_attr_int64(col, cls);
+    if (!*is64 && (cls != R_NilValue || Rf_isS4(col))) ok = 0;
   }
   UNPROTECT(1);
   return ok;
@@ -613,10 +625,7 @@ static int arrow_bare_attrs_ok(SEXP col) {
 static arrow_export_kind arrow_col_kind(SEXP col, int bare) {
   int is64;
   if (bare) {
-    if (!arrow_bare_attrs_ok(col)) return ARROW_COPY;
-    const SEXP cls = Rf_getAttrib(col, R_ClassSymbol);
-    is64 = arrow_attr_int64(col, cls);
-    if (!is64 && (cls != R_NilValue || Rf_isS4(col))) return ARROW_COPY;
+    if (!arrow_bare_attrs_ok(col, &is64)) return ARROW_COPY;
   } else {
     is64 = mizu_view_is_int64_any(col);
     if (!is64 && ANY_ATTRIB(col)) return ARROW_COPY;

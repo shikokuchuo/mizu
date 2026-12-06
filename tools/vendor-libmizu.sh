@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="be8cf829476ebc22dc6a974eb8fe25d9f64b0555"  # libmizu: Harden invariants and optimize Arrow copies (#26)
+PIN="e4fccef6c175878d70b5157c05aa6606c772c247"  # libmizu: Add live-worker count to pool map caps (#28)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
