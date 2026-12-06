@@ -1850,7 +1850,8 @@ map_collect <- function(
     pending <- seq_len(st[["R"]])
     while (length(pending)) {
       progress <- FALSE
-      still <- integer(0L)
+      still <- integer(length(pending))
+      nstill <- 0L
       for (k in pending) {
         if (mono_time() >= deadline) {
           map_cancel(st)
@@ -1879,10 +1880,11 @@ map_collect <- function(
         if (done) {
           progress <- TRUE
         } else {
-          still <- c(still, k)
+          nstill <- nstill + 1L
+          still[[nstill]] <- k
         }
       }
-      pending <- still
+      pending <- if (nstill == length(still)) still else still[seq_len(nstill)]
       if (length(pending) && !progress) {
         # every uncollected handle defers (nothing claimed yet:
         # pre-first-claim, or every worker pinned): park on one in bounded
