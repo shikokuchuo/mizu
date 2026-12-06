@@ -907,11 +907,13 @@ spec a nested kind 0/1 task tag — `map_ctx` picks the reader on the
 descriptor’s first byte, classed `"mizu_map_ix"`), and its runners
 kind-2 task streams (`mizu_interop_write_runner` / the
 `mizu_pool_submit_map_runner` veneer riding the `h->spec` seam with
-`MIZU_ENTRY_RUNNER`: region name, `ordinal * 2^32 + generation` in one
-i64, seed nil or the `(seed, offset)` i64 pair from `map_seed_pair`).
-The exec hook dispatches kind 2 (`pool_task_runner` → `map_runner_ix`,
-so the runner is always same-language as the worker — the exec/decode
-path shares `ixt_call` with kind 0/1, source kind a closure whose `...`
+`MIZU_ENTRY_RUNNER`: region name, ordinal and generation as separate
+internal fields (packed/unpacked only in C by
+`mizu_ix_runner_gen_pack()` / `_unpack()`, never as an R packed double),
+seed nil or the `(seed, offset)` i64 pair from `map_seed_pair`). The
+exec hook dispatches kind 2 (`pool_task_runner` → `map_runner_ix`, so
+the runner is always same-language as the worker — the exec/decode path
+shares `ixt_call` with kind 0/1, source kind a closure whose `...`
 carries the positional args so `..N` resolves, the element its formal
 `x`), and the runner result publishes under the §4.2 foreign policy
 (`pool_result_gate`). A foreign collect normalizes the worker language’s
