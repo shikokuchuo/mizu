@@ -50,11 +50,11 @@ test_that("stage lays out morsel geometry and a zeroed state section", {
 test_that("pinned-k issue walks the cursor with a final partial grant", {
   h <- stage_h(10, 1)
   b <- nxt(h, k = 3)
-  expect_identical(unlist(b[1:4]), c(0, 3, 1, 3))
+  expect_identical(b[1:4], c(0, 3, 1, 3))
   b <- nxt(h, k = 4)
-  expect_identical(unlist(b[1:4]), c(3, 4, 4, 7))
+  expect_identical(b[1:4], c(3, 4, 4, 7))
   b <- nxt(h, k = 64) # clamps to the end
-  expect_identical(unlist(b[1:4]), c(7, 3, 8, 10))
+  expect_identical(b[1:4], c(7, 3, 8, 10))
   expect_null(nxt(h)) # exhausted
   expect_identical(minfo(h)[["cursor"]], 10) # clamped past the overshoot
 })
@@ -85,7 +85,7 @@ test_that("a batch reads the RAWVEC section without an owning x slice", {
   x <- as.double(1:20) * 1.5
   h <- stage_h(20, 4, x = x)
   b <- nxt(h, k = 2)
-  expect_null(b[[5L]])
+  expect_length(b, 5L)
   expect_identical(
     .Call(
       mizu:::mizu_map_batch,
@@ -104,10 +104,10 @@ test_that("a batch reads the RAWVEC section without an owning x slice", {
     as.list(x[b[[3L]]:b[[4L]]])
   )
   b <- nxt(h, k = 64)
-  expect_null(b[[5L]])
+  expect_length(b, 5L)
   # descriptor-carried x: no slice rides the return
   h2 <- stage_h(5, 1)
-  expect_null(nxt(h2)[[5L]])
+  expect_length(nxt(h2), 5L)
 })
 
 test_that("the cancel word stops issue before any claim and arms the trim", {
@@ -258,10 +258,10 @@ test_that("mizu_map_next consumes pool signals: help flag, skip rule, shutdown",
   sig <- .Call(mizu:::mizu_pool_signals, p[["wk"]])
   h <- stage_h(1e4, 1)
   b <- .Call(mizu:::mizu_map_next, h, 0L, 0, sig, NULL, 0)
-  expect_false(b[[6L]]) # quiet pool: no help flag
+  expect_identical(b[[5L]], 0) # quiet pool: no help flag
   mizu_submit(p[["ctrl"]], quote(1L)) # all busy: bell rings
   b <- .Call(mizu:::mizu_map_next, h, 0L, 0, sig, NULL, 1e-6)
-  expect_true(b[[6L]])
+  expect_identical(b[[5L]], 1)
   expect_identical(b[[2L]], 2) # this interval still updated
   # the two intervals below contain (nominal) foreign-task time: the cost
   # estimate must not absorb them — growth continues off the old estimate

@@ -17,6 +17,7 @@
 #include "vendor/libmizu/mizu_ext.h"
 #include "mizu_assert.h"
 #include "view.h"
+#include <math.h>
 #include <stdatomic.h>
 
 /* R-version backports, one copy for the package's TUs (Writing R
@@ -48,7 +49,6 @@ SEXP R_mkClosure(SEXP formals, SEXP body, SEXP env);
 #define MIZU_DBL_U64      0x1p64
 #define MIZU_RNG_CMRG_KIND 10407
 #define MIZU_R_CHANNEL_SLOT_MIN 64u
-#define MIZU_R_POOL_SLOT_MIN 128u
 
 // The R binding's per-handle context ----------------------------------------------
 
@@ -109,6 +109,7 @@ typedef struct mizu_r_handle_s {
                                hook (the err_cond pattern). NULL when idle;
                                set and cleared within the submit veneer,
                                whose argument roots it. */
+  uint32_t spec_kind;       /* MIZU_IX_TASK_RUNNER for a map runner, else 0 */
   uint64_t spec_ident;      /* the submitter identity stamped on the spec's
                                task stream (this build's word, or the submit
                                veneer's test-only trailing override) */
@@ -131,7 +132,7 @@ typedef struct mizu_r_handle_s {
    frame is same-language by construction, so this build's caps is the
    real word). The pool Arrow gate's word (stage_r.c) and the codec frame
    tier's (codec.c) — both run same-language only. */
-#define MIZU_R_CAPS ((uint32_t) (MIZU_R_IDENT >> 32))
+#define MIZU_R_CAPS MIZU_IDENT_CAPS(MIZU_R_IDENT)
 
 /* The SHM_VEC floor gate: a payload past max(inline budget,
    MIZU_ZC_FLOOR) is a zero-copy candidate; at or under it the copy tiers
@@ -146,7 +147,46 @@ static inline size_t mizu_zc_gate(uint32_t inline_max) {
    policy armed around a pool publish — stages through the interop paths;
    same-language handles run the private tiers. */
 static inline int mizu_r_peer_foreign(const mizu_r_handle *rh) {
-  return rh->peer_lang != 0 && rh->peer_lang != MIZU_LANG_R;
+  return rh->peer_lang != MIZU_LANG_NONE && rh->peer_lang != MIZU_LANG_R;
+}
+
+static inline int mizu_ident_foreign(uint64_t ident) {
+  return ident != 0 && MIZU_IDENT_LANG(ident) != MIZU_LANG_R;
+}
+
+static inline uint32_t mizu_r_runner_u32(SEXP x, const char *field) {
+  if (!Rf_isNumeric(x) || XLENGTH(x) != 1)
+    Rf_error("mizu: expected a length-1 numeric %s", field);
+  const double value = Rf_asReal(x);
+  if (!R_FINITE(value) || value != floor(value) || value < 0 ||
+      value > (double) UINT32_MAX)
+    Rf_error("mizu: expected a finite whole-number %s in 0..2^32-1", field);
+  return (uint32_t) value;
+}
+
+static inline SEXP mizu_r_runner_validate(SEXP name, SEXP ordinal,
+                                          SEXP generation, SEXP seed,
+                                          uint32_t *ord_out,
+                                          uint32_t *gen_out) {
+  if (TYPEOF(name) != STRSXP || XLENGTH(name) != 1 ||
+      STRING_ELT(name, 0) == NA_STRING)
+    Rf_error("mizu: expected a length-1 non-NA region name");
+  const uint32_t ord = mizu_r_runner_u32(ordinal, "ordinal");
+  const uint32_t gen = mizu_r_runner_u32(generation, "generation");
+  if (ord_out != NULL) *ord_out = ord;
+  if (gen_out != NULL) *gen_out = gen;
+  if (seed == R_NilValue) return seed;
+  if (!Rf_isNumeric(seed) || XLENGTH(seed) != 2)
+    Rf_error("mizu: expected NULL or a numeric (seed, offset) pair");
+  SEXP out = Rf_coerceVector(seed, REALSXP);
+  const double *s = REAL(out);
+  if (!R_FINITE(s[0]) || s[0] != floor(s[0]) ||
+      !R_FINITE(s[1]) || s[1] != floor(s[1]) ||
+      s[0] <= -MIZU_DBL_I64 || s[0] >= MIZU_DBL_I64 ||
+      s[1] <= -MIZU_DBL_I64 || s[1] >= MIZU_DBL_I64)
+    Rf_error("mizu: expected integral (seed, offset) elements within "
+             "int64 range");
+  return out;
 }
 
 /* Terminal-state sentinels (the channel/pool veneer), shared across the verb
@@ -327,11 +367,12 @@ _Static_assert(MIZU_NAME_MAX - 1 <= MIZU_VIEW_REF_SPAN_MAX &&
    the first candidate with total - size[i] + MIZU_IX_ZC_RESERVE <=
    inline_max is the zc node — the record walk's total is the no_zc
    stream's, REF-able views emitting ref leaves in every mode. */
+#define MIZU_IX_PLAN_MAX 16
 typedef struct {
-  SEXP cand[16];
-  size_t size[16];
-  size_t zc_size[16];
-  mizu_view_layout_plan zc_plan[16];
+  SEXP cand[MIZU_IX_PLAN_MAX];
+  size_t size[MIZU_IX_PLAN_MAX];
+  size_t zc_size[MIZU_IX_PLAN_MAX];
+  mizu_view_layout_plan zc_plan[MIZU_IX_PLAN_MAX];
   int ncand;
   int has_ref;
   size_t zc_ref_size;  /* the selected write's actual ref-leaf size */
@@ -381,15 +422,17 @@ SEXP mizu_interop_exec_task(const unsigned char *buf, size_t len, SEXP base,
 size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
                                    SEXP spec, SEXP x, uint32_t target,
                                    uint64_t ident, mizu_ix_decline *rec);
-/* The kind-2 (runner) task stream: region name, the packed
-   ordinal+generation i64 (ordinal the high 32 bits, the morsel generation
-   the low 32), the seed nil or the (seed, offset) i64v[2]. */
+/* The kind-2 (runner) task stream: region name, the ordinal and generation
+   packed in C as one i64 bit pattern (ordinal the high 32 bits, the morsel
+   generation the low 32), the seed nil or the (seed, offset) i64v[2]. */
 size_t mizu_interop_runner_size(SEXP name, SEXP seed);
 size_t mizu_interop_write_runner(unsigned char *dst, size_t limit,
-                                 SEXP name, double gen_field, SEXP seed,
+                                 SEXP name, uint32_t ordinal,
+                                 uint32_t generation, SEXP seed,
                                  uint32_t target, uint64_t ident);
-/* The exec-hook kind-2 decode: list(name, gen_field, seed|NULL); the
-   submitter identity returns through ident_out as the call kinds'. */
+/* The exec-hook kind-2 decode: list(name, ordinal, generation, seed|NULL);
+   the u32 fields land as exact R numeric scalars; the submitter identity
+   returns through ident_out as the call kinds'. */
 SEXP mizu_interop_exec_runner(const unsigned char *buf, size_t len,
                               uint64_t *ident_out);
 /* The map descriptor read: list(kind, product, x|NULL) — name kind: the
@@ -789,7 +832,7 @@ SEXP mizu_interop_read_call(SEXP);
 SEXP mizu_interop_write_err_call(SEXP, SEXP);
 SEXP mizu_interop_write_task_call(SEXP, SEXP, SEXP, SEXP);
 SEXP mizu_interop_map_desc_call(SEXP, SEXP, SEXP);
-SEXP mizu_interop_runner_call(SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP mizu_interop_runner_call(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP mizu_interop_read_task_call(SEXP);
 SEXP mizu_stream_read_call(SEXP);
 /* wrap.c */
@@ -852,7 +895,7 @@ SEXP mizu_pool_submit_call(SEXP, SEXP, SEXP, SEXP);
 SEXP mizu_pool_submit_batch_call(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP mizu_pool_submit_expr(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP mizu_pool_submit_try(SEXP, SEXP, SEXP, SEXP);
-SEXP mizu_pool_submit_map_runner(SEXP, SEXP, SEXP);
+SEXP mizu_pool_submit_map_runner(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP mizu_pool_step_call(SEXP, SEXP);
 SEXP mizu_pool_run(SEXP, SEXP);
 SEXP mizu_pool_run_outcome(SEXP, SEXP);
@@ -982,6 +1025,7 @@ int mizu_test_interop_trigger(int);
 void mizu_test_interop_short_rewrite(size_t *, int);
 SEXP mizu_test_interop_fault(SEXP);
 SEXP mizu_test_interop_hits(SEXP);
+SEXP mizu_test_interop_exec_runner(SEXP);
 SEXP mizu_test_interop_fill(SEXP, SEXP, SEXP);
 SEXP mizu_test_interop_geometry(SEXP, SEXP);
 SEXP mizu_test_interop_account(SEXP, SEXP);

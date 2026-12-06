@@ -402,28 +402,22 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
        and the publish path never sets it. */
     rh->spec = NULL;
     SEXP spec = (SEXP) obj;
-    uint32_t target = (uint32_t) (rh->worker_ident & 0xff);
+    const uint32_t spec_kind = rh->spec_kind;
+    rh->spec_kind = 0;
+    uint32_t target = MIZU_IDENT_LANG(rh->worker_ident);
     size_t n;
-    if (XLENGTH(spec) == 3) {
-      /* a map runner spec (name, gen_field, seed): the kind-2 stream,
-         bounded by MIZU_NAME_MAX — always inline */
-      if (TYPEOF(VECTOR_ELT(spec, 0)) != STRSXP ||
-          XLENGTH(VECTOR_ELT(spec, 0)) != 1 ||
-          TYPEOF(VECTOR_ELT(spec, 1)) != REALSXP ||
-          XLENGTH(VECTOR_ELT(spec, 1)) != 1 ||
-          (VECTOR_ELT(spec, 2) != R_NilValue &&
-           (TYPEOF(VECTOR_ELT(spec, 2)) != REALSXP ||
-            XLENGTH(VECTOR_ELT(spec, 2)) != 2)))
-        Rf_error("mizu: a malformed map runner spec");
+    if (spec_kind == MIZU_IX_TASK_RUNNER) {
+      /* a map runner spec (name, ordinal, generation, seed): the kind-2
+         stream, bounded by MIZU_NAME_MAX — always inline */
       const size_t expected = mizu_interop_runner_size(
-        VECTOR_ELT(spec, 0), VECTOR_ELT(spec, 2));
+        VECTOR_ELT(spec, 0), VECTOR_ELT(spec, 3));
       if (expected == 0 || expected > (size_t) inline_max)
         Rf_error("mizu: map runner stream exceeds the entry budget");
-      n = mizu_interop_write_runner(payload, expected,
-                                    VECTOR_ELT(spec, 0),
-                                    REAL(VECTOR_ELT(spec, 1))[0],
-                                    VECTOR_ELT(spec, 2), target,
-                                    rh->spec_ident);
+      n = mizu_interop_write_runner(
+        payload, expected, VECTOR_ELT(spec, 0),
+        (uint32_t) Rf_asReal(VECTOR_ELT(spec, 1)),
+        (uint32_t) Rf_asReal(VECTOR_ELT(spec, 2)), VECTOR_ELT(spec, 3),
+        target, rh->spec_ident);
 #ifdef MIZU_TEST_HOOKS
       mizu_test_interop_short_rewrite(&n, MIZU_TEST_INTEROP_SHORT_RUNNER);
 #endif
@@ -436,7 +430,7 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
     }
     mizu_ix_decline rec;
     mizu_ix_plan plan;
-    const uint32_t caps = (uint32_t) (rh->worker_ident >> 32);
+    const uint32_t caps = MIZU_IDENT_CAPS(rh->worker_ident);
     /* one record walk — the optimistic write flips to
        count-only at the first SHM_VEC candidate, so a candidate-free
        inline spec completes in a single walk. Selection is arithmetic
@@ -721,8 +715,8 @@ static const unsigned char *pool_entry_bytes(const mizu_slot_hdr *hdr,
    value needs no layout walk. Shared by the call and runner task paths. */
 static void pool_result_gate(SEXP value, mizu_result_sink *sink,
                              uint64_t ident) {
-  if (ident != 0 && (ident & 0xff) != MIZU_LANG_R && value != R_NilValue) {
-    const uint32_t caps = (uint32_t) (ident >> 32);
+  if (mizu_ident_foreign(ident) && value != R_NilValue) {
+    const uint32_t caps = MIZU_IDENT_CAPS(ident);
     size_t rawlen, total;
     mizu_ix_decline rec = { 0, "", "", "" };
     PROTECT(value);
@@ -750,7 +744,7 @@ static SEXP pool_task_spec(struct mizu_task_ctx *c,
   SEXP task =
     PROTECT(mizu_interop_exec_task(bytes, blen, base, &kind, c->identp));
   SEXP value = R_NilValue;
-  if (kind == 0) {
+  if (kind == MIZU_IX_TASK_NAME) {
     value = Rf_eval(task, R_GlobalEnv);
   } else {
     /* the source closure over its positional arguments — value types all,
@@ -788,8 +782,8 @@ static void runner_ns_cache(void) {
 }
 
 /* The kind-2 (runner) path: decode the region reference and hand it to
-   the binding's own runner loop (map_runner_ix unpacks the ordinal and
-   generation, derives the seed state, and runs mizu:::map_runner against
+   the binding's own runner loop (map_runner_ix takes the unpacked ordinal
+   and generation, derives the seed state, and runs mizu:::map_runner against
    the named region). The runner is always same-language as the worker —
    a foreign submitter sends only the region reference. Ends with the
    result gate: the runner's (histories, values) publish is a
@@ -799,9 +793,9 @@ static SEXP pool_task_runner(struct mizu_task_ctx *c,
   *c->identp = MIZU_IDENT(MIZU_LANG_BYTES, 0);
   SEXP dec = PROTECT(mizu_interop_exec_runner(bytes, blen, c->identp));
   runner_ns_cache();
-  SEXP call = PROTECT(Rf_lang4(mizu_priv(MIZU_PRIV_FN_MAP_RUNNER),
+  SEXP call = PROTECT(Rf_lang5(mizu_priv(MIZU_PRIV_FN_MAP_RUNNER),
                                VECTOR_ELT(dec, 0), VECTOR_ELT(dec, 1),
-                               VECTOR_ELT(dec, 2)));
+                               VECTOR_ELT(dec, 2), VECTOR_ELT(dec, 3)));
   SEXP value = Rf_eval(call, mizu_priv(MIZU_PRIV_RUNNER_NS));
   UNPROTECT(2);
   pool_result_gate(value, c->sink, *c->identp);
@@ -948,7 +942,7 @@ int mizu_r_publish_err(mizu_result_sink *sink, SEXP cond, uint64_t ident) {
      stash included) keeps the rich private flatten. The word is the
      caller's: the exec's own on the catching paths, the global on the
      unwind path. */
-  if (ident != 0 && (ident & 0xff) != MIZU_LANG_R) {
+  if (mizu_ident_foreign(ident)) {
     size_t en = mizu_interop_write_err((unsigned char *) sink->payload,
                                        sink->inline_max, cond);
     return mizu_result_publish_err(sink, (void *) cond, (uint32_t) en);
@@ -990,9 +984,9 @@ static SEXP pool_task_outcome(void *data) {
   int rc;
   if (c->ok) {
     const uint64_t ident = *c->identp;
-    if (ident != 0 && (ident & 0xff) != MIZU_LANG_R) {
-      rh->peer_lang = (uint32_t) (ident & 0xff);
-      rh->peer_caps = (uint32_t) (ident >> 32);
+    if (mizu_ident_foreign(ident)) {
+      rh->peer_lang = MIZU_IDENT_LANG(ident);
+      rh->peer_caps = MIZU_IDENT_CAPS(ident);
       rc = mizu_result_publish(c->sink, (void *) v);
       rh->peer_lang = 0;
       rh->peer_caps = 0;
