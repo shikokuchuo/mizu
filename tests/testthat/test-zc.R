@@ -1066,9 +1066,16 @@ test_that("an aliased re-wrap charges its region once per pending lifetime", {
 
 test_that("a zero mizu.gc_boundary disables the boundary collection", {
   p <- pool_pair()
+  on.exit(pool_end(p), add = TRUE)
   armed <- function() .Call(mizu:::mizu_zc_armed_bytes)
-  set <- function(x) invisible(.Call(mizu:::mizu_zc_gc_boundary_set, x))
-  on.exit(set(gc_bytes()))
+  reset <- function(x) invisible(.Call(mizu:::mizu_zc_gc_boundary_set, x))
+  old <- getOption("mizu.gc_boundary")
+  on.exit(reset(if (is.null(old)) gc_bytes() else old), add = TRUE)
+  on.exit(options(mizu.gc_boundary = old), add = TRUE)
+  set <- function(x) {
+    options(mizu.gc_boundary = x)
+    mizu:::init_gc_boundary()
+  }
   x <- runif(gc_bytes() %/% 8) # one wrap arms past the default gate
   set(0)
   t <- mizu_submit(p[["ctrl"]], x, x = x)
@@ -1084,52 +1091,113 @@ test_that("a zero mizu.gc_boundary disables the boundary collection", {
   pool_step(p)
   expect_identical(armed(), 0)
   expect_identical(mizu_collect(t3, 5), 1L)
-  pool_end(p)
 })
 
 test_that("the mizu.gc_boundary setter rejects out-of-range values", {
   set <- function(x) invisible(.Call(mizu:::mizu_zc_gc_boundary_set, x))
-  on.exit(set(gc_bytes()))
+  old <- getOption("mizu.gc_boundary")
+  on.exit(set(if (is.null(old)) gc_bytes() else old))
   expect_error(set(-1), "not exceeding 2^53", fixed = TRUE)
   expect_error(set(2^54), "not exceeding 2^53", fixed = TRUE)
   expect_error(set(NA_real_), "not exceeding 2^53", fixed = TRUE)
+  expect_error(set(NaN), "not exceeding 2^53", fixed = TRUE)
+  expect_error(set(Inf), "not exceeding 2^53", fixed = TRUE)
+  expect_error(set(-Inf), "not exceeding 2^53", fixed = TRUE)
   expect_error(set(2^53), NA)
 })
 
 test_that("the mizu.gc_boundary option is validated at package load", {
   skip_if_no_child_mizu()
-  f <- tfile()
-  mizu:::mizu_spawn(sprintf(
-    "options(mizu.gc_boundary = 0); library(mizu); file.create(%s)",
-    deparse(f)
-  ))
-  expect_true(wait_for_file(f))
-  unlink(f)
-  g <- tfile()
-  mizu:::mizu_spawn(sprintf(
-    "options(mizu.gc_boundary = -1); tryCatch(library(mizu), error = function(e) file.create(%s))",
-    deparse(g)
-  ))
-  expect_true(wait_for_file(g))
-  unlink(g)
-  h <- tfile()
-  mizu:::mizu_spawn(sprintf(
-    "options(mizu.gc_boundary = 2^54); tryCatch(library(mizu), error = function(e) file.create(%s))",
-    deparse(h)
-  ))
-  expect_true(wait_for_file(h))
-  unlink(h)
+  paths <- c(tfile(), tfile(), tfile())
+  on.exit(unlink(c(paths, paste0(paths, ".tmp"))), add = TRUE)
+  spawn_load <- function(option, path) {
+    mizu:::mizu_spawn(sprintf(
+      '
+      options(mizu.gc_boundary = %s)
+      result <- tryCatch(
+        {
+          library(mizu)
+          list(
+            ok = TRUE,
+            loaded = isNamespaceLoaded("mizu"),
+            constants = mizu:::mizu_consts
+          )
+        },
+        error = function(e) {
+          list(
+            ok = FALSE,
+            message = conditionMessage(e),
+            loaded = isNamespaceLoaded("mizu")
+          )
+        }
+      )
+      tmp <- paste0(%s, ".tmp")
+      saveRDS(result, tmp)
+      file.rename(tmp, %s)
+      ',
+      option,
+      deparse(path),
+      deparse(path)
+    ))
+  }
+
+  spawn_load("0", paths[[1L]])
+  expect_all_true(wait_for_file(paths[[1L]]))
+  out <- readRDS(paths[[1L]])
+  expect_identical(out$ok, TRUE)
+  expect_identical(out$loaded, TRUE)
+  expect_identical(out$constants, test_constants)
+
+  msg <- paste(
+    "mizu: option 'mizu.gc_boundary' must be a single non-negative",
+    "number of bytes not exceeding 2^53"
+  )
+  spawn_load("-1", paths[[2L]])
+  expect_all_true(wait_for_file(paths[[2L]]))
+  out <- readRDS(paths[[2L]])
+  expect_identical(out$ok, FALSE)
+  expect_identical(out$loaded, FALSE)
+  expect_match(out$message, msg, fixed = TRUE)
+
+  spawn_load("2^54", paths[[3L]])
+  expect_all_true(wait_for_file(paths[[3L]]))
+  out <- readRDS(paths[[3L]])
+  expect_identical(out$ok, FALSE)
+  expect_identical(out$loaded, FALSE)
+  expect_match(out$message, msg, fixed = TRUE)
 })
 
-test_that(".onLoad validates and applies the mizu.gc_boundary option", {
-  skip_on_cran()
-  set <- function(x) invisible(.Call(mizu:::mizu_zc_gc_boundary_set, x))
-  on.exit(set(gc_bytes()))
-  opts <- options(mizu.gc_boundary = 2^20)
-  on.exit(options(opts), add = TRUE)
-  expect_no_error(mizu:::init_gc_boundary())
-  options(mizu.gc_boundary = -1)
-  expect_snapshot(error = TRUE, mizu:::init_gc_boundary())
+test_that("init_gc_boundary validates option values", {
+  reset <- function(x) invisible(.Call(mizu:::mizu_zc_gc_boundary_set, x))
+  old <- getOption("mizu.gc_boundary")
+  on.exit(reset(if (is.null(old)) gc_bytes() else old), add = TRUE)
+  on.exit(options(mizu.gc_boundary = old), add = TRUE)
+
+  for (value in list(NULL, 0L, 2^53)) {
+    options(mizu.gc_boundary = value)
+    expect_no_error(mizu:::init_gc_boundary())
+  }
+
+  msg <- paste(
+    "mizu: option 'mizu.gc_boundary' must be a single non-negative",
+    "number of bytes not exceeding 2^53"
+  )
+  invalid <- list(
+    "1",
+    TRUE,
+    numeric(),
+    c(1, 2),
+    NA_real_,
+    NaN,
+    Inf,
+    -Inf,
+    -1,
+    2^54
+  )
+  for (value in invalid) {
+    options(mizu.gc_boundary = value)
+    expect_error(mizu:::init_gc_boundary(), msg, fixed = TRUE)
+  }
 })
 
 test_that("channel zc churn falls back to the copy tiers past the lent budget and recovers", {
