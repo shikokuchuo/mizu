@@ -28,14 +28,7 @@
 #' @keywords internal
 "_PACKAGE"
 
-# Load-time guards live in C (mizu_onload_probe, src/init.c): 64-bit
-# pointer width and, on Linux, pidfd_open for the peer death listener.
-.onLoad <- function(libname, pkgname) {
-  .Call(mizu_onload_probe)
-  ns <- asNamespace("mizu")
-  if (!exists("mizu_consts", envir = ns, inherits = FALSE)) {
-    list2env(mizu_init_constants(), envir = ns)
-  }
+init_gc_boundary <- function() {
   gc_boundary <- getOption("mizu.gc_boundary")
   if (!is.null(gc_boundary)) {
     if (
@@ -53,6 +46,14 @@
     }
     .Call(mizu_zc_gc_boundary_set, as.double(gc_boundary))
   }
+}
+
+# Load-time guards live in C (mizu_onload_probe, src/init.c): 64-bit
+# pointer width and, on Linux, pidfd_open for the peer death listener.
+.onLoad <- function(libname, pkgname) {
+  .Call(mizu_onload_probe)
+  list2env(mizu_init_constants(), envir = asNamespace("mizu"))
+  init_gc_boundary()
 }
 
 # No .onUnload: the DLL must stay mapped — live handles carry finalizers

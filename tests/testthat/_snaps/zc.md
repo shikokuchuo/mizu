@@ -9,7 +9,7 @@
 # .onLoad validates and applies the mizu.gc_boundary option
 
     Code
-      mizu:::.onLoad()
+      mizu:::init_gc_boundary()
     Condition
       Error:
       ! mizu: option 'mizu.gc_boundary' must be a single non-negative number of bytes not exceeding 2^53

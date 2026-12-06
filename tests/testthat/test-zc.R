@@ -1122,14 +1122,14 @@ test_that("the mizu.gc_boundary option is validated at package load", {
 })
 
 test_that(".onLoad validates and applies the mizu.gc_boundary option", {
-  skip_on_cran() # re-runs .onLoad() in the test process
+  skip_on_cran()
   set <- function(x) invisible(.Call(mizu:::mizu_zc_gc_boundary_set, x))
   on.exit(set(gc_bytes()))
   opts <- options(mizu.gc_boundary = 2^20)
   on.exit(options(opts), add = TRUE)
-  expect_no_error(mizu:::.onLoad())
+  expect_no_error(mizu:::init_gc_boundary())
   options(mizu.gc_boundary = -1)
-  expect_snapshot(error = TRUE, mizu:::.onLoad())
+  expect_snapshot(error = TRUE, mizu:::init_gc_boundary())
 })
 
 test_that("channel zc churn falls back to the copy tiers past the lent budget and recovers", {
