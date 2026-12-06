@@ -363,10 +363,13 @@ static size_t test_interop_emit(int kind, SEXP object, unsigned char *dst,
   switch (kind) {
   case 1:
     return mizu_interop_write(dst, limit, object, NULL, MIZU_R_CAPS);
-  case 2:
-    return mizu_interop_write_task(dst, limit, object, MIZU_LANG_R,
-                                   MIZU_R_IDENT, NULL, NULL, MIZU_R_CAPS, 240,
-                                   R_NilValue, 0, 1, NULL);
+  case 2: {
+    size_t n = 0;
+    const mizu_ixw_status status = mizu_interop_write_task(
+      dst, limit, object, MIZU_LANG_R, MIZU_R_IDENT, NULL, NULL, MIZU_R_CAPS,
+      240, R_NilValue, 0, 1, NULL, &n);
+    return status == IXW_OK ? n : status == IXW_ABANDON ? SIZE_MAX : 0;
+  }
   case 3:
     if (TYPEOF(object) != VECSXP || XLENGTH(object) != 2)
       Rf_error("mizu test: map canary expects list(spec, x)");

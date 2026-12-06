@@ -51,5 +51,5 @@ if nm "$release_so" | grep -E \
 fi
 nm "$release_so" | grep -E '[[:space:]]_?mizu_arrow_write$' >/dev/null
 R_LIBS="$work/lib-release${R_LIBS:+:$R_LIBS}" Rscript -e \
-  'library(mizu); stopifnot(!is.loaded("mizu_test_notify_longjmp", PACKAGE = "mizu"), !is.loaded("mizu_codec_read_task_call", PACKAGE = "mizu"), !is.loaded("mizu_codec_read_task_alloc_call", PACKAGE = "mizu"))'
+  'library(mizu); routines <- names(getDLLRegisteredRoutines("mizu")$.Call); stopifnot(!any(c("mizu_test_notify_longjmp", "mizu_codec_read_task_call", "mizu_codec_read_task_alloc_call") %in% routines))'
 echo 'debug + test hooks: suite and allocation controls passed; release objects are clean'

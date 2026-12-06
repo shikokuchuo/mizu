@@ -119,8 +119,10 @@
    reconciles occurrence-for-occurrence. depth is the candidate's deepest
    occurrence: a converted value is sized there so a table nested past the
    depth bound declines instead of failing the write walk mid-stream. */
+typedef enum { FP_RECORD, FP_WRITE } mizu_frame_mode;
+
 typedef struct {
-  int mode;                          /* 0 record (count-only), 1 write */
+  mizu_frame_mode mode;
   SEXP anchor;
   SEXP cand[MIZU_FRAME_MAX_CAND];
   int occ[MIZU_FRAME_MAX_CAND];
@@ -162,6 +164,8 @@ static void scw_u32(mizu_scw *w, uint32_t v) {
 static void scw_u64(mizu_scw *w, uint64_t v) {
   scw_bytes(w, &v, 8);
 }
+
+#define SC_STR_NA UINT32_MAX
 
 /* A CHARSXP: i32 byte length, u32 cetype, bytes. */
 static void scw_string(mizu_scw *w, SEXP cs) {
@@ -325,7 +329,7 @@ static void scw_node(mizu_scw *w, SEXP x, unsigned depth) {
        cannot occur (the record walk found them all) and declines
        below. */
     mizu_frameplan *fp = w->fp;
-    if (fp->mode == 0) {
+    if (fp->mode == FP_RECORD) {
       if (mizu_arrow_check(x)) {
         for (int i = 0; i < fp->ncand; i++)
           if (fp->cand[i] == x) {
@@ -376,7 +380,7 @@ static void scw_node(mizu_scw *w, SEXP x, unsigned depth) {
          top level) and emits its materialized form through the region
          accessors — never expanded on the sender, the 'I' writer's
          discipline */
-      if (w->fp == NULL || w->fp->mode != 1) { w->fail = 1; return; }
+      if (w->fp == NULL || w->fp->mode != FP_WRITE) { w->fail = 1; return; }
       scw_header(w, (uint32_t) type, x, depth);
       if (w->fail) return;
       const R_xlen_t len = XLENGTH(x);
@@ -406,7 +410,7 @@ static void scw_node(mizu_scw *w, SEXP x, unsigned depth) {
   case STRSXP: {
     /* ALTREP strings reject — except inside the frame tier's converted
        values (write mode), where STRING_ELT's lazy materialize serves */
-    if (ALTREP(x) && (w->fp == NULL || w->fp->mode != 1)) {
+    if (ALTREP(x) && (w->fp == NULL || w->fp->mode != FP_WRITE)) {
       w->fail = 1;
       return;
     }
@@ -416,7 +420,7 @@ static void scw_node(mizu_scw *w, SEXP x, unsigned depth) {
     for (R_xlen_t i = 0; i < len; i++) {
       SEXP cs = STRING_ELT(x, i);
       if (cs == NA_STRING) {
-        scw_u32(w, UINT32_MAX);
+        scw_u32(w, SC_STR_NA);
       } else {
         scw_string(w, cs);
       }
@@ -573,7 +577,7 @@ static size_t frame_write_bytes(void *ctx, unsigned char *dst, size_t limit) {
 int mizu_frame_tier(mizu_slot_hdr *hdr, unsigned char *payload,
                     uint32_t inline_max, SEXP x, mizu_handle *h) {
   mizu_frameplan plan;
-  plan.mode = 0;
+  plan.mode = FP_RECORD;
   plan.anchor = R_NilValue;
   plan.ncand = 0;
   plan.frame = -1;
@@ -624,7 +628,7 @@ int mizu_frame_tier(mizu_slot_hdr *hdr, unsigned char *payload,
   /* 3. replace each reserve occurrence-for-occurrence. A converted value is
      sized at its deepest occurrence (its encoding is context-free); an 'I'
      leaf needs no recursive walk of its own. */
-  plan.mode = 1;
+  plan.mode = FP_WRITE;
   for (int i = 0; i < plan.ncand; i++) {
     if (i == plan.frame) continue;
     total -= (size_t) plan.occ[i] * MIZU_IX_ZC_RESERVE;
@@ -717,10 +721,10 @@ static uint64_t scr_u64(mizu_scr *r) {
 
 static SEXP scr_node(mizu_scr *r, unsigned depth);
 
-/* A CHARSXP element: i32 length (UINT32_MAX = NA), u32 cetype, bytes. */
+/* A CHARSXP element: i32 length (SC_STR_NA = NA), u32 cetype, bytes. */
 static SEXP scr_string(mizu_scr *r) {
   uint32_t n = scr_u32(r);
-  if (n == UINT32_MAX) return NA_STRING;
+  if (n == SC_STR_NA) return NA_STRING;
   uint32_t ce = scr_u32(r);
   if (n > (uint32_t) INT32_MAX || ce > CE_BYTES)
     Rf_error("mizu: corrupt payload stream");

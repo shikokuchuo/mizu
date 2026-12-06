@@ -15,7 +15,8 @@
 
 library(mizu)
 
-if (!is.loaded("mizu_codec_read_task_alloc_call", PACKAGE = "mizu")) {
+routines <- getDLLRegisteredRoutines("mizu")$.Call
+if (!"mizu_codec_read_task_alloc_call" %in% names(routines)) {
   stop("install the MIZU_TEST_HOOKS build first (tools/test-hooks.sh)")
 }
 

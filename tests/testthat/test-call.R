@@ -1,6 +1,7 @@
 test_that("mizu_call builds name and source specs", {
   spec <- mizu_call("stats::quantile", 1:10, probs = c(0.25, 0.75))
   expect_true(inherits(spec, "mizu_call"))
+  expect_identical(names(spec), c("code", "kind", "positional", "named"))
   expect_identical(spec$code, "stats::quantile")
   expect_identical(spec$kind, 0L)
   expect_identical(spec$positional, list(1:10))
@@ -302,8 +303,8 @@ test_that("a wrong-shape task stream fails naming the shape", {
   # the corpus fixture with the target and submitter bytes patched to
   # R workers and a Python submitter
   b <- ix_hex_to_raw(ix_corpus()[["err-taskdec-shape"]])
-  b[4L] <- as.raw(2L)
-  b[8L] <- as.raw(3L)
+  b[IX_TASK_TARGET_AT] <- as.raw(LANG_R)
+  b[IX_TASK_IDENT_AT] <- as.raw(LANG_PY)
   t <- .Call(mizu:::mizu_pool_submit, p$ctrl, b, Inf, 0L)
   pool_step(p)
   cnd <- tryCatch(mizu_collect(t), mizu_error_remote = function(c) c)
@@ -495,7 +496,7 @@ test_that("result-is-the-arg keeps the loan through the publish (D5)", {
   # the write emitted the ref, so the view kept its loan; the count
   # elevates by the submitter's own add — no zero window (the worker's
   # result pin drops at its next keeper sweep, the view's at GC)
-  pool_step(p) # the empty step drives the idle sweep
+  pool_idle_sweep(p)
   gc()
   expect_identical(.Call(mizu:::mizu_zc_refcount, res)[1L], rc0[1L] + 1L)
   expect_identical(res, big)
@@ -520,7 +521,7 @@ test_that("the emitted set keeps loans: attribute and condition-field probes", {
   )
   pool_step(p)
   r1 <- mizu_collect(t1)
-  pool_step(p)
+  pool_idle_sweep(p)
   gc()
   expect_identical(.Call(mizu:::mizu_zc_refcount, xv)[1L], rc0[1L] + 1L)
   expect_identical(attr(r1, "payload"), big)
@@ -544,7 +545,7 @@ test_that("the emitted set keeps loans: attribute and condition-field probes", {
   c2 <- tryCatch(mizu_collect(t2), error = function(e) e)
   expect_match(conditionMessage(c2), "boom")
   expect_true("payload" %in% c2[["dropped_fields"]])
-  pool_step(p)
+  pool_idle_sweep(p)
   gc()
   expect_identical(.Call(mizu:::mizu_zc_refcount, xv)[1L], rc0[1L])
   channel_end(ch)

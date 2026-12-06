@@ -189,6 +189,14 @@ static const mizu_constant mizu_constant_table[] = {
   MIZU_CONST_INT(MIZU_NOTIFY_SCAN_N),
   MIZU_CONST_INT(MIZU_MAP_MORSEL_CAP),
   MIZU_CONST_INT(MIZU_MAP_MORSELS_PER_RUNNER),
+  MIZU_CONST_INT(MIZU_RUN_RETIRED),
+  MIZU_CONST_INT(MIZU_RUN_SHUTDOWN),
+  MIZU_CONST_INT(MIZU_RUN_CONTINUE),
+  MIZU_CONST_INT(MIZU_RUN_FATAL),
+  MIZU_CONST_INT(MIZU_WORKER_STATE_N),
+  MIZU_CONST_INT(MIZU_SUBMITTER_STATE_N),
+  MIZU_CONST_INT(MIZU_SLOT_STATE_N),
+  MIZU_CONST_INT(MIZU_PARK_STATE_N),
   MIZU_CONST_INT(MIZU_R_GC_BYTES)
 };
 
@@ -266,7 +274,8 @@ static const R_CallMethodDef CallEntries[] = {
   {"mizu_channel_send_batch",     (DL_FUNC) &mizu_channel_send_batch_call,   2},
   {"mizu_channel_recv",           (DL_FUNC) &mizu_channel_recv_call,         2},
   {"mizu_channel_recv_batch",     (DL_FUNC) &mizu_channel_recv_batch_call,   3},
-  {"mizu_channel_recv_notify",    (DL_FUNC) &mizu_channel_recv_notify,       2},
+  {"mizu_channel_recv_notify",    (DL_FUNC) &mizu_channel_recv_notify,       1},
+  {"mizu_channel_recv_batch_notify", (DL_FUNC) &mizu_channel_recv_batch_notify, 2},
   {"mizu_channel_close",          (DL_FUNC) &mizu_channel_close_call,        2},
   {"mizu_channel_close_signal",   (DL_FUNC) &mizu_channel_close_signal_call, 1},
   {"mizu_channel_alive",          (DL_FUNC) &mizu_channel_alive_call,        1},
@@ -374,6 +383,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"mizu_test_notify_longjmp",    (DL_FUNC) &mizu_test_notify_longjmp,       1},
   {"mizu_test_notify_endpoint_failure_set", (DL_FUNC) &mizu_test_notify_endpoint_failure_set, 1},
   {"mizu_test_pool_notify_state", (DL_FUNC) &mizu_test_pool_notify_state,    1},
+  {"mizu_test_pool_notify_conflict_path", (DL_FUNC) &mizu_test_pool_notify_conflict_path, 1},
   {"mizu_codec_read_task_call",   (DL_FUNC) &mizu_codec_read_task_call,      1},
   {"mizu_codec_read_task_alloc_call", (DL_FUNC) &mizu_codec_read_task_alloc_call, 1},
   {"mizu_test_view_walk_empty_path", (DL_FUNC) &mizu_test_view_walk_empty_path, 1},
@@ -420,6 +430,7 @@ static void mizu_priv_fini(void) {
 void R_init_mizu(DllInfo *dll) {
   R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
   R_useDynamicSymbols(dll, FALSE);
+  R_forceSymbols(dll, TRUE);
   mizu_priv_init();
   mizu_cond_init();
   mizu_wrap_init();

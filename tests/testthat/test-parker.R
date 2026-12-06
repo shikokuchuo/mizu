@@ -37,20 +37,7 @@ test_that("entities outside the layout are rejected", {
 test_that("a directed unpark from another process wakes a parked waiter", {
   skip_if_no_child_mizu()
   xp <- .Call(mizu:::mizu_region_create, 4096)
-  nm <- .Call(mizu:::mizu_region_name, xp)
-
-  # materialize the (Windows) event before the child can try to open it
-  .Call(mizu:::mizu_park_call, xp, 0L, 0L, TRUE)
-
-  mizu:::mizu_spawn(sprintf(
-    '
-    library(mizu)
-    rw <- .Call(mizu:::mizu_region_open, %s, TRUE)
-    Sys.sleep(0.3)
-    .Call(mizu:::mizu_unpark_call, rw, 0L, FALSE)
-  ',
-    deparse(nm)
-  ))
+  spawn_unparker(xp)
 
   rc <- .Call(mizu:::mizu_park_call, xp, 0L, 30000L, TRUE)
   expect_identical(rc, 0L)

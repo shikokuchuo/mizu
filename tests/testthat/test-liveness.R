@@ -85,11 +85,18 @@ test_that("a holder's death releases the lock to a probing survivor", {
     test_constants[["MIZU_LIVE_HELD"]]
   )
 
-  tools::pskill(pid)
+  kill_hard(pid)
   expect_true(wait_until(
     .Call(mizu:::mizu_live_try_call, h) ==
       test_constants[["MIZU_LIVE_ACQUIRED"]]
   ))
+})
+
+test_that("kill_hard rejects invalid process IDs", {
+  expect_snapshot(kill_hard(c(0L, -1L)), error = TRUE)
+  expect_snapshot(kill_hard(NA_real_), error = TRUE)
+  expect_snapshot(kill_hard(1.5), error = TRUE)
+  expect_snapshot(kill_hard("1"), error = TRUE)
 })
 
 test_that("liveness handles validate their arguments", {

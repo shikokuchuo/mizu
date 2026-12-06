@@ -330,22 +330,15 @@ ch.send(df)
   df <- data.frame(i = 1:300000, x = runif(300000), l = 1:300000)
   mizu_send(ch, df)
   y <- mizu_recv(ch, 60)
-  # the unmodified columns: views over the sent frame's own region —
-  # views first, refcount/REFHELD before any identical() (R < 4.6
-  # materializes views on deep comparison)
-  expect_true(.Call(mizu:::mizu_zc_view_check, y[["i"]]))
-  expect_true(.Call(mizu:::mizu_zc_view_check, y[["l"]]))
+  # the unmodified columns: views over the sent frame's own region
   nmi <- .Call(mizu:::mizu_zc_view_name, y[["i"]])
   nml <- .Call(mizu:::mizu_zc_view_name, y[["l"]])
   expect_true(grepl("[", nmi, fixed = TRUE))
   expect_identical(sub("\\[.*", "", nmi), sub("\\[.*", "", nml)) # one source
   yroot <- .Call(mizu:::mizu_zc_view_name, y)
   expect_false(identical(sub("\\[.*", "", nmi), yroot)) # not y's own region
-  rc <- .Call(mizu:::mizu_zc_refcount, y[["i"]])
-  expect_true(rc[[1]] >= 2L) # the producer loan plus the resolved view
-  expect_all_true(refheld(y[["i"]]))
-  expect_identical(y[["i"]], df[["i"]])
-  expect_identical(y[["l"]], df[["l"]])
+  expect_view_identical(y[["i"]], df[["i"]], min_rc = 2L, held = TRUE)
+  expect_view_identical(y[["l"]], df[["l"]], min_rc = 2L, held = TRUE)
   expect_identical(y[["x"]], 2 * df[["x"]]) # the computed column, laid out
   expect_true(mizu_close(ch, timeout = 10))
 })
@@ -364,12 +357,11 @@ test_that("a frame with a view column crosses to Python as a remote leaf (F2.5)"
   mizu_send(ch, df)
   z <- mizu_recv(ch, 30) # the echoed frame: the remote leaf chained back
   zb <- z[["b"]]
-  expect_true(.Call(mizu:::mizu_zc_view_check, zb))
   expect_identical(
     .Call(mizu:::mizu_zc_view_name, zb),
     .Call(mizu:::mizu_zc_view_name, v)
   )
-  expect_identical(zb, x) # last: identical() materializes views on R < 4.6
+  expect_view_identical(zb, x, min_rc = 2L, held = TRUE)
   expect_identical(z[["a"]], df[["a"]])
   expect_true(mizu_close(ch, timeout = 10))
 })
@@ -383,13 +375,12 @@ test_that("a foreign MIZS write bulk-fills UTF-8 marks, zero at NAs", {
   x <- rep(c("alpha", "beta", NA_character_), length.out = 20000)
   mizu_send(ch, x)
   y <- mizu_recv(ch, 30)
-  expect_true(.Call(mizu:::mizu_zc_view_check, y))
 
   n <- length(x)
   peek <- view_peek(y)
   off_enc <- 64 + align64(ceiling(n / 8)) + align64(8 * (n + 1))
   expect_identical(as.integer(peek(off_enc, n)), as.integer(!is.na(x)))
-  expect_identical(y, x) # last: identical() materializes views on R < 4.6
+  expect_view_identical(y, x, min_rc = 1L, held = TRUE)
   expect_true(mizu_close(ch, timeout = 10))
 })
 
@@ -617,7 +608,7 @@ ch.send(t)
   df <- mizu_recv(ch, 60)
   # the value landing stays double + NA past 2^53, warned at the read
   ws <- grab_warnings(df$u + 0)
-  expect_match(ws, "beyond ...2\\^53 convert to NA", all = FALSE)
+  expect_match(ws, "beyond ...9007199254740992 convert to NA", all = FALSE)
   s <- mizu_as_arrow(df)
   fmt <- s$get_schema()$children$u$format
   back <- arrow::as_arrow_table(s)$u
@@ -652,7 +643,7 @@ ch.send(t)
   v <- df$u
   expect_true(is_view(v))
   ws <- grab_warnings(v[1] <- 5)
-  expect_match(ws, "beyond ...2\\^53 convert to NA", all = FALSE)
+  expect_match(ws, "beyond ...9007199254740992 convert to NA", all = FALSE)
   expect_false(is_view(v))
   expect_identical(length(v), 10000L)
   expect_identical(v[1], 5)

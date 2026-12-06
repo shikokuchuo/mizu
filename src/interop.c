@@ -35,6 +35,7 @@ static SEXP ix_date_class, ix_posixct_class, ix_posixlt_class,
    MIZU_IX_CLASS_* / MIZU_IX_UNIT_* macros (the byte-shape helper
    registry); a key crosses with its length as sizeof - 1. */
 #define IX_KEYLEN(s) ((uint32_t) (sizeof(s) - 1))
+#define IX_DICT_COUNT_MAX (UINT64_C(1) << 30)
 
 static int ix_int_is_seq1n(SEXP rn, R_xlen_t n);
 
@@ -143,7 +144,7 @@ int mizu_interop_names_ok(SEXP names) {
   uint32_t cap = 128;
   if (n > 64) {
     const uint64_t need = (uint64_t) n * 2;
-    if (need >= (uint64_t) 1 << 30) return 0;   /* implausible, as the reader's count */
+    if (need >= IX_DICT_COUNT_MAX) return 0;
     cap = 128;
     while (cap < need) cap *= 2;
     slots = (ix_keyent *) R_alloc((size_t) cap, sizeof(ix_keyent));
@@ -777,6 +778,7 @@ typedef struct mizu_ixw_s {
   size_t total;
   int overflow;          /* the write exceeded limit; the count runs on */
   int depth;
+  int failed;
   mizu_ix_decline *rec;  /* the send-time decline record, or NULL */
   char path[128];        /* the walk's current path (for the record) */
   size_t path_len;
@@ -816,7 +818,7 @@ static void ixw_decline(mizu_ixw *w, const char *reason,
 /* SIZE_MAX stays reserved for the task checkout retry, including when the
    arithmetic itself reaches that value. */
 static void ixw_account(mizu_ixw *w, size_t n) {
-  if (w->depth < 0) return;
+  if (w->failed) return;
 #ifdef MIZU_TEST_HOOKS
   if (mizu_test_interop_trigger(MIZU_TEST_INTEROP_DECLINE)) {
     ixw_decline(w, "injected interop decline", NULL);
@@ -841,7 +843,7 @@ static void ixw_account(mizu_ixw *w, size_t n) {
    earlier failure. The caller accounts for the bytes whether it writes or
    not, so a limited write still returns the exact required size. */
 static unsigned char *ixw_reserve(mizu_ixw *w, size_t n) {
-  if (w->depth < 0 || w->dst == NULL) return NULL;
+  if (w->failed || w->dst == NULL) return NULL;
   if (w->total > w->limit || n > w->limit - w->total) {
     w->overflow = 1;
     w->dst = NULL;
@@ -856,7 +858,7 @@ static unsigned char *ixw_reserve(mizu_ixw *w, size_t n) {
    __VA_ARGS__ needs is a GNU extension). */
 #define IXW_PUT(w, fn, ...)                              \
   do {                                                   \
-    if ((w)->depth < 0) break;                           \
+    if ((w)->failed) break;                           \
     size_t n_ = fn(NULL, __VA_ARGS__);                   \
     if (n_ == 0) {                                       \
       ixw_decline((w), "invalid interchange vector geometry", NULL); \
@@ -873,7 +875,7 @@ static unsigned char *ixw_reserve(mizu_ixw *w, size_t n) {
 
 #define IXW_PUT0(w, fn)                                  \
   do {                                                   \
-    if ((w)->depth < 0) break;                           \
+    if ((w)->failed) break;                           \
     size_t n_ = fn(NULL);                                \
     if (n_ == 0) {                                       \
       ixw_decline((w), "invalid interchange vector geometry", NULL); \
@@ -890,7 +892,7 @@ static unsigned char *ixw_reserve(mizu_ixw *w, size_t n) {
 
 static size_t ixw_finish(mizu_ixw *w) {
   if (w->abandon) return SIZE_MAX;
-  if (w->depth < 0 || w->total == 0) return 0;
+  if (w->failed || w->total == 0) return 0;
   return w->total;
 }
 
@@ -903,7 +905,7 @@ static void ixw_decline(mizu_ixw *w, const char *reason,
     snprintf(w->rec->remedy, sizeof w->rec->remedy, "%s",
              remedy != NULL ? remedy : "");
   }
-  w->depth = -1;             /* unwind */
+  w->failed = 1;
 }
 
 static void ixw_path_push(mizu_ixw *w, R_xlen_t i) {
@@ -997,7 +999,7 @@ static void ixw_atomic_put(mizu_ixw *w, int wire_type, SEXP x) {
   const size_t elt = mizu_view_sizeof_elt(TYPEOF(x));
   _Alignas(Rcomplex) unsigned char buf[MIZU_INTEROP_ATOMIC_BUF_BYTES];
   const R_xlen_t chunk = (R_xlen_t) (sizeof buf / elt);
-  for (R_xlen_t i = 0; i < n && w->depth >= 0; i += chunk) {
+  for (R_xlen_t i = 0; i < n && !w->failed; i += chunk) {
     const R_xlen_t m = n - i < chunk ? n - i : chunk;
     const size_t nb = (size_t) m * elt;
     unsigned char *dst = ixw_reserve(w, nb);
@@ -1029,7 +1031,7 @@ static void ixw_strv_elts(mizu_ixw *w, SEXP x) {
       return;
     }
     ixw_str_put(w, u, len, 1);
-    if (w->depth < 0) return;
+    if (w->failed) return;
   }
 }
 
@@ -1057,7 +1059,7 @@ static void ixw_dict_pairs(mizu_ixw *w, SEXP names, SEXP values) {
     ixw_path_key(w, CHAR(STRING_ELT(names, i)));
     ixw_node(w, VECTOR_ELT(values, i));
     ixw_path_pop(w, saved);
-    if (w->depth < 0) return;
+    if (w->failed) return;
   }
 }
 
@@ -1157,12 +1159,12 @@ static void ixw_dimnames_put(mizu_ixw *w, SEXP dn) {
     } else {
       ixw_strv_vec(w, e);
     }
-    if (w->depth < 0) {
+    if (w->failed) {
       UNPROTECT(1);
       return;
     }
   }
-  if (w->depth > 0) w->depth--;
+  w->depth--;
   if (dn_names == R_NilValue) {
     UNPROTECT(1);
     return;
@@ -1304,36 +1306,36 @@ static void ixw_attr_dict(mizu_ixw *w, SEXP x, int q, int blob) {
     } else {
       ixw_node(w, names_attr);
     }
-    if (w->depth < 0) { UNPROTECT(8); return; }
+    if (w->failed) { UNPROTECT(8); return; }
   }
   if (levels != R_NilValue) {
     IXW_PUT(w, mizu_ix_put_key, MIZU_IX_ATTR_LEVELS,
             IX_KEYLEN(MIZU_IX_ATTR_LEVELS));
     ixw_node(w, levels);
-    if (w->depth < 0) { UNPROTECT(8); return; }
+    if (w->failed) { UNPROTECT(8); return; }
   }
   if (dim != R_NilValue) {
     IXW_PUT(w, mizu_ix_put_key, MIZU_IX_ATTR_DIM, IX_KEYLEN(MIZU_IX_ATTR_DIM));
     ixw_node(w, dim);
-    if (w->depth < 0) { UNPROTECT(8); return; }
+    if (w->failed) { UNPROTECT(8); return; }
   }
   if (dn != R_NilValue) {
     IXW_PUT(w, mizu_ix_put_key, MIZU_IX_ATTR_DIMNAMES,
             IX_KEYLEN(MIZU_IX_ATTR_DIMNAMES));
     ixw_dimnames_put(w, dn);
-    if (w->depth < 0) { UNPROTECT(8); return; }
+    if (w->failed) { UNPROTECT(8); return; }
   }
   if (klass != R_NilValue && !skip_class) {
     IXW_PUT(w, mizu_ix_put_key, MIZU_IX_ATTR_CLASS,
             IX_KEYLEN(MIZU_IX_ATTR_CLASS));
     ixw_node(w, klass);
-    if (w->depth < 0) { UNPROTECT(8); return; }
+    if (w->failed) { UNPROTECT(8); return; }
   }
   if (units != R_NilValue) {
     IXW_PUT(w, mizu_ix_put_key, MIZU_IX_ATTR_UNITS,
             IX_KEYLEN(MIZU_IX_ATTR_UNITS));
     ixw_node(w, units);
-    if (w->depth < 0) { UNPROTECT(8); return; }
+    if (w->failed) { UNPROTECT(8); return; }
   }
   if (rn != R_NilValue) {
     IXW_PUT(w, mizu_ix_put_key, MIZU_IX_ATTR_ROWNAMES,
@@ -1341,13 +1343,13 @@ static void ixw_attr_dict(mizu_ixw *w, SEXP x, int q, int blob) {
     ixw_rownames(w, rn,
                  TYPEOF(x) == VECSXP && XLENGTH(x) > 0 ?
                    XLENGTH(VECTOR_ELT(x, 0)) : 0);
-    if (w->depth < 0) { UNPROTECT(8); return; }
+    if (w->failed) { UNPROTECT(8); return; }
   }
   if (tz != R_NilValue) {
     IXW_PUT(w, mizu_ix_put_key, MIZU_IX_ATTR_TZONE,
             IX_KEYLEN(MIZU_IX_ATTR_TZONE));
     ixw_node(w, tz);
-    if (w->depth < 0) { UNPROTECT(8); return; }
+    if (w->failed) { UNPROTECT(8); return; }
   }
   for (R_xlen_t i = 0; i < nex; i++) {
     IXW_PUT(w, mizu_ix_put_key, ekeys[i], (uint32_t) elens[i]);
@@ -1357,7 +1359,7 @@ static void ixw_attr_dict(mizu_ixw *w, SEXP x, int q, int blob) {
     ixw_node(w, evals[i]);
     w->opaque = 0;
     ixw_path_pop(w, saved);
-    if (w->depth < 0) { UNPROTECT(8); return; }
+    if (w->failed) { UNPROTECT(8); return; }
   }
   UNPROTECT(8);
 }
@@ -1366,10 +1368,10 @@ static void ixw_attr_dict(mizu_ixw *w, SEXP x, int q, int blob) {
    shapes: levels+class, the frame's names/class/row.names, dim,
    dimnames, tzone, units). */
 static int ix_attr_name_admitted(const char *nm) {
-  return !strcmp(nm, "names") || !strcmp(nm, "class") ||
-    !strcmp(nm, "row.names") || !strcmp(nm, "levels") ||
-    !strcmp(nm, "dim") || !strcmp(nm, "dimnames") ||
-    !strcmp(nm, "tzone") || !strcmp(nm, "units");
+  return mizu_ix_attr_reserved(nm, strlen(nm)) &&
+    strcmp(nm, MIZU_IX_ATTR_TSP) != 0 &&
+    strcmp(nm, MIZU_IX_ATTR_TSCALE) != 0 &&
+    strcmp(nm, MIZU_IX_ATTR_U64) != 0;
 }
 
 /* The catch-all attr decline names the offenders generically: the value's
@@ -1567,10 +1569,10 @@ static void ixw_attr(mizu_ixw *w, SEXP x, int q) {
       ixw_path_push(w, j + 1);
       ixw_node(w, VECTOR_ELT(x, j));
       ixw_path_pop(w, saved);
-      if (w->depth < 0) break;
+      if (w->failed) break;
     }
-    if (w->depth > 0) w->depth--;
-    if (w->depth >= 0) ixw_attr_dict(w, x, q, 0);
+    w->depth--;
+    if (!w->failed) ixw_attr_dict(w, x, q, 0);
     break;
   }
   case MIZU_IXQ_NAMES:
@@ -1625,13 +1627,13 @@ static void ixw_zc_leaf(mizu_ixw *w, SEXP x) {
 #ifdef MIZU_TEST_HOOKS
   if (mizu_test_interop_trigger(MIZU_TEST_INTEROP_ABANDON)) {
     w->abandon = 1;
-    w->depth = -1;
+    w->failed = 1;
     return;
   }
 #endif
   if (mizu_stage_spill_get_zc(w->h, total, &shm) != MIZU_OK) {
     w->abandon = 1;
-    w->depth = -1;
+    w->failed = 1;
     return;
   }
   size_t used = plan != NULL ?
@@ -1651,7 +1653,7 @@ static void ixw_zc_leaf(mizu_ixw *w, SEXP x) {
 }
 
 static void ixw_node(mizu_ixw *w, SEXP x) {
-  if (w->depth < 0) return;
+  if (w->failed) return;
   if (w->depth > MIZU_IX_DEPTH_MAX) {
     ixw_decline(w, "the value nests past the depth cap (64)", NULL);
     return;
@@ -1706,7 +1708,7 @@ static void ixw_node(mizu_ixw *w, SEXP x) {
         w->plan_suppress = 1;
         ixw_value(w, x);
         w->plan_suppress = 0;
-        if (w->depth >= 0) {
+        if (!w->failed) {
           w->plan->cand[w->plan->ncand] = x;
           w->plan->size[w->plan->ncand] = w->total - start;
           w->plan->zc_size[w->plan->ncand] = zc_total;
@@ -1817,13 +1819,13 @@ static void ixw_opaque_attr(mizu_ixw *w, SEXP x) {
       ixw_path_push(w, i + 1);
       ixw_node(w, VECTOR_ELT(x, i));
       ixw_path_pop(w, saved);
-      if (w->depth < 0) return;
+      if (w->failed) return;
     }
     w->depth--;
     break;
   }
   }
-  if (w->depth < 0) return;
+  if (w->failed) return;
   const R_xlen_t na = ix_attr_count(x);
   const char **keys = (const char **) R_alloc((size_t) na, sizeof(char *));
   int32_t *lens = (int32_t *) R_alloc((size_t) na, sizeof(int32_t));
@@ -1833,7 +1835,7 @@ static void ixw_opaque_attr(mizu_ixw *w, SEXP x) {
   for (R_xlen_t i = 0; i < np; i++) {
     IXW_PUT(w, mizu_ix_put_key, keys[i], (uint32_t) lens[i]);
     ixw_node(w, vals[i]);
-    if (w->depth < 0) return;
+    if (w->failed) return;
   }
 }
 
@@ -1864,12 +1866,12 @@ static void ixw_value(mizu_ixw *w, SEXP x) {
     if (w->opaque) {
       w->depth++;
       ixw_opaque_attr(w, x);
-      if (w->depth > 0) w->depth--;
+      w->depth--;
       return;
     }
     w->depth++;
     ixw_attr(w, x, mizu_interop_attrs_qualify(x));
-    if (w->depth > 0) w->depth--;
+    w->depth--;
     return;
   }
   case STRSXP: {
@@ -1881,12 +1883,12 @@ static void ixw_value(mizu_ixw *w, SEXP x) {
       if (w->opaque) {
         w->depth++;
         ixw_opaque_attr(w, x);
-        if (w->depth > 0) w->depth--;
+        w->depth--;
         return;
       }
       w->depth++;
       ixw_attr(w, x, mizu_interop_attrs_qualify(x));
-      if (w->depth > 0) w->depth--;
+      w->depth--;
       return;
     }
     ixw_strv_bare(w, x);
@@ -1914,7 +1916,7 @@ static void ixw_value(mizu_ixw *w, SEXP x) {
       IXW_PUT(w, mizu_ix_put_dict_begin, (uint64_t) n);
       w->depth++;
       ixw_dict_pairs(w, names, x);
-      if (w->depth > 0) w->depth--;
+      w->depth--;
       UNPROTECT(1);
       return;
     }
@@ -1923,12 +1925,12 @@ static void ixw_value(mizu_ixw *w, SEXP x) {
       if (w->opaque) {
         w->depth++;
         ixw_opaque_attr(w, x);
-        if (w->depth > 0) w->depth--;
+        w->depth--;
         return;
       }
       w->depth++;
       ixw_attr(w, x, mizu_interop_attrs_qualify(x));
-      if (w->depth > 0) w->depth--;
+      w->depth--;
       return;
     }
     IXW_PUT(w, mizu_ix_put_list_begin, (uint64_t) n);
@@ -1938,7 +1940,7 @@ static void ixw_value(mizu_ixw *w, SEXP x) {
       ixw_path_push(w, i + 1);
       ixw_node(w, VECTOR_ELT(x, i));
       ixw_path_pop(w, saved);
-      if (w->depth < 0) return;
+      if (w->failed) return;
     }
     w->depth--;
     return;
@@ -1989,16 +1991,16 @@ size_t mizu_interop_write_scoped(unsigned char *dst, size_t limit, SEXP x,
 
 /* The spec shape: the constructor's and the submit veneer's contract —
    (code, kind, positional, named). */
-static int ixw_spec_check(SEXP spec) {
-  if (TYPEOF(spec) != VECSXP || XLENGTH(spec) != 4 ||
-      TYPEOF(VECTOR_ELT(spec, 0)) != STRSXP ||
-      XLENGTH(VECTOR_ELT(spec, 0)) != 1 ||
-      TYPEOF(VECTOR_ELT(spec, 1)) != INTSXP ||
-      XLENGTH(VECTOR_ELT(spec, 1)) != 1 ||
-      TYPEOF(VECTOR_ELT(spec, 2)) != VECSXP ||
-      TYPEOF(VECTOR_ELT(spec, 3)) != VECSXP)
+int mizu_interop_spec_check(SEXP spec) {
+  if (TYPEOF(spec) != VECSXP || XLENGTH(spec) != MIZU_SPEC_SIZE ||
+      TYPEOF(VECTOR_ELT(spec, MIZU_SPEC_CODE)) != STRSXP ||
+      XLENGTH(VECTOR_ELT(spec, MIZU_SPEC_CODE)) != 1 ||
+      TYPEOF(VECTOR_ELT(spec, MIZU_SPEC_KIND)) != INTSXP ||
+      XLENGTH(VECTOR_ELT(spec, MIZU_SPEC_KIND)) != 1 ||
+      TYPEOF(VECTOR_ELT(spec, MIZU_SPEC_POSITIONAL)) != VECSXP ||
+      TYPEOF(VECTOR_ELT(spec, MIZU_SPEC_NAMED)) != VECSXP)
     return 0;
-  const int kind = INTEGER(VECTOR_ELT(spec, 1))[0];
+  const int kind = INTEGER(VECTOR_ELT(spec, MIZU_SPEC_KIND))[0];
   return kind >= 0 && kind <= 255;
 }
 
@@ -2006,9 +2008,9 @@ static int ixw_spec_check(SEXP spec) {
    descriptor writer: the code string, the positional list and the named
    dict directly off the spec's components — the elements through the
    generic writer, never an intermediate object. A decline (a non-portable
-   argument, bad names) fills the record and flips the depth marker. */
+   argument, bad names) fills the record and marks the walk failed. */
 static void ixw_task_fields(mizu_ixw *w, SEXP spec) {
-  SEXP cs = STRING_ELT(VECTOR_ELT(spec, 0), 0);
+  SEXP cs = STRING_ELT(VECTOR_ELT(spec, MIZU_SPEC_CODE), 0);
   int32_t clen;
   const char *cu;
   if (!ixw_str_size(cs, &clen, &cu)) {
@@ -2017,9 +2019,9 @@ static void ixw_task_fields(mizu_ixw *w, SEXP spec) {
     return;
   }
   ixw_str_put(w, cu, clen, 0);
-  if (w->depth < 0) return;
+  if (w->failed) return;
 
-  SEXP positional = VECTOR_ELT(spec, 2);
+  SEXP positional = VECTOR_ELT(spec, MIZU_SPEC_POSITIONAL);
   const R_xlen_t np = XLENGTH(positional);
   IXW_PUT(w, mizu_ix_put_list_begin, (uint64_t) np);
   for (R_xlen_t i = 0; i < np; i++) {
@@ -2027,10 +2029,10 @@ static void ixw_task_fields(mizu_ixw *w, SEXP spec) {
     ixw_path_push(w, i + 1);
     ixw_node(w, VECTOR_ELT(positional, i));
     ixw_path_pop(w, saved);
-    if (w->depth < 0) return;
+    if (w->failed) return;
   }
 
-  SEXP named = VECTOR_ELT(spec, 3);
+  SEXP named = VECTOR_ELT(spec, MIZU_SPEC_NAMED);
   const R_xlen_t nn = XLENGTH(named);
   SEXP names = PROTECT(Rf_getAttrib(named, R_NamesSymbol));
   if (nn > 0 &&
@@ -2046,41 +2048,35 @@ static void ixw_task_fields(mizu_ixw *w, SEXP spec) {
   UNPROTECT(1);
 }
 
-/* A decline fills the record and returns 0 — a foreign task with
-   non-portable args can never run, so there is no fallback. A mid-write
-   checkout failure returns SIZE_MAX — the caller re-runs with no_zc = 1,
-   never a partial stream (the core rolls an uncommitted checkout back at
-   the next verb entry). */
-size_t mizu_interop_write_task(unsigned char *dst, size_t limit, SEXP spec,
-                               uint32_t target, uint64_t ident,
-                               mizu_ix_decline *rec, mizu_handle *h,
-                               uint32_t caps, uint32_t inline_max,
-                               SEXP zc_node, size_t zc_size, int no_zc,
-                               mizu_ix_plan *plan) {
+/* A foreign task with non-portable args can never run, so a decline has no
+   fallback. A mid-write checkout failure abandons for a no_zc retry, never a
+   partial stream (the core rolls an uncommitted checkout back at the next
+   verb entry). */
+mizu_ixw_status mizu_interop_write_task(
+  unsigned char *dst, size_t limit, SEXP spec, uint32_t target, uint64_t ident,
+  mizu_ix_decline *rec, mizu_handle *h, uint32_t caps, uint32_t inline_max,
+  SEXP zc_node, size_t zc_size, int no_zc, mizu_ix_plan *plan, size_t *out_n) {
   mizu_interop_stage_arm();
-  const size_t n = mizu_interop_write_task_scoped(
+  const mizu_ixw_status status = mizu_interop_write_task_scoped(
     dst, limit, spec, target, ident, rec, h, caps, inline_max, zc_node,
-    zc_size, no_zc, plan);
+    zc_size, no_zc, plan, out_n);
   mizu_interop_stage_disarm();
-  return n;
+  return status;
 }
 
-size_t mizu_interop_write_task_scoped(unsigned char *dst, size_t limit,
-                                      SEXP spec, uint32_t target,
-                                      uint64_t ident, mizu_ix_decline *rec,
-                                      mizu_handle *h, uint32_t caps,
-                                      uint32_t inline_max, SEXP zc_node,
-                                      size_t zc_size, int no_zc,
-                                      mizu_ix_plan *plan) {
+mizu_ixw_status mizu_interop_write_task_scoped(
+  unsigned char *dst, size_t limit, SEXP spec, uint32_t target, uint64_t ident,
+  mizu_ix_decline *rec, mizu_handle *h, uint32_t caps, uint32_t inline_max,
+  SEXP zc_node, size_t zc_size, int no_zc, mizu_ix_plan *plan, size_t *out_n) {
   if (rec != NULL) {
     rec->decline = 0;
     rec->path[0] = '\0';
     rec->reason[0] = '\0';
     rec->remedy[0] = '\0';
   }
-  if (!ixw_spec_check(spec))
+  if (!mizu_interop_spec_check(spec))
     Rf_error("mizu: a malformed mizu_call spec");
-  const int kind = INTEGER(VECTOR_ELT(spec, 1))[0];
+  const int kind = INTEGER(VECTOR_ELT(spec, MIZU_SPEC_KIND))[0];
   mizu_view_layout_plan *zc_plan = NULL;
   if (zc_node != R_NilValue && plan != NULL) {
     for (int i = 0; i < plan->ncand; i++) {
@@ -2106,7 +2102,11 @@ size_t mizu_interop_write_task_scoped(unsigned char *dst, size_t limit,
   IXW_PUT0(&w, mizu_ix_put_header);
   IXW_PUT(&w, mizu_ix_put_task, (int) target, kind, ident);
   ixw_task_fields(&w, spec);
-  return ixw_finish(&w);
+  *out_n = 0;
+  if (w.abandon) return IXW_ABANDON;
+  if (w.failed || w.total == 0) return IXW_DECLINE;
+  *out_n = w.total;
+  return IXW_OK;
 }
 
 // Map descriptors and runner tasks --------------------------------------------
@@ -2125,9 +2125,9 @@ size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
     rec->reason[0] = '\0';
     rec->remedy[0] = '\0';
   }
-  if (!ixw_spec_check(spec))
+  if (!mizu_interop_spec_check(spec))
     Rf_error("mizu: a malformed mizu_call spec");
-  const int kind = INTEGER(VECTOR_ELT(spec, 1))[0];
+  const int kind = INTEGER(VECTOR_ELT(spec, MIZU_SPEC_KIND))[0];
   if (x != R_NilValue && TYPEOF(x) != VECSXP && !mizu_view_check(x))
     Rf_error("mizu: a malformed map descriptor x");
 
@@ -2145,7 +2145,7 @@ size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
   IXW_PUT(&w, mizu_ix_put_list_begin, 2);
   IXW_PUT(&w, mizu_ix_put_task, (int) target, kind, ident);
   ixw_task_fields(&w, spec);
-  if (w.depth < 0) return ix_armed_exit(ixw_finish(&w));
+  if (w.failed) return ix_armed_exit(ixw_finish(&w));
   if (x == R_NilValue) {
     IXW_PUT0(&w, mizu_ix_put_nil);
   } else if (mizu_view_check(x)) {
@@ -2154,7 +2154,7 @@ size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
     memcpy(w.path, "x", 2);
     w.path_len = 1;
     ixw_node(&w, x);
-    if (w.depth < 0) return ix_armed_exit(ixw_finish(&w));
+    if (w.failed) return ix_armed_exit(ixw_finish(&w));
   } else {
     const R_xlen_t n = XLENGTH(x);
     IXW_PUT(&w, mizu_ix_put_list_begin, (uint64_t) n);
@@ -2166,7 +2166,7 @@ size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
       ixw_path_push(&w, i + 1);
       ixw_node(&w, VECTOR_ELT(x, i));
       ixw_path_pop(&w, saved);
-      if (w.depth < 0) return ix_armed_exit(ixw_finish(&w));
+      if (w.failed) return ix_armed_exit(ixw_finish(&w));
     }
     w.depth--;
   }
@@ -2391,7 +2391,7 @@ NORET static void ixr_stop_tls(void) {
   Rf_error("mizu: %s", mizu_last_error_message());
 }
 
-static SEXP ixr_value(mizu_ix *cur, int refs, int opaque);
+static SEXP ixr_value(mizu_ix *cur, mizu_ix_refs refs, int opaque);
 
 static void ixr_expect_str(mizu_ix *cur, mizu_ix_item *it) {
   if (mizu_ix_next(cur, it) != MIZU_OK) ixr_stop_tls();
@@ -2424,7 +2424,7 @@ static int ix_keyset_add(ix_keyset *s, SEXP key) {
 }
 
 static void ixr_keyset_init(ix_keyset *ks, uint64_t count) {
-  if (count > (uint64_t) 1 << 30)
+  if (count > IX_DICT_COUNT_MAX)
     mizu_stop_interop("malformed interop stream: an implausible dict count");
   uint32_t cap = 16;
   while (cap < count * 2) cap *= 2;
@@ -2437,7 +2437,7 @@ static void ixr_keyset_init(ix_keyset *ks, uint64_t count) {
    non-reserved key's value is an extended frame's extra and reads
    opaque (its subtree homes no shape checks: apply-as-is). */
 static void ixr_dict_into(mizu_ix *cur, SEXP out, SEXP names, uint64_t n,
-                          ix_keyset *ks, int refs, int opaque,
+                          ix_keyset *ks, mizu_ix_refs refs, int opaque,
                           int attr_mode) {
   mizu_ix_item it;
   for (uint64_t i = 0; i < n; i++) {
@@ -2886,7 +2886,7 @@ static int ix_u64_marker(SEXP attrs) {
    the mode the blob's apply runs anyway, so an extended frame's
    classed-list extra parses where the validating mode would no-home
    it. */
-static SEXP ixr_read(const unsigned char *buf, size_t len, int refs,
+static SEXP ixr_read(const unsigned char *buf, size_t len, mizu_ix_refs refs,
                      int opaque);
 
 /* The blob parse hook (the REF gates' attrs compare): the attr dict
@@ -2894,7 +2894,7 @@ static SEXP ixr_read(const unsigned char *buf, size_t len, int refs,
    and the apply path never run; the compare needs the verbatim dict. */
 static SEXP mizu_interop_attrs_blob_parse(const unsigned char *buf,
                                           size_t size) {
-  return ixr_read(buf, size, 0, 1);
+  return ixr_read(buf, size, IX_REFS_DECLINE, 1);
 }
 
 /* The blob read hook: the cursor opens the 'I' stream (its own errors
@@ -2910,7 +2910,7 @@ static SEXP mizu_interop_attrs_blob_parse(const unsigned char *buf,
 static SEXP mizu_interop_attrs_blob_read(SEXP result,
                                          const unsigned char *buf,
                                          size_t size) {
-  SEXP attrs = PROTECT(ixr_read(buf, size, 0, 1));
+  SEXP attrs = PROTECT(ixr_read(buf, size, IX_REFS_DECLINE, 1));
   if (ix_is_int64(result)) {
     SEXP out = ix_tsn_landing(result, attrs);
     if (out != R_NilValue) {
@@ -2976,7 +2976,7 @@ static SEXP ixr_err(const mizu_ix_item *it) {
    resolve, the consumer-mapping cache dedupes), 2 represents the
    identifier as a classed string for the corpus's conformance loop (the
    hook decode — never resolves, so synthetic identifiers round-trip). */
-static SEXP ixr_value(mizu_ix *cur, int refs, int opaque) {
+static SEXP ixr_value(mizu_ix *cur, mizu_ix_refs refs, int opaque) {
   mizu_ix_item it;
   if (mizu_ix_next(cur, &it) != MIZU_OK) ixr_stop_tls();
   R_CheckStack();
@@ -3080,7 +3080,7 @@ static SEXP ixr_value(mizu_ix *cur, int refs, int opaque) {
   case MIZU_IX_ERR:
     return ixr_err(&it);
   case MIZU_IX_REF: {
-    if (refs == 0)
+    if (refs == IX_REFS_DECLINE)
       mizu_stop_interop("an interop ref cannot cross as a channel value");
     _Static_assert(MIZU_VIEW_IDENTIFIER_MAX > MIZU_VIEW_REF_SPAN_MAX,
                    "a bounded ref span and its NUL fit the identifier buffer");
@@ -3089,7 +3089,7 @@ static SEXP ixr_value(mizu_ix *cur, int refs, int opaque) {
     MIZU_R_ASSERT(it.len < sizeof idbuf);
     memcpy(idbuf, it.ptr, it.len);
     idbuf[it.len] = '\0';
-    if (refs == 2) {
+    if (refs == IX_REFS_MARKER) {
       SEXP out = PROTECT(Rf_ScalarString(
         Rf_mkCharLenCE(idbuf, (int) it.len, CE_UTF8)));
       SEXP klass = PROTECT(Rf_allocVector(STRSXP, 1));
@@ -3171,7 +3171,7 @@ static SEXP ixt_call(mizu_ix *cur, int kind, SEXP base, int map) {
     SEXP tail = out;
     for (uint64_t i = 0; i < pos.count; i++) {
       SEXP cell = PROTECT(Rf_cons(R_NilValue, R_NilValue));
-      SETCAR(cell, ixr_value(cur, 1, 0));
+      SETCAR(cell, ixr_value(cur, IX_REFS_RESOLVE, 0));
       SETCDR(tail, cell);
       tail = cell;
       UNPROTECT(1);
@@ -3189,7 +3189,7 @@ static SEXP ixt_call(mizu_ix *cur, int kind, SEXP base, int map) {
       }
       SEXP cell = PROTECT(Rf_cons(R_NilValue, R_NilValue));
       SET_TAG(cell, Rf_installChar(cs));
-      SETCAR(cell, ixr_value(cur, 1, 0));
+      SETCAR(cell, ixr_value(cur, IX_REFS_RESOLVE, 0));
       SETCDR(tail, cell);
       tail = cell;
       UNPROTECT(2);
@@ -3207,7 +3207,7 @@ static SEXP ixt_call(mizu_ix *cur, int kind, SEXP base, int map) {
      the named ones bound in the closure's frame */
   SEXP pos_args = PROTECT(Rf_allocVector(VECSXP, (R_xlen_t) pos.count));
   for (uint64_t i = 0; i < pos.count; i++)
-    SET_VECTOR_ELT(pos_args, (R_xlen_t) i, ixr_value(cur, 1, 0));
+    SET_VECTOR_ELT(pos_args, (R_xlen_t) i, ixr_value(cur, IX_REFS_RESOLVE, 0));
   if (mizu_ixt_want_dict(cur, &named) != MIZU_OK) ixr_stop_tls();
   ix_keyset ks = { NULL, 0 };
   if (named.count != 0) ixr_keyset_init(&ks, named.count);
@@ -3219,7 +3219,7 @@ static SEXP ixt_call(mizu_ix *cur, int kind, SEXP base, int map) {
       UNPROTECT(1);
       mizu_stop_interop("malformed task stream: a duplicate dict key");
     }
-    SEXP v = PROTECT(ixr_value(cur, 1, 0));
+    SEXP v = PROTECT(ixr_value(cur, IX_REFS_RESOLVE, 0));
     Rf_defineVar(Rf_installChar(kc), v, env);
     UNPROTECT(2);
   }
@@ -3338,7 +3338,7 @@ SEXP mizu_interop_read_map_desc(const unsigned char *buf, size_t len,
     mizu_stop_interop("malformed map descriptor: kind 0x%02X is not a "
                       "call spec", it.task_kind);
   SEXP task = PROTECT(ixt_call(&cur, (int) it.task_kind, base, 1));
-  SEXP x = PROTECT(ixr_value(&cur, 1, 0));
+  SEXP x = PROTECT(ixr_value(&cur, IX_REFS_RESOLVE, 0));
   if (mizu_ix_end(&cur) != MIZU_OK) {
     UNPROTECT(2);
     ixr_stop_tls();
@@ -3356,7 +3356,7 @@ SEXP mizu_interop_read_map_desc(const unsigned char *buf, size_t len,
   return out;
 }
 
-static SEXP ixr_read(const unsigned char *buf, size_t len, int refs,
+static SEXP ixr_read(const unsigned char *buf, size_t len, mizu_ix_refs refs,
                      int opaque) {
   mizu_ix cur;
   if (mizu_ix_open(&cur, buf, len) != MIZU_OK) ixr_stop_tls();
@@ -3369,12 +3369,13 @@ static SEXP ixr_read(const unsigned char *buf, size_t len, int refs,
   return out;
 }
 
-SEXP mizu_interop_read_mode(const unsigned char *buf, size_t len, int refs) {
+SEXP mizu_interop_read_mode(const unsigned char *buf, size_t len,
+                            mizu_ix_refs refs) {
   return ixr_read(buf, len, refs, 0);
 }
 
 SEXP mizu_interop_read(const unsigned char *buf, size_t len) {
-  return ixr_read(buf, len, 0, 0);
+  return ixr_read(buf, len, IX_REFS_DECLINE, 0);
 }
 
 // Test hooks (init.c) -----------------------------------------------------------------
@@ -3403,7 +3404,7 @@ SEXP mizu_test_interop_account(SEXP initial, SEXP n) {
   mizu_ixw w = { .total = (size_t) ix_test_u64(initial) };
   ixw_account(&w, (size_t) ix_test_u64(n));
   SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));
-  SET_VECTOR_ELT(out, 0, Rf_ScalarLogical(w.depth >= 0));
+  SET_VECTOR_ELT(out, 0, Rf_ScalarLogical(!w.failed));
   SET_VECTOR_ELT(out, 1, Rf_ScalarReal((double) w.total));
   UNPROTECT(1);
   return out;
@@ -3431,8 +3432,10 @@ SEXP mizu_interop_read_call(SEXP bytes) {
   return mizu_interop_read(RAW(bytes), (size_t) XLENGTH(bytes));
 }
 
-/* The err framer, two-pass behind a budget argument (240 is the default
-   slot's inline budget). */
+/* Test streams use the default 256-byte slot's inline budget. */
+#define IX_TEST_INLINE_MAX (256u - sizeof(mizu_slot_hdr))
+
+/* The err framer, two-pass behind a budget argument. */
 SEXP mizu_interop_write_err_call(SEXP cond, SEXP budget) {
   const int cap = Rf_asInteger(budget);
   if (cap < 0) Rf_error("mizu: budget must be non-negative");
@@ -3453,11 +3456,13 @@ SEXP mizu_interop_write_err_call(SEXP cond, SEXP budget) {
 SEXP mizu_stream_read_call(SEXP bytes) {
   if (TYPEOF(bytes) != RAWSXP) Rf_error("mizu: expected a raw vector");
   mizu_r_handle rh = { 0 };
-  SEXP prot = PROTECT(Rf_allocVector(VECSXP, 3));
-  SET_VECTOR_ELT(prot, 0, Rf_allocVector(VECSXP, MIZU_OPEN_CACHE_MAX));
+  SEXP prot = PROTECT(Rf_allocVector(VECSXP, MIZU_CHAN_PROT_SIZE));
+  SET_VECTOR_ELT(prot, MIZU_CHAN_PROT_ZOC,
+                 Rf_allocVector(VECSXP, MIZU_OPEN_CACHE_MAX));
   rh.prot = prot;
-  rh.decline_slot = 2;
-  rh.zoc.wraps = VECTOR_ELT(prot, 0);
+  rh.pin_slot = MIZU_CHAN_PROT_PIN;
+  rh.decline_slot = MIZU_CHAN_PROT_DECLINE;
+  rh.zoc.wraps = VECTOR_ELT(prot, MIZU_CHAN_PROT_ZOC);
   mizu_read_ctx ctx = { 0 };
   ctx.size = sizeof(ctx);
   ctx.binding_ctx = &rh;
@@ -3487,13 +3492,19 @@ SEXP mizu_interop_write_task_call(SEXP spec, SEXP target, SEXP ident,
   const uint64_t id = (uint64_t) Rf_asReal(ident);
   const int nz = Rf_asLogical(no_zc) == 1;
   mizu_ix_decline rec;
-  size_t n = mizu_interop_write_task(NULL, 0, spec, (uint32_t) t, id, &rec,
-                                     NULL, 0, 240, R_NilValue, 0, nz, NULL);
-  if (n == 0)
+  size_t n = 0;
+  mizu_ixw_status status = mizu_interop_write_task(
+    NULL, 0, spec, (uint32_t) t, id, &rec, NULL, 0, IX_TEST_INLINE_MAX,
+    R_NilValue, 0, nz, NULL, &n);
+  if (status == IXW_DECLINE)
     mizu_stop_interop("not portable at %s (%s)", rec.path, rec.reason);
+  if (status != IXW_OK) mizu_stop_interop("task sizing write abandoned");
   SEXP bytes = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) n));
-  if (mizu_interop_write_task(RAW(bytes), n, spec, (uint32_t) t, id, NULL,
-                              NULL, 0, 240, R_NilValue, 0, nz, NULL) != n) {
+  size_t wrote = 0;
+  status = mizu_interop_write_task(
+    RAW(bytes), n, spec, (uint32_t) t, id, NULL, NULL, 0, IX_TEST_INLINE_MAX,
+    R_NilValue, 0, nz, NULL, &wrote);
+  if (status != IXW_OK || wrote != n) {
     UNPROTECT(1);
     mizu_stop_interop("task write mismatch");
   }
@@ -3568,7 +3579,7 @@ SEXP mizu_interop_read_task_call(SEXP bytes) {
   if (mizu_ixt_want_list(&cur, &pos) != MIZU_OK) ixr_stop_tls();
   SEXP positional = PROTECT(Rf_allocVector(VECSXP, (R_xlen_t) pos.count));
   for (uint64_t i = 0; i < pos.count; i++)
-    SET_VECTOR_ELT(positional, (R_xlen_t) i, ixr_value(&cur, 2, 0));
+    SET_VECTOR_ELT(positional, (R_xlen_t) i, ixr_value(&cur, IX_REFS_MARKER, 0));
   if (mizu_ixt_want_dict(&cur, &named) != MIZU_OK) ixr_stop_tls();
   SEXP nn = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) named.count));
   SEXP nv = PROTECT(Rf_allocVector(VECSXP, (R_xlen_t) named.count));
@@ -3583,7 +3594,7 @@ SEXP mizu_interop_read_task_call(SEXP bytes) {
       mizu_stop_interop("malformed task stream: a duplicate dict key");
     }
     SET_STRING_ELT(nn, (R_xlen_t) i, kc);
-    SET_VECTOR_ELT(nv, (R_xlen_t) i, ixr_value(&cur, 2, 0));
+    SET_VECTOR_ELT(nv, (R_xlen_t) i, ixr_value(&cur, IX_REFS_MARKER, 0));
     UNPROTECT(1);
   }
   Rf_setAttrib(nv, R_NamesSymbol, nn);
@@ -3608,18 +3619,19 @@ SEXP mizu_interop_read_task_call(SEXP bytes) {
    normalized to UTF-8 first — ASCII and CE_UTF8 as-is, native after the
    validity check, latin1 translated; a bytes-marked string declines
    (aux always CE_UTF8: an R peer reading it back is identical()-clean). */
-int mizu_interop_str1_foreign(mizu_slot_hdr *hdr, unsigned char *payload,
-                              uint32_t inline_max, SEXP x,
-                              mizu_ix_decline *rec) {
+mizu_str1_result mizu_interop_str1_foreign(mizu_slot_hdr *hdr,
+                                           unsigned char *payload,
+                                           uint32_t inline_max, SEXP x,
+                                           mizu_ix_decline *rec) {
   if (TYPEOF(x) != STRSXP || XLENGTH(x) != 1 || ANY_ATTRIB(x) ||
       Rf_isS4(x))
-    return 0;
+    return MIZU_STR1_NO;
   SEXP cs = STRING_ELT(x, 0);
   if (cs == NA_STRING) {
     hdr->kind = MIZU_KIND_STR1;
     hdr->len = 0;
     hdr->aux = MIZU_STR1_NA;
-    return 1;
+    return MIZU_STR1_STAGED;
   }
   int ok;
   int32_t len;
@@ -3633,14 +3645,14 @@ int mizu_interop_str1_foreign(mizu_slot_hdr *hdr, unsigned char *payload,
                "native bytes)");
       rec->remedy[0] = '\0';
     }
-    return -1;
+    return MIZU_STR1_DECLINE;
   }
-  if ((uint32_t) len > inline_max) return 0;
+  if ((uint32_t) len > inline_max) return MIZU_STR1_NO;
   hdr->kind = MIZU_KIND_STR1;
   hdr->len = (uint32_t) len;
   hdr->aux = MIZU_CE_UTF8;
   memcpy(payload, u, (size_t) len);
-  return 1;
+  return MIZU_STR1_STAGED;
 }
 
 // Init --------------------------------------------------------------------------------

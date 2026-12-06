@@ -323,15 +323,11 @@ test_that("a received view slices read-only through DATAPTR_OR_NULL", {
   expect_true(.Call(mizu:::mizu_zc_view_check, v))
   mizu_send(cp[["host"]], "tickle") # reaps the producer's loan
   invisible(mizu_recv(cp[["peer"]], 5))
-  # the refcount reads first: a value comparison that materialized the
-  # view (a COW through the writable accessors) would release it early
   expect_identical(rc_of(v)[1L], 1L)
   expect_identical(refheld(v), FALSE)
   s <- .Call(mizu:::mizu_map_xslice, v, 101, 200)
-  expect_identical(rc_of(v)[1L], 1L)
-  expect_identical(refheld(v), FALSE)
   expect_false(.Call(mizu:::mizu_zc_view_check, s)) # an owning copy
-  expect_identical(s, big[101:200])
+  expect_view_identical(s, big[101:200], view = v, rc = 1L, held = FALSE)
   channel_end(cp)
 })
 

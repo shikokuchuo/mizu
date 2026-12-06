@@ -10,7 +10,7 @@
 # targets are always spawned processes, never children of fork.
 
 test_that("a worker killed mid-task fails exactly that task", {
-  skip_on_cran() # host + 2 workers exceeds 2 cores
+  skip_on_cran_procs(3L)
   skip_if_no_child_mizu()
   p <- mizu_pool(n_workers = 2L)
   t <- mizu_submit(p, {
@@ -221,7 +221,7 @@ test_that("orphaned entries with spilled payloads drain without thief loss", {
 })
 
 test_that("a worker's failed publish reaps the dead submitter", {
-  skip_on_cran() # host + worker + attached submitter exceeds 2 cores
+  skip_on_cran_procs(3L)
   skip_if_no_child_mizu()
   p <- mizu_pool(n_workers = 1L)
   f <- tfile()
@@ -277,7 +277,6 @@ test_that("the stop sweep reaps a killed submitter's published results", {
     '
     q <- mizu::mizu_pool_attach("%s")
     t <- mizu::mizu_submit(q, "orphaned result")
-    Sys.sleep(0.5)                       # give the worker time to publish
     writeLines(as.character(Sys.getpid()), %s)
     Sys.sleep(60)
   ',
@@ -293,7 +292,7 @@ test_that("the stop sweep reaps a killed submitter's published results", {
 })
 
 test_that("a killed controller's worker tears the orphan pool down", {
-  skip_on_cran() # host + spawned controller + its worker exceeds 2 cores
+  skip_on_cran_procs(3L)
   skip_if_no_child_mizu()
   f <- tfile()
   mizu:::mizu_spawn(sprintf(
@@ -539,7 +538,11 @@ test_that("a submitter parked on a full ring wakes to owner death", {
   mizu_submit(s, 2 + 2)
   # the ring is full (no workers): the third submit parks; the owner dies
   # mid-wait, so the wait — not the submit's entry gate — sees it
-  mizu:::mizu_spawn(sprintf("Sys.sleep(1); tools::pskill(%s)", lines[1L]))
+  mizu:::mizu_spawn(sprintf(
+    "Sys.sleep(1); (%s)(%s)",
+    paste(deparse(kill_hard), collapse = "\n"),
+    lines[1L]
+  ))
   expect_error(
     mizu_submit(s, 3 + 3, .timeout = 30),
     "pool stopped or owner dead"
@@ -569,7 +572,11 @@ test_that("a batch parked on a full ring wakes to owner death", {
   mizu_submit(s, 2 + 2)
   # the ring is full (no workers): the batch's first element parks; the
   # owner dies mid-wait, so the wait — not the batch's entry gate — sees it
-  mizu:::mizu_spawn(sprintf("Sys.sleep(1); tools::pskill(%s)", lines[1L]))
+  mizu:::mizu_spawn(sprintf(
+    "Sys.sleep(1); (%s)(%s)",
+    paste(deparse(kill_hard), collapse = "\n"),
+    lines[1L]
+  ))
   expect_error(
     mizu_submit_batch(s, list(quote(3 + 3), quote(4 + 4)), .timeout = 30),
     "pool stopped or owner dead"
@@ -663,7 +670,7 @@ test_that("attach probes past a dead submitter's missing and recreated lock", {
 
 test_that("a killed worker's claimed task reads died at the state verb", {
   skip_if_no_child_mizu()
-  # one worker: host + worker fits the two-process budget — no skip_on_cran
+  skip_on_cran_procs(2L)
   p <- mizu_pool(n_workers = 1L)
   t <- mizu_submit(p, {
     Sys.sleep(30)

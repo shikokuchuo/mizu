@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="751b32ed6b31d5c5077ddd7f7be444ebc20f4b73"  # libmizu: Add shared fixtures and inline Arrow root metadata (#25)
+PIN="e4fccef6c175878d70b5157c05aa6606c772c247"  # libmizu: Add live-worker count to pool map caps (#28)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

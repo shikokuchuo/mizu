@@ -14,7 +14,7 @@
 #include "mizu.h"
 
 static SEXP mizu_map_tag;
-static SEXP mizu_rs_sym;
+SEXP mizu_rs_sym;
 SEXP mizu_srcref_sym;
 static SEXP mizu_srcfile_sym;
 static SEXP mizu_wholesrcref_sym;
@@ -489,8 +489,8 @@ SEXP mizu_map_write(SEXP xp, SEXP e_sexp, SEXP value) {
    under Rf_eval in the caller's frame (rho), matching do.call's
    parent.frame() semantics. Absorbs the two other per-element .Calls:
    template writes go straight to the output area (xp NULL — the blob
-   path — is always generic), and the seeded path installs and jumps the
-   CMRG state inline, exactly mizu_map_rng_install's per-element step.
+   path — is always generic), and the seeded path shares
+   mizu_map_rng_install's install-and-jump step.
    ei_sexp is an R-allocated REALSXP(1) cell, zeroed at entry, that the
    loop stamps with the in-flight element index before each eval, so the
    R side's error handler annotates an escaping error with the failing
@@ -604,14 +604,7 @@ SEXP mizu_map_batch(SEXP xp, SEXP f, SEXP dots, SEXP x, SEXP base_sexp,
     if ((i & 63) == 0) R_CheckUserInterrupt();
     double e = lo + (double) i;
     *ei = e;
-    if (seeded) {
-      SEXP seedv = PROTECT(Rf_allocVector(INTSXP, 7));
-      INTEGER(seedv)[0] = MIZU_RNG_CMRG_KIND;
-      memcpy(INTEGER(seedv) + 1, state, 6 * sizeof(int));
-      Rf_defineVar(mizu_rs_sym, seedv, R_GlobalEnv);
-      UNPROTECT(1);
-      mizu_rng_jump(state);
-    }
+    if (seeded) mizu_map_rng_step(state);
     R_xlen_t idx = base0 + i;
     SEXP elt;
     switch (xt) {
@@ -1454,6 +1447,8 @@ SEXP mizu_strip_srcref(SEXP f) {
    place. LANGSXP/LISTSXP only: an EXPRSXP duplicate is shallow and the
    walk would strip shared elements in place. */
 SEXP mizu_strip_lang(SEXP x) {
+  if (TYPEOF(x) != LANGSXP && TYPEOF(x) != LISTSXP)
+    Rf_error("mizu: expected a call or pairlist");
   SEXP out = PROTECT(Rf_duplicate(x));
   mizu_strip_walk(out);
   UNPROTECT(1);

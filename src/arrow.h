@@ -11,6 +11,23 @@
 
 #define ARROW_PROV_MAX 256
 
+typedef enum arrow_open_rc {
+  ARROW_OPEN_NOMEM = -2,
+  ARROW_OPEN_DECLINED = -1,
+  ARROW_OPEN_OK = 0
+} arrow_open_rc;
+
+typedef enum arrow_export_kind {
+  ARROW_COPY = 0,
+  ARROW_BORROW_REAL = 1,
+  ARROW_BORROW_INT = 2,
+  ARROW_BORROW_INT64 = 3,
+  ARROW_BORROW_STR = 4,
+  ARROW_BORROW_UINT64 = 5,
+  ARROW_BORROW_RAW = 6,
+  ARROW_COPY_REAL = 7
+} arrow_export_kind;
+
 /* The stage-dispatch gate: an ArrowTabular / RecordBatchReader environment
    or a nanoarrow_array_stream / nanoarrow_array external pointer. The two
    TYPEOF compares run ahead of any inherits call, so the vector hot path
@@ -35,8 +52,9 @@ int mizu_arrow_check(SEXP x);
    batches are then pinned through ctx until the consumer is done. The
    nested frame leaf (mizu_arrow_stage_held) stays self-contained. */
 void mizu_arrow_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
-                        uint32_t inline_max, mizu_handle *h, void *ctx,
-                        uint32_t caps, mizu_stage_fn reenter);
+                        uint32_t inline_max, mizu_handle *h,
+                        mizu_r_handle *ctx, uint32_t caps,
+                        mizu_stage_fn reenter);
 
 /* The pull: as_nanoarrow_array_stream(x) at R level (the one R call left —
    arrow's own S3 export dominates the pull cost), then the schema probe
@@ -55,10 +73,9 @@ int mizu_arrow_nonstruct(SEXP xp);
    raises not-portable with the core's decline text, as the channel
    does. */
 void mizu_arrow_open_r(SEXP xp, uint32_t caps, size_t *fsize);
-/* The non-raising form for a nested non-selected candidate: 0 opened,
-   -1 the core's decline (the caller can still convert by value). Allocation
-   failure raises. */
-int mizu_arrow_try_open_r(SEXP xp, uint32_t caps, size_t *fsize);
+/* The non-raising form for a nested non-selected candidate: the caller can
+   still convert a core decline by value. Allocation failure raises. */
+arrow_open_rc mizu_arrow_try_open_r(SEXP xp, uint32_t caps, size_t *fsize);
 /* The by-value form of a pulled candidate: arrow_to_value on a non-struct
    stream; a struct the core cannot frame moves its held schema and batches
    into fresh nanoarrow extptrs and re-streams through
@@ -70,9 +87,9 @@ SEXP mizu_arrow_value(SEXP xp);
 SEXP mizu_arrow_ix_value(SEXP xp, mizu_arrow_warn *warn);
 /* The stage of an open handle into the stage's single checkout (pure C:
    mizu_arrow_stage, then close; a successful stage releases the pulled
-   structs — the frame is self-contained). 0 = staged, name/name_len
-   filled, warn the conversion counts, the checkout held; nonzero =
-   declined (the caps gate, a churn race, a region failure) with nothing
+   structs — the frame is self-contained). ARROW_OPEN_OK = staged,
+   name/name_len filled, warn the conversion counts, the checkout held;
+   ARROW_OPEN_DECLINED (the caps gate, a churn race, a region failure) with nothing
    claimed — the handle and pull stay open for the caller's by-value write.
    The core's mizu_arrow_stage takes hdr/payload: the extptr
    struct carries a scratch slot header and name buffer for the call — a
@@ -80,8 +97,9 @@ SEXP mizu_arrow_ix_value(SEXP xp, mizu_arrow_warn *warn);
    codec's frame leaf reads name/name_len off the scratch and the
    surrounding stream's header stays the codec tier's. name / name_len may
    be NULL (the top-level form reads the struct directly). */
-int mizu_arrow_stage_held(SEXP xp, mizu_handle *h, unsigned char *name,
-                          uint32_t *name_len, mizu_arrow_warn *warn);
+arrow_open_rc mizu_arrow_stage_held(SEXP xp, mizu_handle *h,
+                                    unsigned char *name, uint32_t *name_len,
+                                    mizu_arrow_warn *warn);
 /* The conversion counts raise after the write half completed: a handler
    longjmp abandons the stage here with the unpublished reservation
    reclaimed by the next send's rollback. */
@@ -89,15 +107,13 @@ void mizu_arrow_warn_raise(const mizu_arrow_warn *warn);
 
 /* The receive side (mizu_as_arrow): one fused decide-and-fill call over
    the column list (a data frame, or list(vector) with bare TRUE — the
-   bare form's gate admits names / dim / dimnames, which the export
-   drops; mizu_as_arrow() gates the attribute names, the call the class). Every region-backed column locates uniformly through its own
-   view identifier (a bare root by magic, a path through
-   mizu_view_path_entry); a `.collect = "view"` map output locates through
-   its keeper, the map handle, and borrows through an uncounted mapping of
-   the map region. Returns the per-column kinds (0 the nanoarrow copy /
-   borrows: 1 double / 2 int32 / 3 int64 / 4 string / 5 uint64 / 6 raw /
-   7 the holder-owned double copy, which keeps NaN a value) and fills
-   every nonzero column's pre-allocated ArrowArray in place, one counted
+   bare form's gate admits names / dim / dimnames, which the export drops,
+   and the class-only integer64 mark). Every region-backed column locates
+   uniformly through its own view identifier (a bare root by magic, a path
+   through mizu_view_path_entry); a `.collect = "view"` map output locates
+   through its keeper, the map handle, and borrows through an uncounted
+   mapping of the map region. Returns the per-column arrow_export_kind codes
+   and fills every nonzero column's pre-allocated ArrowArray in place, one counted
    loan per distinct layout region. An export with a column that is a
    depth-1 leaf of an MIZL root joins the provenance registry
    (process-global, capped, unregistered at the holder's last release) for

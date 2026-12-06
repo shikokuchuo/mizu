@@ -3,6 +3,16 @@
 # corpus test compares against spec-authored fixtures, never against the
 # writer's own output. Mirrors tools/interop_corpus.py's grammar.
 
+IX_MAGIC <- mizu:::mizu_consts[["MIZU_INTEROP_MAGIC"]]
+IX_TAG_TASK <- mizu:::mizu_consts[["MIZU_IX_TAG_TASK"]]
+IX_MAGIC_AT <- 1L
+IX_TASK_TAG_AT <- mizu:::mizu_consts[["MIZU_IX_TASK_OFF_TAG"]] + 1L
+IX_TASK_TARGET_AT <- mizu:::mizu_consts[["MIZU_IX_TASK_OFF_TARGET"]] + 1L
+IX_TASK_KIND_AT <- mizu:::mizu_consts[["MIZU_IX_TASK_OFF_KIND"]] + 1L
+IX_TASK_IDENT_AT <- IX_TASK_KIND_AT + 3L
+LANG_R <- mizu:::mizu_consts[["MIZU_LANG_R"]]
+LANG_PY <- mizu:::mizu_consts[["MIZU_LANG_PYTHON"]]
+
 ix_hex_to_raw <- function(hex) {
   as.raw(strtoi(
     substring(hex, seq(1L, nchar(hex), 2L), seq(2L, nchar(hex), 2L)),

@@ -51,6 +51,9 @@ _Static_assert(MIZU_VIEW_FORMAT_BUFLEN <= MIZU_VIEW_IDENTIFIER_MAX,
    checks; DESIGN.md's remote-leaf rules). Outside SEXPTYPE space. */
 #define MIZU_VIEW_TAG_REF 33
 
+#define MIZU_VIEW_INDEX_NONE (-1)
+#define MIZU_VIEW_DBL_EXACT_MAX 9007199254740992ULL
+
 // Types -----------------------------------------------------------------------
 
 typedef struct mizu_view_buf_s {
@@ -77,7 +80,7 @@ typedef struct mizu_view_vec_s {
   mizu_view_owned owned;
   const void *data;
   R_xlen_t length;
-  int32_t index;   /* -1 = standalone, >= 0 = element of ALTLIST */
+  int32_t index;   /* MIZU_VIEW_INDEX_NONE = standalone, else ALTLIST element */
 } mizu_view_vec;
 
 typedef struct mizu_view_list_s {
@@ -85,7 +88,7 @@ typedef struct mizu_view_list_s {
   unsigned char *base;       /* points to child MIZL start */
   int64_t region_size;       /* bounds all reads within this region */
   int32_t n_elements;
-  int32_t index;             /* -1 = root, >= 0 = sub-list */
+  int32_t index;             /* MIZU_VIEW_INDEX_NONE = root, else sub-list */
 } mizu_view_list;
 
 _Static_assert(offsetof(mizu_view_vec, owned) == 0 &&
@@ -155,13 +158,10 @@ static inline SEXP mizu_view_apply_s4(SEXP x, const unsigned char *base) {
   return (flags & MIZU_VIEW_FLAG_S4) ? Rf_asS4(x, TRUE, 0) : x;
 }
 
-/* The [32-35] flags word is a format word: the S4 bit is the only assigned
-   bit, and a set bit the reader does not know rejects the region as
-   corrupt or newer. Mirrors the vendored core's layout checks. */
+/* The core owns the [32-35] format-word check: a set bit the reader does
+   not know rejects the region as corrupt or newer. */
 static inline int mizu_view_flags_known(const unsigned char *base) {
-  uint32_t flags;
-  memcpy(&flags, base + MIZU_VIEW_FLAGS_OFF, 4);
-  return (flags & ~MIZU_VIEW_FLAG_S4) == 0;
+  return mizu_ext_flags_known(base);
 }
 
 // view.c ----------------------------------------------------------------------
@@ -187,6 +187,12 @@ extern SEXP mizu_view_int64_class;
 int mizu_view_is_int64(SEXP x);
 /* mori-vendor: strip end strict-int64-decl */
 int mizu_view_is_int64_any(SEXP x);
+
+static inline int mizu_view_root_type(SEXP x) {
+  int type = TYPEOF(x);
+  if (type == LISTSXP) return VECSXP;
+  return mizu_view_is_int64_any(x) ? MIZU_VIEW_TYPE_INT64 : type;
+}
 
 /* SHM extptr finalizers, defined alongside the wrap constructors that
    register them: mizu_view_shm_finalizer releases this side's mapping only;
@@ -345,8 +351,15 @@ int mizu_view_path_entry(const unsigned char *base, int64_t region_size,
                          const int32_t *path, int path_len,
                          const unsigned char **leaf_base,
                          mizu_mizl_entry *out);
-int mizu_view_parse_id(const char *s, char *name_out, size_t name_out_size,
-                  int32_t *path_out, int *path_len);
+typedef enum {
+  MIZU_VIEW_ID_BAD = -1,
+  MIZU_VIEW_ID_ROOT = 0,
+  MIZU_VIEW_ID_PATH = 1
+} mizu_view_id_kind;
+
+mizu_view_id_kind mizu_view_parse_id(const char *s, char *name_out,
+                                    size_t name_out_size, int32_t *path_out,
+                                    int *path_len);
 SEXP mizu_view_walk_path(unsigned char *base, int64_t region_size,
                     const int32_t *path, int path_len, SEXP keeper);
 /* The one resolve path behind every identifier resolve (the serialize

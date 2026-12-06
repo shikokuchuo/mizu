@@ -20,10 +20,21 @@ Sys.setenv(R_TESTS = startup)
 
 is_view <- function(x) .Call(mizu:::mizu_zc_view_check, x)
 
+# The Arrow stack lags per CRAN flavor.
+skip_on_cran_arrow <- function() {
+  skip_on_cran()
+}
+
+arrow_kind <- mizu:::arrow_kind
+
+arrow_kinds <- function(...) {
+  unname(arrow_kind[c(...)])
+}
+
 # The fused decide-and-fill export, driven directly: x's pre-allocated
 # schema-less arrays filled in place off the located regions, the per-column
-# kinds returned (0 = the nanoarrow copy path, 7 = the double copy). `bare`
-# takes list(vector) under the bare form's relaxed attribute gate.
+# arrow_export_kind codes returned. `bare` takes list(vector) under the bare
+# form's relaxed attribute gate.
 arrow_export <- function(x, bare = FALSE) {
   arrays <- lapply(
     seq_along(x),

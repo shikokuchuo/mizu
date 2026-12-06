@@ -50,6 +50,20 @@ static void mat_vec_mod(const unsigned long long *A,
   }
 }
 
+static void rng_jump(int *seed) {
+  unsigned long long v1[3] = { (unsigned int) seed[0], (unsigned int) seed[1],
+                               (unsigned int) seed[2] };
+  unsigned long long v2[3] = { (unsigned int) seed[3], (unsigned int) seed[4],
+                               (unsigned int) seed[5] };
+  unsigned long long out1[3], out2[3];
+  mat_vec_mod(A1p127[0], v1, out1, MIZU_RNG_M1);
+  mat_vec_mod(A2p127[0], v2, out2, MIZU_RNG_M2);
+  for (int i = 0; i < 3; i++) {
+    seed[i] = (int) out1[i];
+    seed[i + 3] = (int) out2[i];
+  }
+}
+
 static void mat_mat_mod(const unsigned long long *A,
                         const unsigned long long *B,
                         unsigned long long out[3][3], unsigned long long m) {
@@ -134,19 +148,22 @@ SEXP mizu_map_rng_seek(SEXP state, SEXP k_sexp) {
   return out;
 }
 
-/* Install state as the evaluating process's .Random.seed (L'Ecuyer-CMRG
-   form: the kind word, then the 6 state words) and return the state
-   advanced one jump — the chunk loop's per-element step. The worker's own
-   RNG state is saved and restored around the chunk loop on the R side. */
-SEXP mizu_map_rng_install(SEXP state) {
-  mizu_rng_state_check(state);
+/* The worker's own RNG state is saved and restored around the chunk loop
+   on the R side. */
+void mizu_map_rng_step(int *state) {
   SEXP seed = PROTECT(Rf_allocVector(INTSXP, 7));
   INTEGER(seed)[0] = MIZU_RNG_CMRG_KIND;
-  memcpy(INTEGER(seed) + 1, INTEGER(state), 6 * sizeof(int));
-  Rf_defineVar(Rf_install(".Random.seed"), seed, R_GlobalEnv);
-  SEXP nxt = Rf_allocVector(INTSXP, 6);
+  memcpy(INTEGER(seed) + 1, state, 6 * sizeof(int));
+  Rf_defineVar(mizu_rs_sym, seed, R_GlobalEnv);
+  UNPROTECT(1);
+  rng_jump(state);
+}
+
+SEXP mizu_map_rng_install(SEXP state) {
+  mizu_rng_state_check(state);
+  SEXP nxt = PROTECT(Rf_allocVector(INTSXP, 6));
   memcpy(INTEGER(nxt), INTEGER(state), 6 * sizeof(int));
-  mizu_rng_jump(INTEGER(nxt));
+  mizu_map_rng_step(INTEGER(nxt));
   UNPROTECT(1);
   return nxt;
 }

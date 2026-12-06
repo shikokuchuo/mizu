@@ -111,6 +111,11 @@ test_that("a task error carries its condition across processes", {
   # the worker's loop re-enters after publishing the failure: the same
   # (only) worker serves the next task
   expect_identical(mizu_collect(mizu_submit(p, "alive"), timeout = 30), "alive")
+  t <- mizu_submit(p, {
+    nested <- mizu_submit(mizu_current_pool(), "nested")
+    mizu_collect(nested, timeout = 30)
+  })
+  expect_identical(mizu_collect(t, timeout = 30), "nested")
   expect_true(mizu_pool_stop(p, timeout = 10))
 })
 
@@ -134,7 +139,7 @@ test_that("a second process attaches as a submitter and collects", {
 })
 
 test_that("two processes submit concurrently to one pool", {
-  skip_on_cran() # host + attached submitter + 2 workers exceeds 2 cores
+  skip_on_cran_procs(4L)
   skip_if_no_child_mizu()
   p <- mizu_pool(2L)
   suffix <- .Call(mizu:::mizu_pool_suffix, p)

@@ -51,6 +51,9 @@ typedef struct mizu_r_notify_s {
   R_xlen_t n;                     /* live entries */
   R_xlen_t cap;
   size_t nwords;                  /* task words across every entry */
+#ifdef MIZU_TEST_HOOKS
+  int conflict_path;
+#endif
 } mizu_r_notify;
 
 /* One registry entry: the waiter's task words cached at enrollment (the
@@ -60,7 +63,7 @@ typedef struct mizu_r_notify_s {
    abandon takes is the slot's position) and the morsel wrap extptr, which
    the waiter env's map state keeps alive. */
 typedef struct ntfy_ent_s {
-  int mode;                       /* NTFY_* */
+  ntfy_mode mode;
   uint32_t n;                     /* word count */
   uint64_t w1;                    /* the single word (words == NULL) */
   uint64_t *words;                /* malloc'd when n > 1 */
@@ -329,7 +332,7 @@ SEXP mizu_chan_notify_peek(SEXP xp) {
   if (TYPEOF(xp) != EXTPTRSXP || R_ExternalPtrTag(xp) != mizu_ntfy_chan_tag)
     Rf_error("mizu: not a channel handle");
   SEXP prot = R_ExternalPtrProtected(xp);
-  return VECTOR_ELT(prot, MIZU_CHAN_NTFY_SLOT);
+  return VECTOR_ELT(prot, MIZU_CHAN_PROT_NOTIFY);
 }
 
 SEXP mizu_chan_notify_set(SEXP xp, SEXP state) {
@@ -340,7 +343,7 @@ SEXP mizu_chan_notify_set(SEXP xp, SEXP state) {
      dangle the record's pointer */
   if (h != NULL && h->notify != NULL && h->notify->armed)
     Rf_error("mizu: the notify state env is fixed while armed");
-  SET_VECTOR_ELT(R_ExternalPtrProtected(xp), MIZU_CHAN_NTFY_SLOT, state);
+  SET_VECTOR_ELT(R_ExternalPtrProtected(xp), MIZU_CHAN_PROT_NOTIFY, state);
   return state;
 }
 
@@ -348,7 +351,7 @@ SEXP mizu_pool_notify_peek(SEXP xp) {
   if (TYPEOF(xp) != EXTPTRSXP || R_ExternalPtrTag(xp) != mizu_ntfy_pool_tag)
     Rf_error("mizu: not a pool handle");
   SEXP prot = R_ExternalPtrProtected(xp);
-  return VECTOR_ELT(prot, MIZU_POOL_NTFY_SLOT);
+  return VECTOR_ELT(prot, MIZU_POOL_PROT_NOTIFY);
 }
 
 SEXP mizu_pool_notify_set(SEXP xp, SEXP state) {
@@ -359,7 +362,7 @@ SEXP mizu_pool_notify_set(SEXP xp, SEXP state) {
      dangle the record's pointer */
   if (h != NULL && h->notify != NULL && h->notify->armed)
     Rf_error("mizu: the notify state env is fixed while armed");
-  SET_VECTOR_ELT(R_ExternalPtrProtected(xp), MIZU_POOL_NTFY_SLOT, state);
+  SET_VECTOR_ELT(R_ExternalPtrProtected(xp), MIZU_POOL_PROT_NOTIFY, state);
   return state;
 }
 
@@ -409,8 +412,8 @@ static void ntfy_reg_free(mizu_r_notify *rec) {
   rec->n = rec->cap = 0;
   rec->nwords = 0;
   if (rec->ws != NULL) {
-    SET_VECTOR_ELT(rec->rh->prot, rec->is_pool ? MIZU_POOL_NTFY_WS_SLOT :
-                    MIZU_CHAN_NTFY_WS_SLOT, R_NilValue);
+    SET_VECTOR_ELT(rec->rh->prot, rec->is_pool ? MIZU_POOL_PROT_NOTIFY_WS :
+                    MIZU_CHAN_PROT_NOTIFY_WS, R_NilValue);
     rec->ws = NULL;
   }
 }
@@ -428,8 +431,8 @@ static void ntfy_reg_reserve(mizu_r_notify *rec) {
   SEXP ws = PROTECT(Rf_allocVector(VECSXP, cap));
   for (R_xlen_t i = 0; i < rec->n; i++)
     SET_VECTOR_ELT(ws, i, VECTOR_ELT(rec->ws, i));
-  SET_VECTOR_ELT(rec->rh->prot, rec->is_pool ? MIZU_POOL_NTFY_WS_SLOT :
-                  MIZU_CHAN_NTFY_WS_SLOT, ws);
+  SET_VECTOR_ELT(rec->rh->prot, rec->is_pool ? MIZU_POOL_PROT_NOTIFY_WS :
+                  MIZU_CHAN_PROT_NOTIFY_WS, ws);
   rec->ws = ws;
   rec->cap = cap;
   UNPROTECT(1);
@@ -559,11 +562,14 @@ static R_xlen_t ntfy_reg_find(const mizu_r_notify *rec, uint64_t word) {
    against a few); past the crossover a throwaway open-addressing table
    over the registry's words makes a bulk check O(W + T) — the
    back-to-back 10k collections case — with no index to maintain. */
-static R_xlen_t ntfy_reg_conflict(const mizu_r_notify *rec,
+static R_xlen_t ntfy_reg_conflict(mizu_r_notify *rec,
                                   const uint64_t *nw, R_xlen_t T) {
   if (rec == NULL || rec->n == 0) return -1;
   const double W = (double) rec->nwords;
   if ((double) T * W <= 20.0 * ((double) T + W)) {
+#ifdef MIZU_TEST_HOOKS
+    rec->conflict_path = 1;
+#endif
     for (R_xlen_t k = 0; k < T; k++) {
       if (nw[k] == 0) continue;
       R_xlen_t i = ntfy_reg_find(rec, nw[k]);
@@ -571,6 +577,9 @@ static R_xlen_t ntfy_reg_conflict(const mizu_r_notify *rec,
     }
     return -1;
   }
+#ifdef MIZU_TEST_HOOKS
+  rec->conflict_path = 2;
+#endif
   int bits = 1;
   while ((UINT64_C(1) << bits) < 2 * rec->nwords) bits++;
   size_t size = (size_t) 1 << bits;
@@ -602,6 +611,13 @@ static R_xlen_t ntfy_reg_conflict(const mizu_r_notify *rec,
   return -1;
 }
 
+#ifdef MIZU_TEST_HOOKS
+SEXP mizu_test_pool_notify_conflict_path(SEXP xp) {
+  mizu_r_handle *h = mizu_r_handle_get(xp, mizu_ntfy_pool_tag, "pool");
+  return Rf_ScalarInteger(h->notify == NULL ? 0 : h->notify->conflict_path);
+}
+#endif
+
 static uint64_t ntfy_task_word(SEXP xp, const mizu_r_handle *h) {
   if (TYPEOF(xp) != EXTPTRSXP || R_ExternalPtrTag(xp) != mizu_ntfy_task_tag)
     Rf_error("mizu: not a task handle");
@@ -612,7 +628,7 @@ static uint64_t ntfy_task_word(SEXP xp, const mizu_r_handle *h) {
   return (uint64_t) word;
 }
 
-NORET static void ntfy_refuse_enroll(int mode, int held) {
+NORET static void ntfy_refuse_enroll(ntfy_mode mode, ntfy_mode held) {
   if (mode == NTFY_TASK)
     Rf_error("mizu: task is enrolled in a pending %s and refuses a second "
              "promise — one consumer per result", ntfy_labels[held]);
@@ -767,7 +783,7 @@ SEXP mizu_pool_notify_enroll(SEXP pool_xp, SEXP state, SEXP w, SEXP tasks,
   mizu_pool *p = (mizu_pool *) h->core;
   if (TYPEOF(state) != ENVSXP || TYPEOF(w) != ENVSXP)
     Rf_error("mizu: expected a notify state env and a waiter env");
-  const int mode = Rf_asInteger(mode_sexp);
+  const ntfy_mode mode = (ntfy_mode) Rf_asInteger(mode_sexp);
   if (mode < NTFY_TASK || mode > NTFY_MAP) Rf_error("mizu: invalid waiter mode");
   if (TYPEOF(tasks) != VECSXP || XLENGTH(tasks) == 0)
     Rf_error("mizu: tasks must be a non-empty list of task handles");

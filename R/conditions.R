@@ -146,6 +146,7 @@ cond_stopped <- function() {
 # The startup-timeout failure shared by every constructor that spawns
 # children: `what` is "child" (a channel peer) or "workers" (a pool's).
 stop_startup <- function(what, timeout) {
+  what <- match.arg(what, c("child", "workers"))
   stop_mizu(
     "mizu_error_startup",
     paste0(

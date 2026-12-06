@@ -705,8 +705,8 @@ static int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps) {
    name as the payload. Fills the retain entry: the region, the pin of x,
    and the consumer key cell (-1) the release point may re-stamp. */
 void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
-                   size_t total, mizu_handle *h, void *ctx, int foreign,
-                   mizu_view_layout_plan *plan) {
+                   size_t total, mizu_handle *h, mizu_r_handle *ctx,
+                   int foreign, mizu_view_layout_plan *plan) {
   mizu_shm *shm = mizu_spill_get_zc_raise(h, (size_t) total);
   size_t used = plan != NULL ?
     mizu_view_layout_write_plan_staged((unsigned char *) shm->addr, total, x,
@@ -715,13 +715,9 @@ void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                                   foreign);
   if (used > total || ((!foreign || TYPEOF(x) == STRSXP) && used != total))
     Rf_error("mizu: layout write disagrees with its size pass");
-  /* the aux code must match the layout's root sexptype: class-only
-     integer64 stamped its MIZH root MIZU_VIEW_TYPE_INT64 */
-  int type = mizu_view_is_int64_any(x) ? MIZU_TYPE_INT64 : (int) TYPEOF(x);
   hdr->kind = MIZU_KIND_SHM_VEC;
   hdr->len = (uint32_t) shm->name_len;
-  hdr->aux = mizu_aux_shm_vec(type == LISTSXP ? VECSXP : type,
-                             (uint64_t) used);
+  hdr->aux = mizu_aux_shm_vec(mizu_view_root_type(x), (uint64_t) used);
   memcpy(payload, shm->name, shm->name_len);
   mizu_r_pin(h, ctx, x);
   /* the producer-loan refcount store (rc = 1, flags = 0) rides the retain */
@@ -906,7 +902,8 @@ static SEXP mizu_zc_wrap0(mizu_shm *shm, SEXP name_xp, SEXP rel_xp,
        layout size isn't header-derivable, so aux cross-checks the type */
     if (aux != 0 && (uint32_t) mizu_aux_type(aux) != (uint32_t) VECSXP)
       Rf_error("mizu: corrupt payload slot");
-    SEXP view = PROTECT(mizu_view_list_wrap(base, region_size, -1, name_xp,
+    SEXP view = PROTECT(mizu_view_list_wrap(base, region_size,
+                                       MIZU_VIEW_INDEX_NONE, name_xp,
                                        mizu_zc_rel_fire, rel_xp));
     /* remote leaves would count at lazy first access — after the
        consumer-done signal: hold every referenced region with the root's
@@ -1029,7 +1026,8 @@ SEXP mizu_zc_ref_read(const unsigned char *payload, uint32_t len,
   char name[MIZU_NAME_MAX];
   int32_t path[MIZU_VIEW_MAX_PATH];
   int path_len = 0;
-  if (mizu_view_parse_id(buf, name, sizeof(name), path, &path_len) < 0)
+  if (mizu_view_parse_id(buf, name, sizeof(name), path, &path_len) ==
+    MIZU_VIEW_ID_BAD)
     Rf_error("mizu: corrupt payload slot");
   mizu_shm *shm = NULL;
   SEXP name_xp = mizu_zc_prep(name, (uint32_t) strlen(name), gone, oc,
@@ -1104,7 +1102,8 @@ static void mizu_zc_mizl_loan(const char *id, int len, void *ctx) {
   char name[MIZU_NAME_MAX];
   int32_t path[MIZU_VIEW_MAX_PATH];
   int path_len = 0;
-  if (mizu_view_parse_id(buf, name, sizeof(name), path, &path_len) < 0)
+  if (mizu_view_parse_id(buf, name, sizeof(name), path, &path_len) ==
+    MIZU_VIEW_ID_BAD)
     return;
   for (int i = 0; i < c->n; i++)
     if (strcmp(c->names[i], name) == 0) return;
@@ -1253,14 +1252,4 @@ SEXP mizu_zc_gc_boundary_set_call(SEXP bytes) {
       "exceeding 2^53");
   mizu_zc_gc_bytes = (size_t) b;
   return R_NilValue;
-}
-
-/* c(free-list entries, lent-ledger entries) for a handle's spill state. */
-SEXP mizu_zc_fl_info(mizu_handle *h) {
-  uint32_t fl_n, led_n;
-  mizu_handle_spill_info(h, &fl_n, &led_n);
-  SEXP out = Rf_allocVector(INTSXP, 2);
-  INTEGER(out)[0] = (int) fl_n;
-  INTEGER(out)[1] = (int) led_n;
-  return out;
 }

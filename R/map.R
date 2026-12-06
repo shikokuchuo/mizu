@@ -27,13 +27,17 @@ map_payload <- function(st, r) {
 # c(ordinal, generation) as doubles, with a third element flagging the
 # template path (one vector, not three scalars: the difference between
 # fitting a slot_size = 256 entry budget and not).
+runner_pack <- function(r, gen, direct) {
+  c(r, gen, if (direct) 1)
+}
+
 runner_payload <- function(st, r) {
   seeded <- !is.null(st[["seed_state"]])
   expr <- as.call(c(
     list(
       map_runner_ref,
       st[["name"]],
-      c(r, st[["gen"]], if (st[["direct"]]) 1)
+      runner_pack(r, st[["gen"]], st[["direct"]])
     ),
     if (seeded) list(st[["seed_state"]])
   ))
@@ -821,7 +825,12 @@ map_seed_state <- function(seed) {
 # queues), clamped by the submitter's free result slots and the injection
 # ring — and by the morsel count where that is known
 map_runner_count <- function(caps, nm = Inf) {
-  as.integer(min(nm, max(1L, caps[[1L]]), caps[[2L]], caps[[3L]]))
+  as.integer(min(
+    nm,
+    max(1L, caps[["live"]]),
+    caps[["free_rs"]],
+    caps[["ring"]]
+  ))
 }
 
 stop_slots_exhausted <- function() {
@@ -839,7 +848,7 @@ stop_slots_exhausted <- function() {
 # slot on nested first use); zero errors here, before any region exists.
 map_caps <- function(pool) {
   caps <- .Call(mizu_pool_map_caps, pool)
-  if (caps[[2L]] == 0L) {
+  if (caps[["free_rs"]] == 0L) {
     stop_slots_exhausted()
   }
   caps
@@ -874,7 +883,7 @@ map_rearm <- function(pool, st, seed) {
     caps <- map_caps(pool)
     st[["gen"]] <- .Call(mizu_map_reset, st[["wrap"]])
     st[["R"]] <- map_runner_count(caps, st[["nm"]])
-    st[["live0"]] <- caps[[1L]]
+    st[["live0"]] <- caps[["live"]]
     st[["handles"]] <- vector("list", st[["R"]])
   } else {
     st[["handles"]] <- vector("list", st[["C"]])
@@ -993,6 +1002,24 @@ map_empty <- function(x, template) {
 
 strip_srcref <- function(f) .Call(mizu_strip_srcref, f)
 
+map_desc_new <- function(f, dots, x, xraw, char_m = 0L) {
+  if (char_m > 0L) {
+    return(list(f, dots, if (xraw) NULL else x, char_m))
+  }
+  if (xraw) {
+    return(list(f, dots))
+  }
+  list(f, dots, x)
+}
+
+map_desc_f <- function(d) d[[1L]]
+
+map_desc_dots <- function(d) d[[2L]]
+
+map_desc_x <- function(d) if (length(d) >= 3L) d[[3L]]
+
+map_desc_char_m <- function(d) if (length(d) >= 4L) d[[4L]] else 0L
+
 map_check_chunks <- function(chunks) {
   if (is.null(chunks)) {
     return(NULL)
@@ -1077,7 +1104,7 @@ map_stage <- function(
   # descriptor count when the region is needed after all. Skipped when a
   # RAWVEC x alone already exceeds the budget, so a huge x is never
   # serialized just to learn it does not fit.
-  inline_entry <- caps[[4L]]
+  inline_entry <- caps[["inline_entry"]]
   desc_len <- NULL
   if (!spec && is.null(template) && !(st[["xraw"]] && xlen > inline_entry)) {
     bl <- .Call(mizu_bounded_call, list(f, dots, x), inline_entry)
@@ -1101,9 +1128,9 @@ map_stage <- function(
     # the region, and at these sizes chunk overhead is already negligible
     C <- min(
       n,
-      if (is.null(chunks)) 8 * caps[[1L]] else chunks,
-      caps[[2L]],
-      caps[[3L]]
+      if (is.null(chunks)) 8 * caps[["live"]] else chunks,
+      caps[["free_rs"]],
+      caps[["ring"]]
     )
     st[["C"]] <- max(1L, as.integer(C))
     map_set_ranges(st, n)
@@ -1158,15 +1185,13 @@ map_stage <- function(
         st[["ms"]]
       )
     } else {
-      desc <- if (st[["char_flat"]]) {
-        # fixed private layout: x stays slot 3 (NULL with a raw section),
-        # the character template's m rides slot 4
-        list(f, dots, if (st[["xraw"]]) NULL else x, length(template))
-      } else if (st[["xraw"]]) {
-        list(f, dots)
-      } else {
-        list(f, dots, x)
-      }
+      desc <- map_desc_new(
+        f,
+        dots,
+        x,
+        st[["xraw"]],
+        if (st[["char_flat"]]) length(template) else 0L
+      )
       sr <- .Call(
         mizu_map_stage,
         desc,
@@ -1180,7 +1205,7 @@ map_stage <- function(
     st[["name"]] <- sr[[1L]]
     st[["wrap"]] <- sr[[2L]]
     st[["R"]] <- map_runner_count(caps, st[["nm"]])
-    st[["live0"]] <- caps[[1L]]
+    st[["live0"]] <- caps[["live"]]
     st[["handles"]] <- vector("list", st[["R"]])
   }
   st[["timed_out"]] <- FALSE
@@ -1195,8 +1220,8 @@ map_stream_window <- function(st, caps) {
     1L,
     as.integer(min(
       st[["C"]],
-      map_stream_window_per_worker * max(1L, caps[[1L]]),
-      caps[[2L]]
+      map_stream_window_per_worker * max(1L, caps[["live"]]),
+      caps[["free_rs"]]
     ))
   )
   invisible(st)
@@ -1211,7 +1236,7 @@ map_stream_geometry <- function(st, caps) {
   C <- min(
     n,
     if (is.null(st[["chunks"]])) {
-      map_stream_chunks_per_worker * caps[[1L]]
+      map_stream_chunks_per_worker * caps[["live"]]
     } else {
       st[["chunks"]]
     }
@@ -2335,12 +2360,12 @@ map_ctx <- function(pool, name, private_single = FALSE) {
       )
     } else {
       ctx <- list(
-        f = d[[1L]],
-        dots = d[[2L]],
-        x = if (length(d) >= 3L) d[[3L]],
+        f = map_desc_f(d),
+        dots = map_desc_dots(d),
+        x = map_desc_x(d),
         xp = xp,
         tmpl = .Call(mizu_map_is_template, xp),
-        char_m = if (length(d) >= 4L) d[[4L]] else 0
+        char_m = map_desc_char_m(d)
       )
     }
     if (private) {
@@ -2364,5 +2389,5 @@ map_ctx <- function(pool, name, private_single = FALSE) {
 map_runner_ix <- function(n, ordinal, generation, sd) {
   s <- if (!is.null(sd)) map_seed_state(sd)
   ctx <- map_ctx(mizu_current_pool(), n, private_single = TRUE)
-  map_runner(n, c(ordinal, generation, if (ctx[["tmpl"]]) 1), s, ctx)
+  map_runner(n, runner_pack(ordinal, generation, ctx[["tmpl"]]), s, ctx)
 }

@@ -72,6 +72,30 @@ test_that("region open failure raises mizu_error_shm with NA bytes", {
   expect_true(is.na(err[["bytes"]]))
 })
 
+test_that("R and C classed errors share class and field layout", {
+  r_err <- tryCatch(
+    mizu:::stop_mizu("mizu_error_shm", "boom", bytes = NA_real_),
+    error = identity
+  )
+  c_err <- tryCatch(
+    .Call(mizu:::mizu_region_open, "/mizu_nonexistent_0", FALSE),
+    error = identity
+  )
+  expect_identical(class(r_err), class(c_err))
+  expect_identical(names(r_err), names(c_err))
+  expect_identical(vapply(r_err, typeof, ""), vapply(c_err, typeof, ""))
+})
+
+test_that("R and C timeout guards reject the same malformed values", {
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  bad <- list(NA_real_, NaN, "1", c(0, 1))
+  for (value in bad) {
+    expect_error(mizu:::check_timeout(value))
+    expect_error(.Call(mizu:::mizu_channel_recv, p[["host"]], value))
+  }
+})
+
 test_that("region create failure raises mizu_error_shm carrying bytes", {
   skip_on_cran() # asserts an OS resource limit (no platform maps 2^52 bytes)
   # 2^52 bytes passes argument validation but no platform can map it

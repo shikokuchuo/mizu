@@ -280,6 +280,8 @@ SEXP mizu_caught_died(int slot, double pid, const char *fmt, ...) {
 
 #define MIZU_COND_FALLBACK "mizu: task error (untransportable condition)"
 
+enum { COND_SKIP, COND_CANDIDATE, COND_KEPT };
+
 /* Returns a CHARSXP. */
 static SEXP mizu_cond_message(SEXP cond, size_t share) {
   SEXP msg = R_NilValue;
@@ -320,16 +322,16 @@ static SEXP mizu_cond_message(SEXP cond, size_t share) {
 }
 
 /* Assemble a transport condition: list(message, call?, kept fields...,
-   dropped_fields?) with class carried verbatim. mark[i] == 2 selects a
-   kept field. Returns the condition UNPROTECTED — the caller PROTECTs at
-   the call site (nothing allocates between). */
+   dropped_fields?) with class carried verbatim. COND_KEPT selects a kept
+   field. Returns the condition UNPROTECTED — the caller PROTECTs at the
+   call site (nothing allocates between). */
 static SEXP mizu_cond_build(SEXP msg, SEXP cond, SEXP names,
                             const unsigned char *mark, R_xlen_t n,
                             R_xlen_t call_idx, SEXP dropped, R_xlen_t ndrop,
                             SEXP klass) {
   R_xlen_t nkeep = 0;
   for (R_xlen_t i = 0; i < n; i++)
-    if (mark[i] == 2) nkeep++;
+    if (mark[i] == COND_KEPT) nkeep++;
   R_xlen_t outn = 1 + (call_idx >= 0 ? 1 : 0) + nkeep + (ndrop > 0 ? 1 : 0);
   SEXP flat = PROTECT(Rf_allocVector(VECSXP, outn));
   SEXP fnames = PROTECT(Rf_allocVector(STRSXP, outn));
@@ -345,7 +347,7 @@ static SEXP mizu_cond_build(SEXP msg, SEXP cond, SEXP names,
     k++;
   }
   for (R_xlen_t i = 0; i < n; i++) {
-    if (mark[i] != 2) continue;
+    if (mark[i] != COND_KEPT) continue;
     SET_VECTOR_ELT(flat, k, VECTOR_ELT(cond, i));
     SET_STRING_ELT(fnames, k, STRING_ELT(names, i));
     k++;
@@ -421,7 +423,7 @@ SEXP mizu_condition_flatten(SEXP cond, size_t budget) {
 
   SEXP mark = PROTECT(Rf_allocVector(RAWSXP, n > 0 ? n : 1));
   unsigned char *mk = RAW(mark);
-  memset(mk, 0, (size_t) (n > 0 ? n : 1));
+  memset(mk, COND_SKIP, (size_t) (n > 0 ? n : 1));
   SEXP dropped = PROTECT(Rf_allocVector(STRSXP, n + 1));
   R_xlen_t ndrop = 0;
 
@@ -438,7 +440,7 @@ SEXP mizu_condition_flatten(SEXP cond, size_t budget) {
     } else if (call_idx < 0 && strcmp(s, "call") == 0) {
       call_idx = i;
     } else {
-      mk[i] = 1;                 /* candidate field */
+      mk[i] = COND_CANDIDATE;
     }
   }
 
@@ -456,13 +458,13 @@ SEXP mizu_condition_flatten(SEXP cond, size_t budget) {
     }
   }
   for (R_xlen_t i = 0; i < n; i++) {
-    if (mk[i] != 1) continue;
+    if (mk[i] != COND_CANDIDATE) continue;
     SEXP nm = STRING_ELT(names, i);
     size_t ns = mizu_codec_write(NULL, 0, VECTOR_ELT(cond, i));
     size_t cost = (8 + (size_t) LENGTH(nm)) + (ns != 0 ? ns - 1 : 0);
     if (ns != 0 && spent + cost <= budget) {
       spent += cost;
-      mk[i] = 2;                 /* kept */
+      mk[i] = COND_KEPT;
     } else {
       SET_STRING_ELT(dropped, ndrop++, nm);
     }

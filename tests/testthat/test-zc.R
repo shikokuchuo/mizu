@@ -953,7 +953,7 @@ test_that("pool results cross as views; a held result pins the worker's region",
 
 test_that("zc churn falls back past the lent budget and clears once lent regions reclaim", {
   skip_on_cran()
-  skip_on_os(c("mac", "windows")) # the churn signal is Linux-only (spill_fl_pop)
+  skip_if_no_churn()
   p <- pool_pair()
   x <- runif(1e6) # 8 MB: 34 held results cross the 256 MB lent budget
   # x + 0 stages a fresh worker-side region per result (an identity result
@@ -1202,7 +1202,7 @@ test_that("init_gc_boundary validates option values", {
 
 test_that("channel zc churn falls back to the copy tiers past the lent budget and recovers", {
   skip_on_cran()
-  skip_on_os(c("mac", "windows"))
+  skip_if_no_churn()
   p <- channel_pair(arena_size = 0)
   x <- runif(1e6) # 8 MB: 34 held views cross the 256 MB lent budget
   held <- vector("list", 40L)
@@ -1240,7 +1240,7 @@ test_that("REF round-trips at any viewed size", {
 })
 
 test_that("a uint64 frame column lands as the converting view and REFs", {
-  skip_on_cran() # the Arrow stack lags per CRAN flavor
+  skip_on_cran_arrow()
   skip_if_not_installed("arrow")
   uv <- bit64::as.integer64(rep(1, 6000))
   uv[2] <- bit64::as.integer64("9223372036854775807")
@@ -1262,7 +1262,7 @@ test_that("a uint64 frame column lands as the converting view and REFs", {
   expect_identical(s$get_schema()$children$u$format, "L")
   # the value landing converts: double + NA past 2^53, warned at the touch
   ws <- grab_warnings(z + 0)
-  expect_match(ws, "beyond ...2\\^53 convert to NA", all = FALSE)
+  expect_match(ws, "beyond ...9007199254740992 convert to NA", all = FALSE)
   expect_identical(as.numeric(z)[1:3], c(1, NA_real_, 1))
 })
 
@@ -1435,9 +1435,8 @@ test_that("a remote leaf (tag 33) resolves to a view over its region", {
   el <- fx[["yb"]][[1L]]
   expect_true(is_view(el))
   expect_identical(.Call(mizu:::mizu_zc_view_name, el), fx[["id"]])
-  expect_identical(rc_of(fx[["ya"]])[1L], before + 1L) # one loan per extraction
   expect_identical(rc_of(fx[["yb"]])[1L], btree) # the tree loan unchanged
-  expect_identical(el, x) # last: identical() materializes views on R < 4.6
+  expect_view_value(el, x, rc = before + 1L) # one loan per extraction
   rm(el)
   fx[["yb"]] <- NULL # the list view's element cache holds the extraction
   invisible(gc())
@@ -2229,16 +2228,11 @@ test_that("a deeply nested payload raises at the guarded walkers (R-04)", {
     }
     x
   }
-  # a plain tryCatch: testthat's own frames leave no margin past the
-  # C-stack limit for expect_error's handling
-  r <- tryCatch(
-    {
-      mizu_send(p[["host"]], deep(n))
-      "sent"
-    },
-    error = conditionMessage
-  )
-  expect_match(r, "C stack")
+  r <- catch_cstack({
+    mizu_send(p[["host"]], deep(n))
+    "sent"
+  })
+  expect_match(conditionMessage(r), "C stack")
   # the stage is transactional: the channel still flows after the raise
   mizu_send(p[["host"]], 42L)
   expect_identical(mizu_recv(p[["peer"]], 5), 42L)
@@ -2359,14 +2353,10 @@ test_that("cache eviction never unmaps under live views; counts rebalance after 
 
   # two regions beyond the cache capacity: the first two wraps are evicted
   # mid-resolve — their views keep the mappings through their own chains.
-  # Counts before values: on R < 4.6 identical() materializes ALTREP views
-  # (writable DATAPTR), which fires the release early
   w <- unserialize(serialize(vs, NULL))
   expect_true(is_view(w[[1L]]))
-  expect_identical(rc_of(vs[[1L]])[1L], bs[1L] + 1L)
-  expect_identical(rc_of(vs[[n]])[1L], bs[n] + 1L)
-  expect_identical(as.numeric(w[[1L]]), xs[[1L]])
-  expect_identical(as.numeric(w[[n]]), xs[[n]])
+  expect_view_value(w[[1L]], xs[[1L]], rc = bs[1L] + 1L)
+  expect_view_value(w[[n]], xs[[n]], rc = bs[n] + 1L)
   rm(w)
   invisible(gc())
   expect_identical(rc_of(vs[[1L]])[1L], bs[1L])
@@ -2395,14 +2385,10 @@ test_that("a nested-resolved view re-marks REFHELD through the shared mapping", 
 
   # re-sending the resolved view nested fires the emit hook on a vendored
   # chain terminus: the flag store goes straight through the shared mapping.
-  # The count assert precedes the value comparison: identical() materializes
-  # the view on R < 4.6, firing the release early
   mizu_send(p[["host"]], list("wrap", rv))
   w2 <- mizu_recv(p[["peer"]], 30)
   expect_true(is_view(w2[[2L]]))
-  expect_identical(rc_of(v)[1L], 3L)
-  expect_all_true(refheld(v))
-  expect_identical(as.numeric(w2[[2L]]), x)
+  expect_view_value(w2[[2L]], x, rc = 3L, held = TRUE)
   channel_end(p)
 })
 
@@ -2523,8 +2509,7 @@ test_that("a pool result holding a nested view keeps the pin until collect", {
 })
 
 test_that("foreign mori objects ride the serialize-hook path", {
-  skip_on_cran() # mori's vendored view layer may lag this layout
-  skip_if_not_installed("mori")
+  skip_if_no_mori()
   p <- channel_pair(arena_size = 0)
   x <- runif(100000)
   mizu_send(p[["host"]], mori::share(x))
@@ -2726,7 +2711,7 @@ test_that("vec views serve element, region, and serialize reads off the mapping"
 })
 
 test_that("a verbatim uint64 frame column serves view reads", {
-  skip_on_cran()
+  skip_on_cran_arrow()
   skip_if_not_installed("arrow")
   skip_if_not_installed("nanoarrow")
   p <- channel_pair(ident = r_ident(caps("MIZS", "ATTRS", "MIZL", "MIZL_U64V")))
@@ -2952,7 +2937,7 @@ test_that("the pin chain splices its tombstoned cells", {
 })
 
 test_that("a uint64 frame column serves summary, serialize, and COW reads", {
-  skip_on_cran()
+  skip_on_cran_arrow()
   skip_if_not_installed("arrow")
   skip_if_not_installed("nanoarrow")
   p <- channel_pair(ident = r_ident(caps("MIZS", "ATTRS", "MIZL", "MIZL_U64V")))
@@ -3134,8 +3119,7 @@ test_that("a remote leaf records its claim in the frame's validity table", {
 })
 
 test_that("a view name is NULL for a non-view and a foreign-class view", {
-  skip_on_cran()
-  skip_if_not_installed("mori")
+  skip_if_no_mori()
   expect_null(.Call(mizu:::mizu_zc_view_name, 1:10)) # a compact sequence
   expect_null(.Call(mizu:::mizu_zc_view_name, mori::share(runif(100))))
 })
@@ -3306,7 +3290,7 @@ test_that("an identifier past the readers' span cap falls back, values cross", {
 })
 
 test_that("verbatim ns temporal columns land as POSIXct and difftime", {
-  skip_on_cran()
+  skip_on_cran_arrow()
   skip_if_not_installed("arrow")
   skip_if_not_installed("nanoarrow")
   p <- foreign_pair(
@@ -3358,8 +3342,7 @@ test_that("a named tree declines the foreign layout short of ATTRS", {
 })
 
 test_that("a foreign-class string view takes the foreign copy path", {
-  skip_on_cran()
-  skip_if_not_installed("mori")
+  skip_if_no_mori()
   p <- foreign_pair(caps = caps("MIZS"))
   on.exit(channel_end(p))
   x <- rep(c("alpha", "beta", "héllo ✓"), length.out = 70000)

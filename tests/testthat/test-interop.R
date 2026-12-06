@@ -1245,7 +1245,7 @@ test_that("malformed task streams reject informatively", {
   expect_error(ix_read_task(ix_raw_to_hex(dup)), "duplicate")
   expect_error(ix_read_task(paste0(good, "00")), "mizu:")
   kind <- r
-  kind[[5L]] <- as.raw(0x09) # the kind byte: 0x49, ?, 0x12, target, kind
+  kind[[IX_TASK_KIND_AT]] <- as.raw(0x09)
   expect_error(ix_read_task(ix_raw_to_hex(kind)), "mizu:")
   expect_error(ix_read_task(ix_write(42L)), "mizu:")
 })
@@ -1263,6 +1263,12 @@ test_that("the runner stream writes and rejects as a plain task", {
     )
   }
   w <- runner("/mizu_1_2", 0, 1)
+  expect_identical(w[[IX_MAGIC_AT]], as.raw(IX_MAGIC))
+  expect_identical(w[[IX_TASK_TAG_AT]], as.raw(IX_TAG_TASK))
+  expect_identical(
+    w[[IX_TASK_KIND_AT]],
+    as.raw(test_constants[["MIZU_IX_TASK_RUNNER"]])
+  )
   expect_identical(
     w,
     as.raw(c(
@@ -1679,6 +1685,8 @@ test_that("the stream read dispatches, declines and fails informatively", {
   )
   r <- .Call(mizu:::mizu_stream_read_call, as.raw(c(0x50, 0x01, 0x02)))
   expect_s3_class(r, "mizu_error_python_payload")
+  bytes <- serialize(x, NULL, ascii = FALSE, xdr = FALSE)
+  expect_identical(.Call(mizu:::mizu_stream_read_call, bytes), x)
   expect_error(.Call(mizu:::mizu_stream_read_call, raw(0)), "mizu:")
 })
 

@@ -1,13 +1,3 @@
-# in-process map driver, as in test-map.R
-run_map <- function(p, x, f, dots = list(), ..., steps = 256L) {
-  st <- mizu:::map_stage(p[["ctrl"]], x, f, dots, ...)
-  mizu:::map_submit(p[["ctrl"]], st)
-  for (i in seq_len(steps)) {
-    if (pool_step(p) != 1L) break
-  }
-  mizu:::map_collect(st, deadline = mizu:::mono_time() + 30)
-}
-
 test_that("class-only integer64 round-trips inline with bit patterns intact", {
   skip_if_not_installed("bit64")
   p <- channel_pair()

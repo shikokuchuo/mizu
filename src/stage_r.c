@@ -135,7 +135,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
        one MIZL region past the size gate, one 'I' stream at or under it;
        the frame grammar's own path, ahead of the value tiers (an
        ArrowTabular environment would otherwise serialize) */
-    mizu_arrow_stage_r(x, hdr, payload, inline_max, h, ctx, rh->peer_caps,
+    mizu_arrow_stage_r(x, hdr, payload, inline_max, h, rh, rh->peer_caps,
                        mizu_r_stage_channel);
     return 0;
   }
@@ -148,7 +148,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
        claim (the claim marks the region REFHELD): a view whose layout the
        peer cannot wrap takes the interop writer below as a value copy
        off the shared pages. */
-    mizu_r_pin(h, ctx, x);
+    mizu_r_pin(h, rh, x);
     return 0;
   }
   if (rawtype != 0) {
@@ -165,9 +165,14 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
     }
   } else if (foreign) {
     mizu_ix_decline rec = { 0, "", "", "" };
-    int s1 = mizu_interop_str1_foreign(hdr, payload, inline_max, x, &rec);
-    if (s1 > 0) return 0;
-    if (s1 < 0) mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
+    const mizu_str1_result s1 =
+      mizu_interop_str1_foreign(hdr, payload, inline_max, x, &rec);
+    switch (s1) {
+    case MIZU_STR1_STAGED: return 0;
+    case MIZU_STR1_DECLINE:
+      mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
+    case MIZU_STR1_NO: break;
+    }
   }
   if (!foreign && mizu_str1_stage(hdr, payload, inline_max, x)) {
     /* a length-1 string's bytes are self-contained: pin nothing */
@@ -182,7 +187,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
        SHM_RAW surrender deterministically, where a fresh SHM_VEC region
        per message would pile up in the ledger */
     mizu_stage_reap(h);
-    mizu_zc_stage(hdr, payload, x, total, h, ctx, 0, &plan);
+    mizu_zc_stage(hdr, payload, x, total, h, rh, 0, &plan);
     return 0;
   } else if (foreign &&
              mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps, &plan) &&
@@ -191,7 +196,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
        peer's capability mask advertises; the layout write builds the
        validity-bitmap section for the foreign reader's Arrow exports */
     mizu_stage_reap(h);
-    mizu_zc_stage(hdr, payload, x, total, h, ctx, 1, &plan);
+    mizu_zc_stage(hdr, payload, x, total, h, rh, 1, &plan);
     return 0;
   }
   if (foreign) {
@@ -376,12 +381,13 @@ void *mizu_r_read_channel(const mizu_slot_hdr *hdr,
    entries), and the submit-side handoff pin when the write emitted a
    by-reference leaf. */
 static int pool_task_stamp_inline(mizu_slot_hdr *hdr, size_t n,
-                                  mizu_handle *h, void *ctx, SEXP spec) {
+                                  mizu_handle *h, mizu_r_handle *rh,
+                                  SEXP spec) {
   hdr->kind = MIZU_KIND_INLINE;
   hdr->len = (uint32_t) n;
   hdr->aux = 0;
   if (mizu_zc_ref_fired())
-    mizu_r_pin(h, ctx, spec);
+    mizu_r_pin(h, rh, spec);
   return 0;
 }
 
@@ -436,12 +442,13 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
        inline spec completes in a single walk. Selection is arithmetic
        over the recorded subtree sizes (the first candidate
        whose remainder fits), never a size pass per candidate */
-    const size_t total =
-      mizu_interop_write_task_scoped(payload, inline_max, spec, target,
-                                     rh->spec_ident, &rec, h, caps,
-                                     inline_max, R_NilValue, 0, 0, &plan);
-    if (total == 0)
+    size_t total = 0;
+    const mizu_ixw_status total_rc = mizu_interop_write_task_scoped(
+      payload, inline_max, spec, target, rh->spec_ident, &rec, h, caps,
+      inline_max, R_NilValue, 0, 0, &plan, &total);
+    if (total_rc == IXW_DECLINE)
       mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
+    if (total_rc != IXW_OK) Rf_error("mizu: task sizing write abandoned");
     SEXP zc_node = R_NilValue;
     size_t zc_size = 0;
     int zc_index = -1;
@@ -465,50 +472,49 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
         "the pool's workers cannot read by-reference task arguments",
         "upgrade the workers' binding");
     if (zc_node != R_NilValue) {
-      n = mizu_interop_write_task_scoped(payload, inline_max, spec, target,
-                                         rh->spec_ident, &rec, h, caps,
-                                         inline_max, zc_node, zc_size, 0,
-                                         &plan);
+      const mizu_ixw_status write_rc = mizu_interop_write_task_scoped(
+        payload, inline_max, spec, target, rh->spec_ident, &rec, h, caps,
+        inline_max, zc_node, zc_size, 0, &plan, &n);
 #ifdef MIZU_TEST_HOOKS
       mizu_test_interop_short_rewrite(&n, MIZU_TEST_INTEROP_SHORT_TASK);
 #endif
-      if (n != SIZE_MAX) {
-        if (n == 0)
-          mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
+      if (write_rc == IXW_DECLINE)
+        mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
+      if (write_rc == IXW_OK) {
         const size_t base = total - plan.size[zc_index];
         if (plan.zc_ref_size == 0 || plan.zc_ref_size > SIZE_MAX - base ||
             n != base + plan.zc_ref_size || n > (size_t) inline_max)
           Rf_error("mizu: task write mismatch");
-        return pool_task_stamp_inline(hdr, n, h, ctx, spec);
+        return pool_task_stamp_inline(hdr, n, h, rh, spec);
       }
       /* a mid-write checkout failure (a churn race): re-run by value,
          never a partial stream */
     }
     if (plan.ncand == 0 && total <= (size_t) inline_max) {
       /* one walk: the record walk's write is the stream */
-      return pool_task_stamp_inline(hdr, total, h, ctx, spec);
+      return pool_task_stamp_inline(hdr, total, h, rh, spec);
     }
     /* candidates recorded, none fitting (or the zc write abandoned): the
        record walk counted the by-value stream — rewrite it inline, or
        spill it at the recorded size */
     if (total <= (size_t) inline_max) {
-      n = mizu_interop_write_task_scoped(payload, inline_max, spec, target,
-                                         rh->spec_ident, &rec, h, caps,
-                                         inline_max, R_NilValue, 0, 1,
-                                         NULL);
+      const mizu_ixw_status write_rc = mizu_interop_write_task_scoped(
+        payload, inline_max, spec, target, rh->spec_ident, &rec, h, caps,
+        inline_max, R_NilValue, 0, 1, NULL, &n);
 #ifdef MIZU_TEST_HOOKS
       mizu_test_interop_short_rewrite(&n, MIZU_TEST_INTEROP_SHORT_TASK);
 #endif
-      if (n == 0)
+      if (write_rc == IXW_DECLINE)
         mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
+      if (write_rc != IXW_OK) Rf_error("mizu: task by-value write abandoned");
       if (n != total)
         Rf_error("mizu: task write mismatch");
-      return pool_task_stamp_inline(hdr, n, h, ctx, spec);
+      return pool_task_stamp_inline(hdr, n, h, rh, spec);
     }
     mizu_payload_spill_task(hdr, payload, spec, target, rh->spec_ident,
                             total, h, caps, inline_max);
     if (mizu_zc_ref_fired())
-      mizu_r_pin(h, ctx, spec);
+      mizu_r_pin(h, rh, spec);
     return 0;
   }
   /* an Arrow frame stages off the Arrow buffers via the core writer — one
@@ -521,11 +527,11 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
      rides the codec's frame leaf instead */
   const int foreign = mizu_r_peer_foreign(rh);
   if (!foreign && mizu_arrow_check((SEXP) obj)) {
-    mizu_arrow_stage_r((SEXP) obj, hdr, payload, inline_max, h, ctx,
+    mizu_arrow_stage_r((SEXP) obj, hdr, payload, inline_max, h, rh,
                        MIZU_R_CAPS, mizu_r_stage_pool);
     return 0;
   }
-  mizu_payload_stage(hdr, payload, inline_max, (SEXP) obj, h, ctx);
+  mizu_payload_stage(hdr, payload, inline_max, (SEXP) obj, h, rh);
   return 0;
 }
 
@@ -628,8 +634,8 @@ void *mizu_r_read_pool(const mizu_slot_hdr *hdr, const unsigned char *payload,
 
 /* The task evaluator: one wire payload — list(expr, named args) — with the
    arguments bound into a fresh unhashed frame under the base environment
-   (prot[0], set by mizu_pool_set_eval). Two error disciplines, chosen by
-   the caller, and both cover the frame decode as well as the eval: a
+   (MIZU_POOL_PROT_EVAL, set by mizu_pool_set_eval). Two error disciplines,
+   chosen by the caller, and both cover the frame decode as well as the eval: a
    task-frame decode failure is the task's ERR, never worker death. The
    worker loop's hot path (catching = 0) arms no handler at all: the
    execution recovery marker (mizu_pool_exec_recovery_mark) rides the whole
@@ -650,14 +656,14 @@ void *mizu_r_read_pool(const mizu_slot_hdr *hdr, const unsigned char *payload,
    frames: they contain the decode and the eval alike in R_tryCatchError
    and pay its R-closure trampoline. */
 struct mizu_task_ctx {
-  SEXP prot;                      /* prot[0] is the eval env base */
+  SEXP prot;                      /* the pool prot chain */
   const mizu_slot_hdr *hdr;
   const unsigned char *payload;
   size_t limit;
   mizu_read_ctx *ctx;
   mizu_result_sink *sink;
   uint64_t *identp;               /* this exec's submitter-identity word */
-  int fail;                       /* test-only: a decode failure on demand */
+  mizu_exec_fail_mode fail;       /* test-only decode failure mode */
   int died;                       /* decode: the enqueuer's region is gone */
   int ok;                         /* 0 once the catch handler has fired */
 };
@@ -737,7 +743,7 @@ static void pool_result_gate(SEXP value, mizu_result_sink *sink,
 static SEXP pool_task_spec(struct mizu_task_ctx *c,
                            const unsigned char *bytes, size_t blen) {
   *c->identp = MIZU_IDENT(MIZU_LANG_BYTES, 0);
-  SEXP base = VECTOR_ELT(c->prot, 0);
+  SEXP base = VECTOR_ELT(c->prot, MIZU_POOL_PROT_EVAL);
   if (TYPEOF(base) != ENVSXP)
     Rf_error("mizu: no evaluator registered on this worker handle");
   int kind;
@@ -817,7 +823,7 @@ static SEXP pool_eval_expr(SEXP prot, SEXP expr, SEXP args) {
     UNPROTECT(1);                    /* names */
     return expr;
   }
-  SEXP base = VECTOR_ELT(prot, 0);   /* the eval env */
+  SEXP base = VECTOR_ELT(prot, MIZU_POOL_PROT_EVAL);   /* the eval env */
   if (TYPEOF(base) != ENVSXP)
     Rf_error("mizu: no evaluator registered on this worker handle");
   SEXP env = PROTECT(R_NewEnv(base, 0, 0));
@@ -847,9 +853,9 @@ static SEXP pool_task_body(void *data) {
   *c->identp = 0;
   rh->peer_lang = 0;
   rh->peer_caps = 0;
-  if (c->fail == 1)              /* test-only seam: see mizu_pool_exec_fail */
+  if (c->fail == MIZU_EXEC_FAIL_DECODE)
     Rf_error("mizu: corrupt task payload");
-  if (c->fail == 2) {            /* test-only: a vanished task payload */
+  if (c->fail == MIZU_EXEC_FAIL_GONE) {
     c->died = 1;
     return R_NilValue;
   }
@@ -959,11 +965,27 @@ int mizu_r_publish_err(mizu_result_sink *sink, SEXP cond, uint64_t ident) {
 }
 
 /* The evaluating worker's own pool extptr: set per task by the exec hook
-   below (multi-handle processes stay correct), restored on return, cleared
-   by the pool finalizer. Borrowed — no allocation, no precious-list entry
-   (R_NilValue at load, set in mizu_pool_init: no constant initializer
+   below (multi-handle processes stay correct), restored on every exit,
+   cleared by the pool finalizer. Borrowed — no allocation, no precious-list
+   entry (R_NilValue at load, set in mizu_pool_init: no constant initializer
    exists for a file-scope SEXP). */
 SEXP mizu_curpool_xp;
+
+typedef struct {
+  SEXP old_pool;
+} pool_curpool_guard;
+
+static void pool_curpool_restore(void *data, Rboolean jump) {
+  (void) jump;
+  pool_curpool_guard *guard = (pool_curpool_guard *) data;
+  mizu_curpool_xp = guard->old_pool;
+}
+
+static SEXP pool_task_outcome(void *data);
+
+static SEXP pool_task_caught(void *data) {
+  return R_tryCatchError(pool_task_outcome, data, pool_task_handler, data);
+}
 
 /* Decode, evaluate and publish as one outcome boundary. Nested execution
    catches around this whole function, so a result-stage longjmp is contained
@@ -1042,12 +1064,18 @@ int mizu_r_exec_pool(const mizu_slot_hdr *hdr, const unsigned char *payload,
   if (!catching) {
     mizu_pool_exec_recovery_mark(p, 1);
   }
-  SEXP old_pool = mizu_curpool_xp;
+  pool_curpool_guard guard = { mizu_curpool_xp };
   mizu_curpool_xp = rh->xp;
-  SEXP value = catching ? R_tryCatchError(pool_task_outcome, &c,
-                                          pool_task_handler, &c) :
-                          pool_task_outcome(&c);
-  mizu_curpool_xp = old_pool;
+  SEXP value;
+  if (catching) {
+    value = R_UnwindProtect(pool_task_caught, &c, pool_curpool_restore,
+                            &guard, NULL);
+  } else {
+    /* a continuous worker's longjmp lands in mizu_pool_run_outcome, which
+       clears the binding; only its normal return restores it here */
+    value = pool_task_outcome(&c);
+    pool_curpool_restore(&guard, FALSE);
+  }
   if (c.ok < 0) return pool_exec_infra(p);
   if (!c.ok) {
     rh->peer_lang = 0;
@@ -1081,8 +1109,8 @@ int mizu_r_exec_pool(const mizu_slot_hdr *hdr, const unsigned char *payload,
 // Pool trace --------------------------------------------------------------------
 
 /* The trace thunk: the core's emit sites call through the handle's
-   registration; the R closure rides prot[1]. An error raised here longjmps
-   like any infrastructure error at the emit site — never the in-flight
+   registration; the R closure rides MIZU_POOL_PROT_TRACE. An error raised here
+   longjmps like any infrastructure error at the emit site — never the in-flight
    task's own error, so the recovery mark lifts around the R call (restored on
    return; the emit sites are not the task's computation, its own "done"
    emit at the publish included). */
@@ -1091,7 +1119,7 @@ void mizu_r_trace(mizu_trace_event event, uint64_t task_id, void *ctx) {
     "submit", "start", "done", "error", "drop", "rehome"
   };
   mizu_r_handle *rh = (mizu_r_handle *) ctx;
-  SEXP fn = VECTOR_ELT(rh->prot, 1);
+  SEXP fn = VECTOR_ELT(rh->prot, MIZU_POOL_PROT_TRACE);
   if (TYPEOF(fn) != CLOSXP) return;
   char buf[32];
   snprintf(buf, sizeof(buf), "%u:%llu", (unsigned) (task_id >> 48),
@@ -1147,9 +1175,8 @@ static void pins_splice(mizu_r_handle *rh) {
    the anchored prot slot with no allocation between creation and store. The
    splice gate (at least MIZU_SPLICE_MIN dead, and dead at least half the
    chain) bounds the chain to ~2x live pins between splices. */
-void mizu_r_pin(mizu_handle *h, void *ctx, SEXP x) {
+void mizu_r_pin(mizu_handle *h, mizu_r_handle *rh, SEXP x) {
   if (x == R_NilValue) Rf_error("mizu: internal: nil pin");
-  mizu_r_handle *rh = (mizu_r_handle *) ctx;
   if (rh->pins_dead >= MIZU_SPLICE_MIN &&
       rh->pins_dead >= rh->pins_total / 2)
     pins_splice(rh);
@@ -1182,10 +1209,9 @@ void mizu_r_drop(void *ctx, void *pin) {
 
 /* The sweep hook: a pool worker going idle or departing closes its cached
    map contexts' mappings (mizu_map_sweep — the references alone would pin
-   each region until a later GC) and drops its map cache (prot[2]) — the
-   per-worker context env, re-created lazily by mizu_pool_map_cache on the
-   next map. */
+   each region until a later GC) and drops its map cache — the per-worker
+   context env, re-created lazily by mizu_pool_map_cache on the next map. */
 void mizu_r_sweep(void *ctx) {
   mizu_map_sweep(ctx);
-  SET_VECTOR_ELT(((mizu_r_handle *) ctx)->prot, 2, R_NilValue);
+  SET_VECTOR_ELT(((mizu_r_handle *) ctx)->prot, MIZU_POOL_PROT_MAP, R_NilValue);
 }

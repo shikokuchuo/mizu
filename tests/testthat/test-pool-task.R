@@ -832,7 +832,7 @@ test_that("a raise inside the OK publish is the task's error, not worker death (
     n = n
   )
   pool_step(p)
-  err <- tryCatch(mizu_collect(t, timeout = 30), error = identity)
+  err <- catch_cstack(mizu_collect(t, timeout = 30))
   expect_s3_class(err, "error")
   expect_false(inherits(err, "mizu_error_worker_died"))
   expect_match(conditionMessage(err), "C stack")
@@ -854,15 +854,11 @@ test_that("a deeply nested task argument raises at the guarded walkers (R-04)", 
     }
     x
   }
-  # a plain tryCatch: see the channel variant's comment on the C-stack margin
-  r <- tryCatch(
-    {
-      mizu_submit(p$ctrl, length(x), x = deep(n))
-      "submitted"
-    },
-    error = conditionMessage
-  )
-  expect_match(r, "C stack")
+  r <- catch_cstack({
+    mizu_submit(p$ctrl, length(x), x = deep(n))
+    "submitted"
+  })
+  expect_match(conditionMessage(r), "C stack")
   # the worker never saw the task; the pool stays serviceable
   t <- mizu_submit(p$ctrl, "alive")
   pool_step(p)

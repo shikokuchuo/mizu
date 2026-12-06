@@ -8,6 +8,7 @@ static SEXP mizu_task_tag;
 static SEXP mizu_sig_tag;
 static SEXP mizu_class_pool;
 static SEXP mizu_class_task;
+static SEXP mizu_pool_map_cap_names;
 
 static void mizu_pool_finalizer(SEXP xp);
 static void mizu_task_finalizer(SEXP xp);
@@ -21,9 +22,18 @@ void mizu_pool_init(void) {
   R_PreserveObject(mizu_class_pool);
   mizu_class_task = Rf_mkString("mizu_task");
   R_PreserveObject(mizu_class_task);
+  SEXP names = PROTECT(Rf_allocVector(STRSXP, 4));
+  SET_STRING_ELT(names, 0, Rf_mkChar("live"));
+  SET_STRING_ELT(names, 1, Rf_mkChar("free_rs"));
+  SET_STRING_ELT(names, 2, Rf_mkChar("ring"));
+  SET_STRING_ELT(names, 3, Rf_mkChar("inline_entry"));
+  mizu_pool_map_cap_names = names;
+  R_PreserveObject(names);
+  UNPROTECT(1);
 }
 
 void mizu_pool_fini(void) {
+  R_ReleaseObject(mizu_pool_map_cap_names);
   R_ReleaseObject(mizu_class_task);
   R_ReleaseObject(mizu_class_pool);
 }
@@ -64,17 +74,16 @@ static void pool_binding(mizu_r_handle *h, mizu_binding *b, int worker) {
   b->ident = MIZU_R_IDENT;
 }
 
-/* Build the extptr around a created/joined/attached core handle: the prot
-   chain ([0] eval env, [1] trace fn, [2] map cache, [3] the zc view cache's
-   wrap table, [4] the pin chain, [5] the decline record, [6] the notify
-   state env, [7] the notify waiter workspace) and the finalizer. */
+/* Build the extptr around a created/joined/attached core handle: its prot
+   chain and finalizer. */
 static SEXP pool_wrap(mizu_r_handle *h) {
-  SEXP prot = PROTECT(Rf_allocVector(VECSXP, 8));
-  SET_VECTOR_ELT(prot, 3, Rf_allocVector(VECSXP, MIZU_OPEN_CACHE_MAX));
-  h->zoc.wraps = VECTOR_ELT(prot, 3);
+  SEXP prot = PROTECT(Rf_allocVector(VECSXP, MIZU_POOL_PROT_SIZE));
+  SET_VECTOR_ELT(prot, MIZU_POOL_PROT_ZOC,
+                 Rf_allocVector(VECSXP, MIZU_OPEN_CACHE_MAX));
+  h->zoc.wraps = VECTOR_ELT(prot, MIZU_POOL_PROT_ZOC);
   h->prot = prot;
-  h->pin_slot = 4;
-  h->decline_slot = 5;
+  h->pin_slot = MIZU_POOL_PROT_PIN;
+  h->decline_slot = MIZU_POOL_PROT_DECLINE;
   SEXP xp = PROTECT(R_MakeExternalPtr(h, mizu_pool_tag, prot));
   R_RegisterCFinalizerEx(xp, mizu_pool_finalizer, TRUE);
   Rf_setAttrib(xp, R_ClassSymbol, mizu_class_pool);
@@ -366,14 +375,14 @@ SEXP mizu_pool_lame_duck_call(SEXP xp) {
 // Eval / trace registration ---------------------------------------------------------
 
 /* Arms a worker handle for evaluation: a base environment under globalenv(),
-   the parent every per-task eval env closes over. Stashed at prot[0]; the
-   exec hook itself is registered at worker_join. The worker's own handle
-   reaches tasks through the runtime-owned current-pool global (stage_r.c),
+   the parent every per-task eval env closes over. The exec hook itself is
+   registered at worker_join. The worker's own handle reaches tasks through
+   the runtime-owned current-pool global (stage_r.c),
    not a binding here — nothing a task argument or local can shadow. */
 SEXP mizu_pool_set_eval(SEXP xp) {
   mizu_r_handle *h = pool_get_worker(xp);
   SEXP base = PROTECT(R_NewEnv(R_GlobalEnv, 0, 0));
-  SET_VECTOR_ELT(h->prot, 0, base);
+  SET_VECTOR_ELT(h->prot, MIZU_POOL_PROT_EVAL, base);
   UNPROTECT(1);
   return R_NilValue;
 }
@@ -385,13 +394,12 @@ SEXP mizu_current_pool_call(void) {
   return mizu_curpool_xp;
 }
 
-/* Per-handle, per-process trace hook: fn(event, id). The R closure rides
-   prot[1], reached through stage_r.c's thunk; NULL removes. */
+/* Per-handle, per-process trace hook: fn(event, id). NULL removes. */
 SEXP mizu_pool_set_trace_call(SEXP xp, SEXP fn) {
   mizu_r_handle *h = pool_get(xp);
   if (fn != R_NilValue && TYPEOF(fn) != CLOSXP)
     Rf_error("mizu: expected a function or NULL");
-  SET_VECTOR_ELT(h->prot, 1, fn);
+  SET_VECTOR_ELT(h->prot, MIZU_POOL_PROT_TRACE, fn);
   mizu_pool *p = (mizu_pool *) h->core;
   if (mizu_pool_set_trace(p, fn == R_NilValue ? NULL : mizu_r_trace,
                          fn == R_NilValue ? NULL : (void *) h) != MIZU_OK)
@@ -417,13 +425,13 @@ static void pool_check_task_args(SEXP args) {
   }
 }
 
-/* The shared submit entry. tryflag: ring-full-past-timeout returns the
+/* The shared submit entry. SUBMIT_TRY: ring-full-past-timeout returns the
    mizu_timeout sentinel (unambiguous — success returns an external pointer)
    instead of raising mizu_error_submit_timeout, so the map submit loop
    needs no handler. Fatal outcomes (stopped, slots exhausted) raise in both
    modes. */
 static SEXP pool_submit(SEXP xp, SEXP payload, SEXP timeout, int flags,
-                        int tryflag) {
+                        mizu_submit_mode mode) {
   mizu_pool *p = pool_core(xp);
   mizu_task t;
   mizu_status st = mizu_pool_submit_flags(p, (void *) payload,
@@ -431,7 +439,7 @@ static SEXP pool_submit(SEXP xp, SEXP payload, SEXP timeout, int flags,
                                        mizu_timeout_ms(mizu_r_timeout_arg(timeout)));
   if (st == MIZU_OK) return mizu_task_wrap(xp, &t);
   if (st == MIZU_FULL) {
-    if (tryflag) return mizu_sent_timeout;
+    if (mode == SUBMIT_TRY) return mizu_sent_timeout;
     mizu_stop("mizu_error_submit_timeout",
              "mizu: submission timed out (injection ring full)");
   }
@@ -439,7 +447,7 @@ static SEXP pool_submit(SEXP xp, SEXP payload, SEXP timeout, int flags,
 }
 
 SEXP mizu_pool_submit_call(SEXP xp, SEXP payload, SEXP timeout, SEXP flags_sexp) {
-  return pool_submit(xp, payload, timeout, Rf_asInteger(flags_sexp), 0);
+  return pool_submit(xp, payload, timeout, Rf_asInteger(flags_sexp), SUBMIT_RAISE);
 }
 
 /* The map path's entries take the map's one deadline absolute (mizu_now()
@@ -469,7 +477,7 @@ SEXP mizu_pool_submit_expr(SEXP xp, SEXP expr, SEXP args, SEXP timeout,
   SEXP payload = PROTECT(Rf_allocVector(VECSXP, 2));
   SET_VECTOR_ELT(payload, 0, expr);
   SET_VECTOR_ELT(payload, 1, args);
-  SEXP out = pool_submit(xp, payload, timeout, Rf_asInteger(flags_sexp), 0);
+  SEXP out = pool_submit(xp, payload, timeout, Rf_asInteger(flags_sexp), SUBMIT_RAISE);
   UNPROTECT(1);
   return out;
 }
@@ -529,14 +537,15 @@ static int pool_name_qualified(const char *s, uint32_t lang) {
 typedef struct mizu_spec_submit_s {
   mizu_r_handle *h;
   SEXP xp, timeout;
-  int flags, tryflag;
+  int flags;
+  mizu_submit_mode mode;
   SEXP out;
 } mizu_spec_submit;
 
 static SEXP mizu_spec_submit_do(void *data) {
   mizu_spec_submit *c = (mizu_spec_submit *) data;
   SEXP spec = c->h->spec;
-  c->out = pool_submit(c->xp, spec, c->timeout, c->flags, c->tryflag);
+  c->out = pool_submit(c->xp, spec, c->timeout, c->flags, c->mode);
   return c->out;
 }
 
@@ -554,23 +563,17 @@ SEXP mizu_pool_submit_spec(SEXP xp, SEXP spec, SEXP timeout,
   if (word == 0)
     Rf_error("mizu: no worker has joined this pool");
   const uint32_t target = MIZU_IDENT_LANG(word);
-  if (TYPEOF(spec) != VECSXP || XLENGTH(spec) != 4 ||
-      TYPEOF(VECTOR_ELT(spec, 0)) != STRSXP ||
-      XLENGTH(VECTOR_ELT(spec, 0)) != 1 ||
-      TYPEOF(VECTOR_ELT(spec, 1)) != INTSXP ||
-      XLENGTH(VECTOR_ELT(spec, 1)) != 1 ||
-      TYPEOF(VECTOR_ELT(spec, 2)) != VECSXP ||
-      TYPEOF(VECTOR_ELT(spec, 3)) != VECSXP)
+  if (!mizu_interop_spec_check(spec))
     Rf_error("mizu: 'spec' must be a mizu_call() specification");
-  SEXP code = VECTOR_ELT(spec, 0);
-  const int kind = INTEGER(VECTOR_ELT(spec, 1))[0];
+  SEXP code = VECTOR_ELT(spec, MIZU_SPEC_CODE);
+  const int kind = INTEGER(VECTOR_ELT(spec, MIZU_SPEC_KIND))[0];
   if (kind == MIZU_IX_TASK_NAME &&
       !pool_name_qualified(CHAR(STRING_ELT(code, 0)), target))
     Rf_error("mizu: a name-kind task needs a qualified name ('pkg::fn' "
              "for R workers, 'mod.fn' for Python workers): '%s'",
              CHAR(STRING_ELT(code, 0)));
   uint64_t ident = mizu_r_ident_override(ident_sexp, MIZU_R_IDENT);
-  mizu_spec_submit c = { h, xp, timeout, 0, 0, R_NilValue };
+  mizu_spec_submit c = { h, xp, timeout, 0, SUBMIT_RAISE, R_NilValue };
   h->spec = spec;
   h->spec_kind = 0;
   h->spec_ident = ident;
@@ -594,7 +597,7 @@ SEXP mizu_pool_submit_try(SEXP xp, SEXP payload, SEXP deadline,
                           SEXP flags_sexp) {
   const int flags = Rf_asInteger(flags_sexp);
   SEXP timeout = PROTECT(pool_deadline_arg(deadline));
-  SEXP out = pool_submit(xp, payload, timeout, flags, 1);
+  SEXP out = pool_submit(xp, payload, timeout, flags, SUBMIT_TRY);
   UNPROTECT(1);
   return out;
 }
@@ -616,7 +619,7 @@ SEXP mizu_pool_submit_map_runner(SEXP xp, SEXP name, SEXP ordinal,
   SET_VECTOR_ELT(spec, 2, generation);
   SET_VECTOR_ELT(spec, 3, seed2);
   mizu_spec_submit c = { h, xp, PROTECT(pool_deadline_arg(deadline)),
-                         MIZU_ENTRY_RUNNER, 1, R_NilValue };
+                         MIZU_ENTRY_RUNNER, SUBMIT_TRY, R_NilValue };
   h->spec = spec;
   h->spec_kind = MIZU_IX_TASK_RUNNER;
   h->spec_ident = MIZU_R_IDENT;
@@ -772,7 +775,7 @@ SEXP mizu_pool_step_call(SEXP xp, SEXP timeout) {
   /* exec joins at worker_join unconditionally, so the refusal keys on the
      eval env set_eval arms — up front, so a claim never outruns a missing
      evaluator */
-  if (TYPEOF(VECTOR_ELT(h->prot, 0)) != ENVSXP)
+  if (TYPEOF(VECTOR_ELT(h->prot, MIZU_POOL_PROT_EVAL)) != ENVSXP)
     Rf_error("mizu: no evaluator registered on this worker handle");
   mizu_pool *p = (mizu_pool *) h->core;
   int rc = mizu_pool_step(p, mizu_timeout_ms(mizu_r_timeout_arg(timeout)));
@@ -783,15 +786,15 @@ SEXP mizu_pool_step_call(SEXP xp, SEXP timeout) {
 
 SEXP mizu_pool_run(SEXP xp, SEXP timeout) {
   mizu_r_handle *h = pool_get_worker(xp);
-  if (TYPEOF(VECTOR_ELT(h->prot, 0)) != ENVSXP)
+  if (TYPEOF(VECTOR_ELT(h->prot, MIZU_POOL_PROT_EVAL)) != ENVSXP)
     Rf_error("mizu: no evaluator registered on this worker handle");
   (void) timeout;
   mizu_pool *p = (mizu_pool *) h->core;
   mizu_worker_exit ex = mizu_pool_worker_run(p);
   switch (ex) {
   case MIZU_EXIT_SHUTDOWN:
-  case MIZU_EXIT_OWNER_GONE: return Rf_ScalarInteger(-1);
-  case MIZU_EXIT_RETIRED:    return Rf_ScalarInteger(-2);
+  case MIZU_EXIT_OWNER_GONE: return Rf_ScalarInteger(MIZU_RUN_SHUTDOWN);
+  case MIZU_EXIT_RETIRED:    return Rf_ScalarInteger(MIZU_RUN_RETIRED);
   case MIZU_EXIT_ERROR:
   default:
     Rf_error("mizu: %s", mizu_pool_error(p));
@@ -811,13 +814,13 @@ SEXP mizu_pool_run_outcome(SEXP xp, SEXP cond) {
   mizu_curpool_xp = R_NilValue;
   mizu_result_sink sink;
   if (!mizu_pool_exec_recovery_sink((mizu_pool *) h->core, &sink))
-    return Rf_ScalarInteger(1);
+    return Rf_ScalarInteger(MIZU_RUN_FATAL);
   /* the outcome sequence on the unwind path: the flatten emits no
      refs; the argument loans ride the views' ordinary release records */
   mizu_zc_ref_reset();
   const int rc = mizu_r_publish_err(&sink, cond, mizu_curpool_ident);
   mizu_zc_ref_reset();
-  return Rf_ScalarInteger(rc < 0 ? 1 : 0);
+  return Rf_ScalarInteger(rc < 0 ? MIZU_RUN_FATAL : MIZU_RUN_CONTINUE);
 }
 
 /* Test-only: claim up to n injection entries onto this worker's own deque. */
@@ -834,20 +837,23 @@ SEXP mizu_pool_deque_pull_call(SEXP xp, SEXP n_sexp) {
    ERR discipline), 2 reports its region gone (the LOST publish). */
 SEXP mizu_pool_exec_fail_call(SEXP xp, SEXP on) {
   mizu_r_handle *h = pool_get_worker(xp);
-  h->exec_fail = Rf_asInteger(on);
+  const int mode = Rf_asInteger(on);
+  if (mode < MIZU_EXEC_FAIL_NONE || mode > MIZU_EXEC_FAIL_GONE)
+    Rf_error("mizu: invalid exec failure mode");
+  h->exec_fail = (mizu_exec_fail_mode) mode;
   return R_NilValue;
 }
 
 // Collect ----------------------------------------------------------------------------
 
-/* The shared collect entry. tryflag 1: a terminal non-OK outcome returns
-   the mizu_caught box instead of signalling, so the map collect loop
-   branches on class; 2 (the async settle): every failure comes back
+/* The shared collect entry. COLLECT_BOX_OUTCOME: a terminal non-OK outcome
+   returns the mizu_caught box instead of signalling, so the map collect loop
+   branches on class; COLLECT_BOX_ALL (the async settle): every failure comes back
    boxed — the transport raise too, and the timeout sentinel as the
    classed timeout — so the drain needs no handler frame. The async
    refusal (notify_r.c) runs after the unpack: a task with an enrolled
    consumer refuses the blocking collect. */
-static SEXP pool_collect_impl(SEXP xp, SEXP timeout, int tryflag) {
+static SEXP pool_collect_impl(SEXP xp, SEXP timeout, mizu_collect_mode mode) {
   mizu_r_handle *h;
   mizu_task t = task_get(xp, &h);
   mizu_r_notify_refuse(h, &t, 1);
@@ -856,14 +862,14 @@ static SEXP pool_collect_impl(SEXP xp, SEXP timeout, int tryflag) {
   mizu_status st =
     mizu_pool_collect((mizu_pool *) h->core, &t, &v, mizu_timeout_ms(mizu_r_timeout_arg(timeout)));
   if (st == MIZU_TIMEOUT) {
-    if (tryflag != 2) return mizu_sent_timeout;
+    if (mode != COLLECT_BOX_ALL) return mizu_sent_timeout;
     SEXP cond = PROTECT(mizu_cond_make("mizu_timeout", "mizu: operation timed out"));
     SEXP box = mizu_caught(cond);
     UNPROTECT(1);
     return box;
   }
   if (st == MIZU_ERR) {
-    if (tryflag != 2) pool_collect_raise(h, (mizu_pool *) h->core);
+    if (mode != COLLECT_BOX_ALL) pool_collect_raise(h, (mizu_pool *) h->core);
     SEXP cond = PROTECT(mizu_r_pool_collect_cond(h, (mizu_pool *) h->core));
     SEXP box = mizu_caught(cond);
     UNPROTECT(1);
@@ -871,7 +877,7 @@ static SEXP pool_collect_impl(SEXP xp, SEXP timeout, int tryflag) {
   }
   SEXP val = (SEXP) v;
   if (mizu_caught_check(val)) {
-    if (tryflag) return val;
+    if (mode != COLLECT_RAISE) return val;
     mizu_cond_signal(VECTOR_ELT(val, 0));
   }
   return val;
@@ -901,7 +907,7 @@ SEXP mizu_pool_collect_call(SEXP xp, SEXP timeout) {
     UNPROTECT(1);
     return out;
   }
-  return pool_collect_impl(xp, timeout, 0);
+  return pool_collect_impl(xp, timeout, COLLECT_RAISE);
 }
 
 /* The async drain's settle: non-blocking (the scan proved the slot
@@ -909,7 +915,7 @@ SEXP mizu_pool_collect_call(SEXP xp, SEXP timeout) {
 SEXP mizu_pool_collect_settle(SEXP xp) {
   /* protected: pool_collect_impl's entry boundary collection allocates */
   SEXP timeout = PROTECT(Rf_ScalarReal(0));
-  SEXP out = pool_collect_impl(xp, timeout, 2);
+  SEXP out = pool_collect_impl(xp, timeout, COLLECT_BOX_ALL);
   UNPROTECT(1);
   return out;
 }
@@ -917,7 +923,7 @@ SEXP mizu_pool_collect_settle(SEXP xp) {
 /* absolute deadline, as mizu_pool_submit_try */
 SEXP mizu_pool_collect_try(SEXP xp, SEXP deadline) {
   SEXP timeout = PROTECT(pool_deadline_arg(deadline));
-  SEXP out = pool_collect_impl(xp, timeout, 1);
+  SEXP out = pool_collect_impl(xp, timeout, COLLECT_BOX_OUTCOME);
   UNPROTECT(1);
   return out;
 }
@@ -1310,20 +1316,16 @@ SEXP mizu_pool_dump_call(SEXP xp) {
    the injection cap, and the entry inline budget. */
 SEXP mizu_pool_map_caps_call(SEXP xp) {
   mizu_pool *p = pool_core(xp);
-  uint32_t free_rs, inj_cap, inline_entry;
-  /* map_caps records on the handle (pool_get); info_get thread-locally */
-  if (mizu_pool_map_caps(p, &free_rs, &inj_cap, &inline_entry) != 0)
+  uint32_t live, free_rs, inj_cap, inline_entry;
+  if (mizu_pool_map_caps(p, &free_rs, &inj_cap, &inline_entry, &live) != 0)
     pool_raise(p);
-  mizu_pool_info st = { .size = sizeof(mizu_pool_info) };
-  if (mizu_pool_info_get(p, &st) != MIZU_OK) mizu_r_raise_tls();
-  int live = 0;
-  for (uint32_t i = 0; i < st.max_workers; i++)
-    live += st.worker_state[i] == MIZU_WK_LIVE;
-  SEXP out = Rf_allocVector(INTSXP, 4);
-  INTEGER(out)[0] = live;
+  SEXP out = PROTECT(Rf_allocVector(INTSXP, 4));
+  Rf_setAttrib(out, R_NamesSymbol, mizu_pool_map_cap_names);
+  INTEGER(out)[0] = (int) live;
   INTEGER(out)[1] = (int) free_rs;
   INTEGER(out)[2] = (int) inj_cap;
   INTEGER(out)[3] = (int) inline_entry;
+  UNPROTECT(1);
   return out;
 }
 
@@ -1361,14 +1363,14 @@ SEXP mizu_pool_help_once_call(SEXP xp) {
   return Rf_ScalarLogical(got);
 }
 
-/* The worker's map-context cache env (prot[2]), created lazily; the idle
-   sweep clears it through the binding's sweep hook. */
+/* The worker's map-context cache env, created lazily; the idle sweep clears
+   it through the binding's sweep hook. */
 SEXP mizu_pool_map_cache(SEXP xp) {
   mizu_r_handle *h = pool_get_worker(xp);
-  SEXP cache = VECTOR_ELT(h->prot, 2);
+  SEXP cache = VECTOR_ELT(h->prot, MIZU_POOL_PROT_MAP);
   if (TYPEOF(cache) != ENVSXP) {
     cache = R_NewEnv(R_EmptyEnv, 0, 0);
-    SET_VECTOR_ELT(h->prot, 2, cache);
+    SET_VECTOR_ELT(h->prot, MIZU_POOL_PROT_MAP, cache);
   }
   return cache;
 }
@@ -1381,5 +1383,10 @@ SEXP mizu_pool_map_track(SEXP xp, SEXP map) {
 /* Test / debug surface: c(free-list entries, lent-ledger entries). */
 SEXP mizu_pool_zc_info(SEXP xp) {
   mizu_pool *p = pool_core(xp);
-  return mizu_zc_fl_info((mizu_handle *) p);
+  mizu_pool_dump d = { .size = sizeof(mizu_pool_dump) };
+  if (mizu_pool_dump_get(p, &d) != MIZU_OK) mizu_r_raise_tls();
+  SEXP out = Rf_allocVector(INTSXP, 2);
+  INTEGER(out)[0] = (int) d.fl_entries;
+  INTEGER(out)[1] = (int) d.ledger_entries;
+  return out;
 }

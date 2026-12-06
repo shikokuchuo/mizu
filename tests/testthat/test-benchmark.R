@@ -291,7 +291,7 @@ test_that("event-driven bursts report the FIFO-depth and per-wake scan regimes",
 })
 
 test_that("mizu_map reports against serial lapply and per-task dispatch", {
-  skip_on_cran() # host + 2 workers exceeds 2 cores
+  skip_if_cores_below(3L)
   skip_if_no_child_mizu()
   p <- mizu_pool(2L)
 
@@ -401,7 +401,7 @@ test_that("pool task returning a large vector reports the memcpy-bound regime", 
 })
 
 test_that("template mizu_map at large n reports the staging/gather memcpy regime", {
-  skip_on_cran() # host + 2 workers exceeds 2 cores
+  skip_if_cores_below(3L)
   skip_if_no_child_mizu()
   p <- mizu_pool(2L)
 

@@ -50,11 +50,11 @@ test_that("stage lays out morsel geometry and a zeroed state section", {
 test_that("pinned-k issue walks the cursor with a final partial grant", {
   h <- stage_h(10, 1)
   b <- nxt(h, k = 3)
-  expect_identical(b[1:4], c(0, 3, 1, 3))
+  expect_identical(b, c(0, 3, 1, 3, 0))
   b <- nxt(h, k = 4)
-  expect_identical(b[1:4], c(3, 4, 4, 7))
+  expect_identical(b, c(3, 4, 4, 7, 0))
   b <- nxt(h, k = 64) # clamps to the end
-  expect_identical(b[1:4], c(7, 3, 8, 10))
+  expect_identical(b, c(7, 3, 8, 10, 0))
   expect_null(nxt(h)) # exhausted
   expect_identical(minfo(h)[["cursor"]], 10) # clamped past the overshoot
 })

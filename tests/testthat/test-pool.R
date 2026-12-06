@@ -649,7 +649,6 @@ test_that("verbs reject an NA timeout instead of waiting forever (R-08)", {
 })
 
 test_that("a forked child's GC does not destroy the parent's pool (R-14)", {
-  skip_on_os("windows") # no fork
   skip_if_no_fork() # Positron/RStudio sessions block mcfork
   p <- pool_pair()
   env <- environment()
@@ -949,6 +948,13 @@ test_that("retiring a departed worker errors", {
 })
 
 test_that("the map capacity probe requires a live pool and a submitter slot", {
+  p <- pool_pair(workers = 2L)
+  caps <- .Call(mizu:::mizu_pool_map_caps, p[["ctrl"]])
+  expect_named(caps, c("live", "free_rs", "ring", "inline_entry"))
+  expect_identical(caps[["live"]], 2L)
+  .Call(mizu:::mizu_pool_leave, p[["wks"]][[2L]])
+  expect_identical(.Call(mizu:::mizu_pool_map_caps, p[["ctrl"]])[["live"]], 1L)
+  pool_end(p)
   p <- pool_pair(max_submitters = 1L)
   expect_error(
     .Call(mizu:::mizu_pool_map_caps, p[["wk"]]),
