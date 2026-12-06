@@ -6,23 +6,6 @@ skip_if_no_promises <- function() {
 
 burst_capacity <- function(n) as.integer(2^ceiling(log2(n)))
 
-wait_timer_due <- function(timeout = 10) {
-  wait_until(
-    {
-      secs <- later::next_op_secs()
-      is.finite(secs) && secs <= 0
-    },
-    timeout = timeout
-  )
-}
-
-wait_notify_sends <- function(ch, n = 1, timeout = 10) {
-  wait_until(
-    .Call(mizu:::mizu_channel_stat, ch)[["notify_sends"]] >= n,
-    timeout = timeout
-  )
-}
-
 # Drive the loop until cond() holds or the deadline passes; returns the
 # final cond() value so a timeout reads as FALSE/NULL, not an error.
 pump_until <- function(cond, timeout = 10) {
