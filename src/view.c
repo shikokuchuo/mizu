@@ -1844,27 +1844,27 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
       if (tag == MIZU_VIEW_TAG_REF) {
         int64_t rlength = 0, rattrs = 0;
         int rna_free = 0;
-        int64_t claim = 0;
+        int64_t claim = MIZU_VALID_ABSENT;
         SEXP ref_elt = VECTOR_ELT(x, i);
         SEXP id = PROTECT(mizu_view_shm_name(ref_elt));
         if (id != R_NilValue &&
             mizu_view_ref_descriptor(ref_elt, id, &rlength, &rattrs,
                                      &rna_free) == 0 && rna_free)
-          claim = -1;
+          claim = MIZU_VALID_NA_FREE;
         UNPROTECT(1);
-        tab[2 * i] = 0;
+        tab[2 * i] = MIZU_VALID_ABSENT;
         tab[2 * i + 1] = claim;
-        if (claim != -1) any_remote_unknown = 1;
+        if (claim != MIZU_VALID_NA_FREE) any_remote_unknown = 1;
         continue;
       }
       if (mizu_view_sizeof_elt(tag) == 0) {
-        tab[2 * i] = 0;
-        tab[2 * i + 1] = 0;
+        tab[2 * i] = MIZU_VALID_ABSENT;
+        tab[2 * i + 1] = MIZU_VALID_ABSENT;
         continue;
       }
       if (tag == RAWSXP) {
-        tab[2 * i] = 0;
-        tab[2 * i + 1] = -1;
+        tab[2 * i] = MIZU_VALID_ABSENT;
+        tab[2 * i + 1] = MIZU_VALID_NA_FREE;
         continue;
       }
       size_t off;
@@ -1896,8 +1896,8 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
           Rf_error("mizu: validity geometry overflow");
         }
       } else {
-        tab[2 * i] = 0;
-        tab[2 * i + 1] = -1;
+        tab[2 * i] = MIZU_VALID_ABSENT;
+        tab[2 * i + 1] = MIZU_VALID_NA_FREE;
       }
     }
     if (total_nulls > 0 || any_remote_unknown) {
@@ -1917,7 +1917,7 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
         Rf_error("mizu: validity table geometry overflow");
       }
     } else {
-      mizu_mizh_validity_set(base, 0, -1);
+      mizu_mizh_validity_set(base, MIZU_VALID_ABSENT, MIZU_VALID_NA_FREE);
     }
     free(tab);
   }
@@ -2108,7 +2108,7 @@ static size_t mizh_write(unsigned char *base, size_t capacity, SEXP x,
       if (!mizu_view_size_add(off, bitmap, &total))
         Rf_error("mizu: validity geometry overflow");
     } else {
-      mizu_mizh_validity_set(base, 0, -1);
+      mizu_mizh_validity_set(base, MIZU_VALID_ABSENT, MIZU_VALID_NA_FREE);
     }
   }
   if (total > INT64_MAX)
@@ -2961,7 +2961,7 @@ static void mizu_view_root_descriptor(const unsigned char *base,
     memcpy(attrs, base + MIZU_MIZH_ATTRS_OFF, 8);
     memcpy(&voff, base + MIZU_HDR_VALID_OFF, 8);
     memcpy(&vcount, base + MIZU_HDR_VALID_COUNT, 8);
-    *na_free = voff == 0 && vcount == -1;
+    *na_free = voff == MIZU_VALID_ABSENT && vcount == MIZU_VALID_NA_FREE;
   } else if (magic == MIZU_MAGIC_STR) {
     int32_t attrs32;
     memcpy(&attrs32, base + MIZU_MIZS_ATTRS_OFF, 4);
@@ -3021,7 +3021,8 @@ static void mizu_view_path_descriptor(unsigned char *base, int64_t region_size,
   int32_t tag = ent.sexptype & ~(int32_t) MIZU_MIZL_S4;
   *length = ent.length;
   *attrs = ent.attrs_size;
-  *na_free = ent.valid[0] == 0 && ent.valid[1] == -1 &&
+  *na_free = ent.valid[0] == MIZU_VALID_ABSENT &&
+    ent.valid[1] == MIZU_VALID_NA_FREE &&
     (mizu_type_elt_size(tag) != 0 || tag == MIZU_VIEW_TAG_REF);
 }
 
@@ -3072,9 +3073,9 @@ static SEXP mizu_view_unwrap_remote(unsigned char *base, int64_t region_size,
   int64_t voff, vcount;
   memcpy(&voff, base + MIZU_HDR_VALID_OFF, 8);
   memcpy(&vcount, base + MIZU_HDR_VALID_COUNT, 8);
-  int64_t claim = 0;
-  if (voff == 0) {
-    if (vcount != 0 && vcount != -1)
+  int64_t claim = MIZU_VALID_ABSENT;
+  if (voff == MIZU_VALID_ABSENT) {
+    if (vcount != MIZU_VALID_ABSENT && vcount != MIZU_VALID_NA_FREE)
       Rf_error("mizu: invalid MIZL remote leaf — corrupt or newer region");
     claim = vcount;
   } else {
@@ -3086,12 +3087,13 @@ static SEXP mizu_view_unwrap_remote(unsigned char *base, int64_t region_size,
     int64_t loff, lcount;
     memcpy(&loff, base + voff + 16 * (size_t) index, 8);
     memcpy(&lcount, base + voff + 16 * (size_t) index + 8, 8);
-    if (loff != 0 || (lcount != 0 && lcount != -1))
+    if (loff != MIZU_VALID_ABSENT ||
+        (lcount != MIZU_VALID_ABSENT && lcount != MIZU_VALID_NA_FREE))
       Rf_error("mizu: invalid MIZL remote leaf — corrupt or newer region");
     claim = lcount;
   }
 
-  char id[256];
+  char id[MIZU_VIEW_REF_SPAN_MAX + 1];
   memcpy(id, base + data_offset, (size_t) data_size);
   id[data_size] = '\0';
 

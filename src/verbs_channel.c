@@ -250,8 +250,8 @@ SEXP mizu_channel_ready_wait_call(SEXP xp, SEXP timeout) {
        language byte and capability mask ride the handle for the stage
        hook's foreign dispatch */
     uint64_t ident = mizu_channel_peer_ident(c);
-    h->peer_lang = (uint32_t) (ident & 0xff);
-    h->peer_caps = (uint32_t) (ident >> 32);
+    h->peer_lang = MIZU_IDENT_LANG(ident);
+    h->peer_caps = MIZU_IDENT_CAPS(ident);
   }
   return Rf_ScalarLogical(st == MIZU_OK);
 }
@@ -285,8 +285,8 @@ SEXP mizu_channel_attach_call(SEXP suffix_sexp, SEXP ident_sexp) {
   h->self_pid = mizu_self_pid();
   /* the peer learns the host's reader at attach */
   uint64_t peer = mizu_channel_peer_ident(c);
-  h->peer_lang = (uint32_t) (peer & 0xff);
-  h->peer_caps = (uint32_t) (peer >> 32);
+  h->peer_lang = MIZU_IDENT_LANG(peer);
+  h->peer_caps = MIZU_IDENT_CAPS(peer);
 
   SEXP xp = PROTECT(chan_wrap(h));
 

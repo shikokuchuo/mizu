@@ -1346,9 +1346,9 @@ SEXP mizu_map_claim_state(SEXP xp, SEXP r_sexp) {
   const char *names[] = {"state", "generation", ""};
   SEXP out = PROTECT(Rf_mkNamed(VECSXP, names));
   SET_VECTOR_ELT(out, 0, Rf_mkString(
-    (w & 3u) == MIZU_MORSEL_IDLE ? "idle" :
-    (w & 3u) == MIZU_MORSEL_RUNNING ? "running" : "abandoned"));
-  SET_VECTOR_ELT(out, 1, Rf_ScalarReal((double) (w >> 2)));
+    MIZU_MORSEL_STATE(w) == MIZU_MORSEL_IDLE ? "idle" :
+    MIZU_MORSEL_STATE(w) == MIZU_MORSEL_RUNNING ? "running" : "abandoned"));
+  SET_VECTOR_ELT(out, 1, Rf_ScalarReal((double) MIZU_MORSEL_GEN(w)));
   UNPROTECT(1);
   return out;
 }

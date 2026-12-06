@@ -26,6 +26,19 @@ test_that("the golden corpus drives the R writer and builder", {
       expect_identical(ix_write(x), unname(corpus[[id]]), info = id)
     } else if (kind == "task") {
       x <- ix_parse(value)
+      if (x$kind == 2L) {
+        runner <- ix_raw_to_hex(.Call(
+          mizu:::mizu_interop_runner_call,
+          x$code,
+          as.double(x$positional %/% 2^32),
+          as.double(x$positional %% 2^32),
+          x$named,
+          x$target,
+          x$ident
+        ))
+        expect_identical(runner, unname(corpus[[id]]), info = id)
+        next
+      }
       expect_identical(ix_read_task(corpus[[id]]), x, info = id)
       expect_identical(ix_write_task(x), unname(corpus[[id]]), info = id)
     } else if (kind == "read-err") {

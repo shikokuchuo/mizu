@@ -194,7 +194,7 @@ SEXP mizu_r_pool_collect_cond(mizu_r_handle *h, mizu_pool *p) {
 
 // Create (controller) ---------------------------------------------------------------
 
-_Static_assert(MIZU_R_POOL_SLOT_MIN - sizeof(mizu_rs_hdr) >= MIZU_NAME_MAX,
+_Static_assert(MIZU_POOL_SLOT_MIN - sizeof(mizu_rs_hdr) >= MIZU_NAME_MAX,
                "the smallest result-slot budget holds a region name");
 
 SEXP mizu_pool_create_call(SEXP maxw_sexp, SEXP maxs_sexp, SEXP inj_sexp,
@@ -207,17 +207,18 @@ SEXP mizu_pool_create_call(SEXP maxw_sexp, SEXP maxs_sexp, SEXP inj_sexp,
   uint64_t slot = (uint64_t) mizu_r_size_arg(slot_sexp, "slot_size");
   if (maxw < 1 || maxw > MIZU_MAX_WORKERS)
     Rf_error("mizu: max_workers must be between 1 and %d", MIZU_MAX_WORKERS);
-  if (maxs < 1 || maxs > 64)
-    Rf_error("mizu: max_submitters must be between 1 and 64");
+  if (maxs < 1 || maxs > MIZU_MAX_SUBMITTERS)
+    Rf_error("mizu: max_submitters must be between 1 and %d",
+             MIZU_MAX_SUBMITTERS);
   if (!mizu_r_pow2(inj_cap) || inj_cap < 2 || inj_cap > (1u << 24))
     Rf_error("mizu: injection_cap must be a power of two between 2 and 2^24");
   if (!mizu_r_pow2(deque_cap) || deque_cap < 2 || deque_cap > (1u << 24))
     Rf_error("mizu: per_worker_cap must be a power of two between 2 and 2^24");
   /* floor 128: a result slot's inline budget (slot - 40) must hold a
      region name (up to 27 bytes on Windows) for an SHM_RAW spill */
-  if (!mizu_r_pow2(slot) || slot < MIZU_R_POOL_SLOT_MIN || slot > (1u << 20))
+  if (!mizu_r_pow2(slot) || slot < MIZU_POOL_SLOT_MIN || slot > (1u << 20))
     Rf_error("mizu: slot_size must be a power of two between 128 and 2^20");
-  if (rslots < maxs || rslots > (1u << 24))
+  if (rslots < maxs || rslots > MIZU_RS_SLOTS_MAX)
     Rf_error("mizu: result_slots must be between max_submitters and 2^24");
   rslots = (rslots + maxs - 1) / maxs * maxs;   /* per-submitter partition */
 
@@ -456,7 +457,7 @@ static SEXP pool_deadline_arg(SEXP deadline) {
    residual window is accepted. */
 static void pool_check_native(mizu_r_handle *h) {
   const uint64_t word = pool_word(h);
-  if (word != 0 && (word & 0xff) != MIZU_LANG_R)
+  if (mizu_ident_foreign(word))
     Rf_error("mizu: this pool's workers are not R — submit a mizu_call() "
              "spec with mizu_submit_call() instead");
 }
@@ -542,6 +543,7 @@ static SEXP mizu_spec_submit_do(void *data) {
 static void mizu_spec_submit_clean(void *data) {
   mizu_spec_submit *c = (mizu_spec_submit *) data;
   c->h->spec = NULL;
+  c->h->spec_kind = 0;
   c->h->spec_ident = 0;
 }
 
@@ -551,7 +553,7 @@ SEXP mizu_pool_submit_spec(SEXP xp, SEXP spec, SEXP timeout,
   const uint64_t word = pool_word(h);
   if (word == 0)
     Rf_error("mizu: no worker has joined this pool");
-  const uint32_t target = (uint32_t) (word & 0xff);
+  const uint32_t target = MIZU_IDENT_LANG(word);
   if (TYPEOF(spec) != VECSXP || XLENGTH(spec) != 4 ||
       TYPEOF(VECTOR_ELT(spec, 0)) != STRSXP ||
       XLENGTH(VECTOR_ELT(spec, 0)) != 1 ||
@@ -562,7 +564,7 @@ SEXP mizu_pool_submit_spec(SEXP xp, SEXP spec, SEXP timeout,
     Rf_error("mizu: 'spec' must be a mizu_call() specification");
   SEXP code = VECTOR_ELT(spec, 0);
   const int kind = INTEGER(VECTOR_ELT(spec, 1))[0];
-  if (kind == 0 &&
+  if (kind == MIZU_IX_TASK_NAME &&
       !pool_name_qualified(CHAR(STRING_ELT(code, 0)), target))
     Rf_error("mizu: a name-kind task needs a qualified name ('pkg::fn' "
              "for R workers, 'mod.fn' for Python workers): '%s'",
@@ -570,6 +572,7 @@ SEXP mizu_pool_submit_spec(SEXP xp, SEXP spec, SEXP timeout,
   uint64_t ident = mizu_r_ident_override(ident_sexp, MIZU_R_IDENT);
   mizu_spec_submit c = { h, xp, timeout, 0, 0, R_NilValue };
   h->spec = spec;
+  h->spec_kind = 0;
   h->spec_ident = ident;
   R_ExecWithCleanup(mizu_spec_submit_do, &c, mizu_spec_submit_clean, &c);
   return c.out;
@@ -581,8 +584,8 @@ SEXP mizu_pool_ident_call(SEXP xp) {
   const uint64_t word = pool_word(pool_get(xp));
   if (word == 0) return R_NilValue;
   SEXP out = PROTECT(Rf_allocVector(INTSXP, 2));
-  INTEGER(out)[0] = (int) (word & 0xff);
-  INTEGER(out)[1] = (int) (uint32_t) (word >> 32);
+  INTEGER(out)[0] = MIZU_IDENT_LANG(word);
+  INTEGER(out)[1] = (int) MIZU_IDENT_CAPS(word);
   UNPROTECT(1);
   return out;
 }
@@ -596,21 +599,29 @@ SEXP mizu_pool_submit_try(SEXP xp, SEXP payload, SEXP deadline,
   return out;
 }
 
-/* The spec map's runner submit: the runner spec — (region name,
-   packed ordinal+generation, seed pair | NULL) — rides the spec seam (the
-   stage hook frames the kind-2 task stream off it), flagged
-   MIZU_ENTRY_RUNNER so a doorbell help beat re-homes it instead of
-   executing a join ticket nested. */
-SEXP mizu_pool_submit_map_runner(SEXP xp, SEXP spec, SEXP deadline) {
+/* The spec map's runner submit: the C-built runner spec — (region name,
+   ordinal, generation, seed pair | NULL) — rides the spec seam, flagged
+   MIZU_ENTRY_RUNNER so a doorbell help beat re-homes it instead of executing
+   a join ticket nested. */
+SEXP mizu_pool_submit_map_runner(SEXP xp, SEXP name, SEXP ordinal,
+                                 SEXP generation, SEXP seed, SEXP deadline) {
   mizu_r_handle *h = pool_get(xp);
   if (pool_word(h) == 0)
     Rf_error("mizu: no worker has joined this pool");
+  SEXP seed2 = PROTECT(
+    mizu_r_runner_validate(name, ordinal, generation, seed, NULL, NULL));
+  SEXP spec = PROTECT(Rf_allocVector(VECSXP, 4));
+  SET_VECTOR_ELT(spec, 0, name);
+  SET_VECTOR_ELT(spec, 1, ordinal);
+  SET_VECTOR_ELT(spec, 2, generation);
+  SET_VECTOR_ELT(spec, 3, seed2);
   mizu_spec_submit c = { h, xp, PROTECT(pool_deadline_arg(deadline)),
                          MIZU_ENTRY_RUNNER, 1, R_NilValue };
   h->spec = spec;
+  h->spec_kind = MIZU_IX_TASK_RUNNER;
   h->spec_ident = MIZU_R_IDENT;
   R_ExecWithCleanup(mizu_spec_submit_do, &c, mizu_spec_submit_clean, &c);
-  UNPROTECT(1);
+  UNPROTECT(3);
   return c.out;
 }
 
@@ -1209,9 +1220,8 @@ SEXP mizu_pool_dump_call(SEXP xp) {
      while no worker has joined) */
   const uint64_t word = mizu_pool_worker_ident(p);
   if (word != 0) {
-    SET_VECTOR_ELT(out, 7, Rf_ScalarInteger((int) (word & 0xff)));
-    SET_VECTOR_ELT(out, 8,
-                   Rf_ScalarInteger((int) (uint32_t) (word >> 32)));
+    SET_VECTOR_ELT(out, 7, Rf_ScalarInteger(MIZU_IDENT_LANG(word)));
+    SET_VECTOR_ELT(out, 8, Rf_ScalarInteger((int) MIZU_IDENT_CAPS(word)));
   }
 
   /* the spill free list and lent ledger, mapping cache, and collect park

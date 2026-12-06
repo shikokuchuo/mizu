@@ -1408,11 +1408,10 @@ map_stream_refill <- function(pool, st, deadline) {
       .Call(
         mizu_pool_submit_map_runner,
         pool,
-        list(
-          sr[[1L]],
-          0,
-          if (is.null(sp)) NULL else c(sp[[1L]], sp[[2L]] + lo - 1)
-        ),
+        sr[[1L]],
+        0,
+        0,
+        if (is.null(sp)) NULL else c(sp[[1L]], sp[[2L]] + lo - 1),
         deadline
       )
     } else {
@@ -1651,17 +1650,16 @@ map_submit <- function(pool, st, deadline = Inf) {
       return(invisible(st))
     }
     h <- if (spec) {
-      # the kind-2 runner task: region name, the ordinal and generation
-      # packed in one i64 (ordinal the high 32 bits), the (seed, offset)
-      # pair when seeded — staged as the 'I' runner stream
+      # the kind-2 runner task: region name, separate ordinal and generation
+      # fields, the (seed, offset) pair when seeded — C packs the i64 bit
+      # pattern for the 'I' runner stream
       .Call(
         mizu_pool_submit_map_runner,
         pool,
-        list(
-          st[["name"]],
-          (k - 1) * 2^32 + st[["gen"]],
-          st[["seed_pair"]]
-        ),
+        st[["name"]],
+        k - 1,
+        st[["gen"]],
+        st[["seed_pair"]],
         deadline
       )
     } else {
@@ -2351,13 +2349,12 @@ map_ctx <- function(pool, name, private_single = FALSE) {
 }
 
 # Worker-side kind-2 runner entry (the cross-language map): the exec hook
-# hands the decoded runner stream's fields here — n the region name, g
-# the ordinal and generation packed in one i64 (the ordinal the high 32
-# bits), sd the (seed, offset) pair when seeded. The runner is always
-# same-language as the worker: unpack and run the native loop, deriving
-# this language's own seed state from the neutral pair.
-map_runner_ix <- function(n, g, sd) {
+# hands the decoded runner stream's fields here — n the region name, ordinal
+# and generation as separate exact numeric scalars, sd the (seed, offset)
+# pair when seeded. The runner is always same-language as the worker: run the
+# native loop, deriving this language's own seed state from the neutral pair.
+map_runner_ix <- function(n, ordinal, generation, sd) {
   s <- if (!is.null(sd)) map_seed_state(sd)
   ctx <- map_ctx(mizu_current_pool(), n, private_single = TRUE)
-  map_runner(n, c(g %/% 2^32, g %% 2^32, if (ctx[["tmpl"]]) 1), s, ctx)
+  map_runner(n, c(ordinal, generation, if (ctx[["tmpl"]]) 1), s, ctx)
 }

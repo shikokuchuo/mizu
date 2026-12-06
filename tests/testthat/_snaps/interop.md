@@ -215,58 +215,122 @@
 # the runner stream writes and rejects as a plain task
 
     Code
-      .Call(mizu:::mizu_interop_runner_call, "nm", 1, 5, 2L, 1)
+      runner("nm", 0, 1, 5)
     Condition
-      Error:
+      Error in `runner()`:
       ! mizu: expected NULL or a numeric (seed, offset) pair
 
 ---
 
     Code
-      .Call(mizu:::mizu_interop_runner_call, "nm", 1, c(1, NA), 2L, 1)
+      runner("nm", 0, 1, c(1, NA))
     Condition
-      Error:
+      Error in `runner()`:
       ! mizu: expected integral (seed, offset) elements within int64 range
 
 ---
 
     Code
-      .Call(mizu:::mizu_interop_runner_call, "nm", 1, c(1.5, 0), 2L, 1)
+      runner("nm", 0, 1, c(1.5, 0))
     Condition
-      Error:
+      Error in `runner()`:
       ! mizu: expected integral (seed, offset) elements within int64 range
 
 ---
 
     Code
-      .Call(mizu:::mizu_interop_runner_call, "nm", 1, c(2^63, 0), 2L, 1)
+      runner("nm", 0, 1, c(2^63, 0))
     Condition
-      Error:
+      Error in `runner()`:
       ! mizu: expected integral (seed, offset) elements within int64 range
 
 ---
 
     Code
-      .Call(mizu:::mizu_interop_runner_call, 42, 1, NULL, 2L, 1)
+      runner(42, 0, 1)
     Condition
-      Error:
+      Error in `runner()`:
       ! mizu: expected a length-1 non-NA region name
 
 ---
 
     Code
-      .Call(mizu:::mizu_interop_runner_call, "nm", 1:2, NULL, 2L, 1)
+      runner("nm", -1, 1)
     Condition
-      Error:
-      ! mizu: expected a length-1 numeric generation field
+      Error in `runner()`:
+      ! mizu: expected a finite whole-number ordinal in 0..2^32-1
 
 ---
 
     Code
-      .Call(mizu:::mizu_interop_runner_call, "nm", NA_real_, NULL, 2L, 1)
+      runner("nm", 2^32, 1)
     Condition
-      Error:
-      ! mizu: expected a non-negative integer generation field below 2^63
+      Error in `runner()`:
+      ! mizu: expected a finite whole-number ordinal in 0..2^32-1
+
+---
+
+    Code
+      runner("nm", 1.5, 1)
+    Condition
+      Error in `runner()`:
+      ! mizu: expected a finite whole-number ordinal in 0..2^32-1
+
+---
+
+    Code
+      runner("nm", NA_real_, 1)
+    Condition
+      Error in `runner()`:
+      ! mizu: expected a finite whole-number ordinal in 0..2^32-1
+
+---
+
+    Code
+      runner("nm", 1:2, 1)
+    Condition
+      Error in `runner()`:
+      ! mizu: expected a length-1 numeric ordinal
+
+---
+
+    Code
+      runner("nm", 0, -1)
+    Condition
+      Error in `runner()`:
+      ! mizu: expected a finite whole-number generation in 0..2^32-1
+
+---
+
+    Code
+      runner("nm", 0, 2^32)
+    Condition
+      Error in `runner()`:
+      ! mizu: expected a finite whole-number generation in 0..2^32-1
+
+---
+
+    Code
+      runner("nm", 0, 1.5)
+    Condition
+      Error in `runner()`:
+      ! mizu: expected a finite whole-number generation in 0..2^32-1
+
+---
+
+    Code
+      runner("nm", 0, NA_real_)
+    Condition
+      Error in `runner()`:
+      ! mizu: expected a finite whole-number generation in 0..2^32-1
+
+---
+
+    Code
+      runner("nm", 0, 1:2)
+    Condition
+      Error in `runner()`:
+      ! mizu: expected a length-1 numeric generation
 
 # a malformed foreign factor declines
 

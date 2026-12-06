@@ -1355,7 +1355,7 @@ test_that("a nested stale single-morsel runner resolves its context once", {
     3L,
     mizu_call(
       .source = paste(
-        "out <- mizu:::map_runner_ix(readLines(marker), 1, NULL)",
+        "out <- mizu:::map_runner_ix(readLines(marker), 0, 1, NULL)",
         "list(length(out[[1L]]), x * 2L)",
         sep = "\n"
       ),

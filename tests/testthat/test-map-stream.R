@@ -1326,7 +1326,7 @@ test_that("the map descriptor reader validates the 'I' shape", {
   expect_error(.Call(mizu:::mizu_map_desc, h), "two-element list")
   h2 <- desc_stage(c(magic, as.raw(0x0c), u64(2), as.raw(0), as.raw(0)))
   expect_error(.Call(mizu:::mizu_map_desc, h2), "no task tag")
-  runner <- .Call(mizu:::mizu_interop_runner_call, "nm", 1, NULL, 2L, 1)
+  runner <- .Call(mizu:::mizu_interop_runner_call, "nm", 0, 1, NULL, 2L, 1)
   h3 <- desc_stage(c(magic, as.raw(0x0c), u64(2), runner[-c(1, 2)], as.raw(0)))
   expect_error(.Call(mizu:::mizu_map_desc, h3), "not a call spec")
   # trailing bytes after a valid descriptor

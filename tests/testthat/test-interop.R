@@ -1245,43 +1245,154 @@ test_that("malformed task streams reject informatively", {
 })
 
 test_that("the runner stream writes and rejects as a plain task", {
-  w <- .Call(mizu:::mizu_interop_runner_call, "/mizu_1_2", 1, NULL, 2L, 1)
-  expect_identical(w[[1L]], as.raw(0x49)) # 'I' magic
-  expect_identical(w[[3L]], as.raw(0x12)) # the task tag
-  expect_identical(w[[5L]], as.raw(0x02)) # kind 2: a map runner
+  runner <- function(name, ordinal, generation, seed = NULL) {
+    .Call(
+      mizu:::mizu_interop_runner_call,
+      name,
+      ordinal,
+      generation,
+      seed,
+      2L,
+      1
+    )
+  }
+  w <- runner("/mizu_1_2", 0, 1)
+  expect_identical(
+    w,
+    as.raw(c(
+      0x49,
+      0x01,
+      0x12,
+      0x02,
+      0x02,
+      0x00,
+      0x00,
+      0x01,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x04,
+      0x09,
+      0x00,
+      0x00,
+      0x00,
+      0x2f,
+      0x6d,
+      0x69,
+      0x7a,
+      0x75,
+      0x5f,
+      0x31,
+      0x5f,
+      0x32,
+      0x02,
+      0x01,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00
+    ))
+  )
   expect_error(ix_read_task(ix_raw_to_hex(w)), "mizu:")
-  w2 <- .Call(mizu:::mizu_interop_runner_call, "/mizu_1_2", 1, c(7, 3), 2L, 1)
+  expect_identical(
+    runner("nm", 0x200000, 1),
+    as.raw(c(
+      0x49,
+      0x01,
+      0x12,
+      0x02,
+      0x02,
+      0x00,
+      0x00,
+      0x01,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x04,
+      0x02,
+      0x00,
+      0x00,
+      0x00,
+      0x6e,
+      0x6d,
+      0x02,
+      0x01,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x20,
+      0x00,
+      0x00
+    ))
+  )
+  expect_identical(
+    runner("nm", 0x80000001, 0xfffffffe),
+    as.raw(c(
+      0x49,
+      0x01,
+      0x12,
+      0x02,
+      0x02,
+      0x00,
+      0x00,
+      0x01,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x04,
+      0x02,
+      0x00,
+      0x00,
+      0x00,
+      0x6e,
+      0x6d,
+      0x02,
+      0xfe,
+      0xff,
+      0xff,
+      0xff,
+      0x01,
+      0x00,
+      0x00,
+      0x80,
+      0x00
+    ))
+  )
+  w2 <- runner("/mizu_1_2", 0, 1, c(7, 3))
   expect_identical(w2[[1L]], as.raw(0x49))
-  # the hook mirrors the submit veneer's validation (the writer cannot
-  # decline): a short seed read out of bounds before
-  expect_snapshot(
-    .Call(mizu:::mizu_interop_runner_call, "nm", 1, 5, 2L, 1),
-    error = TRUE
-  )
-  expect_snapshot(
-    .Call(mizu:::mizu_interop_runner_call, "nm", 1, c(1, NA), 2L, 1),
-    error = TRUE
-  )
-  expect_snapshot(
-    .Call(mizu:::mizu_interop_runner_call, "nm", 1, c(1.5, 0), 2L, 1),
-    error = TRUE
-  )
-  expect_snapshot(
-    .Call(mizu:::mizu_interop_runner_call, "nm", 1, c(2^63, 0), 2L, 1),
-    error = TRUE
-  )
-  expect_snapshot(
-    .Call(mizu:::mizu_interop_runner_call, 42, 1, NULL, 2L, 1),
-    error = TRUE
-  )
-  expect_snapshot(
-    .Call(mizu:::mizu_interop_runner_call, "nm", 1:2, NULL, 2L, 1),
-    error = TRUE
-  )
-  expect_snapshot(
-    .Call(mizu:::mizu_interop_runner_call, "nm", NA_real_, NULL, 2L, 1),
-    error = TRUE
-  )
+  expect_snapshot(runner("nm", 0, 1, 5), error = TRUE)
+  expect_snapshot(runner("nm", 0, 1, c(1, NA)), error = TRUE)
+  expect_snapshot(runner("nm", 0, 1, c(1.5, 0)), error = TRUE)
+  expect_snapshot(runner("nm", 0, 1, c(2^63, 0)), error = TRUE)
+  expect_snapshot(runner(42, 0, 1), error = TRUE)
+  expect_snapshot(runner("nm", -1, 1), error = TRUE)
+  expect_snapshot(runner("nm", 2^32, 1), error = TRUE)
+  expect_snapshot(runner("nm", 1.5, 1), error = TRUE)
+  expect_snapshot(runner("nm", NA_real_, 1), error = TRUE)
+  expect_snapshot(runner("nm", 1:2, 1), error = TRUE)
+  expect_snapshot(runner("nm", 0, -1), error = TRUE)
+  expect_snapshot(runner("nm", 0, 2^32), error = TRUE)
+  expect_snapshot(runner("nm", 0, 1.5), error = TRUE)
+  expect_snapshot(runner("nm", 0, NA_real_), error = TRUE)
+  expect_snapshot(runner("nm", 0, 1:2), error = TRUE)
 })
 
 test_that("interop writes enforce capacity without touching the tail", {
@@ -1388,13 +1499,14 @@ test_that("injected interop declines never publish and the next verb recovers", 
     before <- hits(mode)
     fault(mode)
     expect_error(
-      .Call(mizu:::mizu_interop_runner_call, "/mizu_1_2", 1, NULL, 2L, 1),
+      .Call(mizu:::mizu_interop_runner_call, "/mizu_1_2", 0, 1, NULL, 2L, 1),
       "runner write failed"
     )
     expect_identical(hits(mode), before + 1L)
     runner <- .Call(
       mizu:::mizu_interop_runner_call,
       "/mizu_1_2",
+      0,
       1,
       NULL,
       2L,

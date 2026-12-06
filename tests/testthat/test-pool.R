@@ -1377,7 +1377,7 @@ test_that("a map runner submit needs a joined worker", {
   ctrl <- .Call(mizu:::mizu_pool_create, 1L, 8L, 64L, 64L, 64L, 512L)
   on.exit(.Call(mizu:::mizu_pool_destroy, ctrl))
   expect_error(
-    .Call(mizu:::mizu_pool_submit_map_runner, ctrl, list(), Inf),
+    .Call(mizu:::mizu_pool_submit_map_runner, ctrl, "x", 0, 0, NULL, Inf),
     "no worker has joined"
   )
 })
@@ -1400,17 +1400,17 @@ test_that("a collected task probes as collected", {
   expect_identical(.Call(mizu:::mizu_pool_task_state, t), "collected")
 })
 
-test_that("a map runner submit validates the spec shape", {
+test_that("a map runner submit validates its fields", {
   p <- pool_pair()
   on.exit(pool_end(p))
   expect_error(
-    .Call(
-      mizu:::mizu_pool_submit_map_runner,
-      p$ctrl,
-      list("x", "g", NULL),
-      Inf
-    ),
-    "malformed map runner spec"
+    .Call(mizu:::mizu_pool_submit_map_runner, p$ctrl, "x", "g", 0, NULL, Inf),
+    "length-1 numeric ordinal"
+  )
+  expect_error(
+    .Call(mizu:::mizu_pool_submit_map_runner, p$ctrl, "x", 0, -1, NULL, Inf),
+    "generation in 0..2^32-1",
+    fixed = TRUE
   )
 })
 

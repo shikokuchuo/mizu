@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="dfa9f947654c506e93f7d6d29ee4d6afbe027905"  # libmizu: Reduce Arrow and keeperless result overhead (#23)
+PIN="3cc32868f773ca064eb9b44cd397961dd7fbdab7"  # libmizu: Add ABI manifest and named wire constants (#24)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

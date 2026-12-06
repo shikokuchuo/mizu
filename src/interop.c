@@ -1694,7 +1694,7 @@ static void ixw_node(mizu_ixw *w, SEXP x) {
        detection suppressed; the optimistic write's tail past the first
        candidate is abandoned (selection follows the walk). */
     if (w->plan != NULL && !w->plan_suppress && !w->plan_nocand &&
-        w->plan->ncand < 16) {
+        w->plan->ncand < MIZU_IX_PLAN_MAX) {
       size_t zc_total;
       if (mizu_zc_eligible_foreign(
             x, w->inline_max, &zc_total, w->caps,
@@ -1736,7 +1736,7 @@ static void ixw_atomic_bare(mizu_ixw *w, SEXP x) {
     case LGLSXP: {
       int v;
       INTEGER_GET_REGION(x, 0, 1, &v);
-      IXW_PUT(w, mizu_ix_put_lgl, v == NA_LOGICAL ? 2 : v);
+      IXW_PUT(w, mizu_ix_put_lgl, v == NA_LOGICAL ? MIZU_IX_LGL_NA : v);
       break;
     }
     case INTSXP: {
@@ -2176,7 +2176,7 @@ size_t mizu_interop_write_map_desc(unsigned char *dst, size_t limit,
    validated. Arithmetic or a short emitter still returns 0. */
 _Static_assert(2 + 13 + 5 + (MIZU_NAME_MAX - 1) + MIZU_IX_TAG8_SIZE +
                MIZU_IX_TAG8_SIZE + 2 * sizeof(int64_t) <=
-               MIZU_R_POOL_SLOT_MIN - sizeof(mizu_entry_hdr),
+               MIZU_POOL_SLOT_MIN - sizeof(mizu_entry_hdr),
                "the largest runner stream fits the smallest entry budget");
 size_t mizu_interop_runner_size(SEXP name, SEXP seed) {
   const size_t len = (size_t) LENGTH(STRING_ELT(name, 0));
@@ -2185,15 +2185,17 @@ size_t mizu_interop_runner_size(SEXP name, SEXP seed) {
 }
 
 size_t mizu_interop_write_runner(unsigned char *dst, size_t limit,
-                                 SEXP name, double gen_field, SEXP seed,
+                                 SEXP name, uint32_t ordinal,
+                                 uint32_t generation, SEXP seed,
                                  uint32_t target, uint64_t ident) {
   mizu_ixw w = { .dst = dst, .limit = limit, .path = "x", .path_len = 1 };
   mizu_interop_stage_arm();
   IXW_PUT0(&w, mizu_ix_put_header);
-  IXW_PUT(&w, mizu_ix_put_task, (int) target, 2, ident);
+  IXW_PUT(&w, mizu_ix_put_task, (int) target, MIZU_IX_TASK_RUNNER, ident);
   SEXP cs = STRING_ELT(name, 0);
   IXW_PUT(&w, mizu_ix_put_str, CHAR(cs), (int32_t) LENGTH(cs));
-  IXW_PUT(&w, mizu_ix_put_int, (int64_t) gen_field);
+  IXW_PUT(&w, mizu_ix_put_int,
+          mizu_ix_runner_gen_pack(ordinal, generation));
   if (seed == R_NilValue) {
     IXW_PUT0(&w, mizu_ix_put_nil);
   } else {
@@ -2288,9 +2290,9 @@ size_t mizu_interop_write_err_scoped(unsigned char *dst,
                                      uint32_t inline_max, SEXP cond) {
   _Static_assert(MIZU_R_CHANNEL_SLOT_MIN - sizeof(mizu_slot_hdr) >=
                  MIZU_IX_ERR_OVERHEAD &&
-                 MIZU_R_POOL_SLOT_MIN - sizeof(mizu_rs_hdr) >=
+                 MIZU_POOL_SLOT_MIN - sizeof(mizu_rs_hdr) >=
                  MIZU_IX_ERR_OVERHEAD &&
-                 MIZU_R_POOL_SLOT_MIN - sizeof(mizu_entry_hdr) >=
+                 MIZU_POOL_SLOT_MIN - sizeof(mizu_entry_hdr) >=
                  MIZU_IX_ERR_OVERHEAD,
                  "every production inline budget fits an error stream");
   const char *type = "", *msg = "", *detail = "";
@@ -2933,7 +2935,7 @@ static SEXP ixr_err(const mizu_ix_item *it) {
   static const char *const fnames[4] =
     { "message", "remote_type", "detail", "index" };
   static const int order[3] = { 1, 0, 2 };   /* wire: type, message, detail */
-  const int has_index = (it->err_flags & 1u) != 0;
+  const int has_index = (it->err_flags & MIZU_IX_ERR_HAS_INDEX) != 0;
   const R_xlen_t n = has_index ? 4 : 3;
   SEXP cond = PROTECT(Rf_allocVector(VECSXP, n));
   SEXP names = PROTECT(Rf_allocVector(STRSXP, n));
@@ -2981,7 +2983,8 @@ static SEXP ixr_value(mizu_ix *cur, int refs, int opaque) {
   case MIZU_IX_NIL:
     return R_NilValue;
   case MIZU_IX_LGL:
-    return Rf_ScalarLogical(it.u64[0] == 2 ? NA_LOGICAL : (int) it.u64[0]);
+    return Rf_ScalarLogical(
+      it.u64[0] == MIZU_IX_LGL_NA ? NA_LOGICAL : (int) it.u64[0]);
   case MIZU_IX_INT: {
     int64_t v;
     memcpy(&v, &it.u64[0], 8);
@@ -3158,7 +3161,7 @@ static SEXP ixt_call(mizu_ix *cur, int kind, SEXP base, int map) {
   if (mizu_ixt_want_code(cur, &code) != MIZU_OK) ixr_stop_tls();
   if (mizu_ixt_want_list(cur, &pos) != MIZU_OK) ixr_stop_tls();
   SEXP out;
-  if (kind == 0) {
+  if (kind == MIZU_IX_TASK_NAME) {
     /* fn stays protected to the end — it is the call's CAR anyway, and
        the LIFO pop order is the one rule rchk reads strictly */
     SEXP fn = PROTECT(ixt_resolve_name(code.ptr, code.len));
@@ -3242,7 +3245,8 @@ SEXP mizu_interop_exec_task(const unsigned char *buf, size_t len, SEXP base,
                             int *kind_out, uint64_t *ident_out) {
   mizu_ix cur;
   mizu_ix_item it;
-  if (mizu_ixt_open(&cur, buf, len, &it, 1) != MIZU_OK) ixr_stop_tls();
+  if (mizu_ixt_open(&cur, buf, len, &it, MIZU_IX_TASK_SOURCE) != MIZU_OK)
+    ixr_stop_tls();
   /* the submitter identity out ahead of every field read, so even a torn
      stream fails the task in the submitter's own format */
   *ident_out = it.u64[0];
@@ -3265,9 +3269,10 @@ SEXP mizu_interop_exec_runner(const unsigned char *buf, size_t len,
                               uint64_t *ident_out) {
   mizu_ix cur;
   mizu_ix_item it, name, gen, seed;
-  if (mizu_ixt_open(&cur, buf, len, &it, 2) != MIZU_OK) ixr_stop_tls();
+  if (mizu_ixt_open(&cur, buf, len, &it, MIZU_IX_TASK_RUNNER) != MIZU_OK)
+    ixr_stop_tls();
   *ident_out = it.u64[0];
-  if (it.task_kind != 2)
+  if (it.task_kind != MIZU_IX_TASK_RUNNER)
     mizu_stop_interop("malformed runner stream: not a runner task");
   ixt_next(&cur, &name);
   if (name.kind != MIZU_IX_STR1 || name.na)
@@ -3278,13 +3283,16 @@ SEXP mizu_interop_exec_runner(const unsigned char *buf, size_t len,
     mizu_stop_interop("malformed runner stream: the generation is not an "
                       "integer");
   ixt_next(&cur, &seed);
-  SEXP out = PROTECT(Rf_allocVector(VECSXP, 3));
-  int64_t gv;
-  memcpy(&gv, &gen.u64[0], 8);
+  SEXP out = PROTECT(Rf_allocVector(VECSXP, 4));
+  int64_t word;
+  memcpy(&word, &gen.u64[0], 8);
+  uint32_t ordinal, generation;
+  mizu_ix_runner_gen_unpack(word, &ordinal, &generation);
   SET_VECTOR_ELT(out, 0, Rf_ScalarString(ixr_charsxp(&name)));
-  SET_VECTOR_ELT(out, 1, Rf_ScalarReal((double) gv));
+  SET_VECTOR_ELT(out, 1, Rf_ScalarReal((double) ordinal));
+  SET_VECTOR_ELT(out, 2, Rf_ScalarReal((double) generation));
   if (seed.kind == MIZU_IX_NIL) {
-    SET_VECTOR_ELT(out, 2, R_NilValue);
+    SET_VECTOR_ELT(out, 3, R_NilValue);
   } else if (seed.kind == MIZU_IX_VEC && seed.type == MIZU_TYPE_INT64 &&
              seed.count == 2) {
     int64_t pair[2];
@@ -3292,7 +3300,7 @@ SEXP mizu_interop_exec_runner(const unsigned char *buf, size_t len,
     SEXP sd = PROTECT(Rf_allocVector(REALSXP, 2));
     REAL(sd)[0] = (double) pair[0];
     REAL(sd)[1] = (double) pair[1];
-    SET_VECTOR_ELT(out, 2, sd);
+    SET_VECTOR_ELT(out, 3, sd);
     UNPROTECT(1);
   } else {
     UNPROTECT(1);
@@ -3324,7 +3332,7 @@ SEXP mizu_interop_read_map_desc(const unsigned char *buf, size_t len,
   ixt_next(&cur, &it);
   if (it.kind != MIZU_IX_TASK)
     mizu_stop_interop("malformed map descriptor: no task tag");
-  if (it.task_kind > 1)
+  if (it.task_kind > MIZU_IX_TASK_SOURCE)
     mizu_stop_interop("malformed map descriptor: kind 0x%02X is not a "
                       "call spec", it.task_kind);
   SEXP task = PROTECT(ixt_call(&cur, (int) it.task_kind, base, 1));
@@ -3516,52 +3524,23 @@ SEXP mizu_interop_map_desc_call(SEXP spec, SEXP x, SEXP target) {
   return bytes;
 }
 
-/* The hook's seed: NULL stays NULL; a numeric (seed, offset) pair coerces
-   to the writer's REALSXP form, its elements validated — the writer reads
-   REAL()[0..1] and casts to int64 without checks (the production spec's
-   veneer already validated), so the test hook validates in its place.
-   Fresh UNPROTECTED. */
-static SEXP ix_runner_seed(SEXP seed) {
-  if (seed == R_NilValue) return seed;
-  if (!Rf_isNumeric(seed) || XLENGTH(seed) != 2)
-    Rf_error("mizu: expected NULL or a numeric (seed, offset) pair");
-  SEXP out = Rf_coerceVector(seed, REALSXP);
-  const double *s = REAL(out);
-  if (!R_FINITE(s[0]) || s[0] != floor(s[0]) ||
-      !R_FINITE(s[1]) || s[1] != floor(s[1]) ||
-      s[0] <= -MIZU_DBL_I64 || s[0] >= MIZU_DBL_I64 ||
-      s[1] <= -MIZU_DBL_I64 || s[1] >= MIZU_DBL_I64)
-    Rf_error("mizu: expected integral (seed, offset) elements within "
-             "int64 range");
-  return out;
-}
-
-/* The runner writer as a stream (the map submit path's staging and the
-   test suite's stream construction). The hook stands in for the submit
-   veneer, so it mirrors the veneer's validation (stage_r.c's spec check):
-   the writer cannot decline. */
-SEXP mizu_interop_runner_call(SEXP name, SEXP gen_field, SEXP seed,
-                              SEXP target, SEXP ident) {
+/* The runner writer as a stream, with the submit veneer's shared argument
+   validation. Ordinal and generation remain separate until the C pack. */
+SEXP mizu_interop_runner_call(SEXP name, SEXP ordinal, SEXP generation,
+                              SEXP seed, SEXP target, SEXP ident) {
   const int t = Rf_asInteger(target);
   if (t < 0 || t > 255) Rf_error("mizu: expected a language byte");
-  if (TYPEOF(name) != STRSXP || XLENGTH(name) != 1 ||
-      STRING_ELT(name, 0) == NA_STRING)
-    Rf_error("mizu: expected a length-1 non-NA region name");
-  if (!Rf_isNumeric(gen_field) || XLENGTH(gen_field) != 1)
-    Rf_error("mizu: expected a length-1 numeric generation field");
-  const double gen = Rf_asReal(gen_field);
-  if (!R_FINITE(gen) || gen != floor(gen) || gen < 0 || gen >= MIZU_DBL_I64)
-    Rf_error("mizu: expected a non-negative integer generation field "
-             "below 2^63");
-  SEXP seed2 = PROTECT(ix_runner_seed(seed));
+  uint32_t ord, gen;
+  SEXP seed2 = PROTECT(
+    mizu_r_runner_validate(name, ordinal, generation, seed, &ord, &gen));
   const uint64_t id = (uint64_t) Rf_asReal(ident);
-  size_t n = mizu_interop_write_runner(NULL, 0, name, gen, seed2,
+  size_t n = mizu_interop_write_runner(NULL, 0, name, ord, gen, seed2,
                                        (uint32_t) t, id);
   if (n == 0 || n == SIZE_MAX)
     mizu_stop_interop("runner write failed");
   SEXP bytes = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) n));
-  size_t wrote = mizu_interop_write_runner(RAW(bytes), n, name, gen, seed2,
-                                           (uint32_t) t, id);
+  size_t wrote = mizu_interop_write_runner(RAW(bytes), n, name, ord, gen,
+                                           seed2, (uint32_t) t, id);
 #ifdef MIZU_TEST_HOOKS
   mizu_test_interop_short_rewrite(&wrote, MIZU_TEST_INTEROP_SHORT_RUNNER);
 #endif
@@ -3580,8 +3559,8 @@ SEXP mizu_interop_read_task_call(SEXP bytes) {
   if (TYPEOF(bytes) != RAWSXP) Rf_error("mizu: expected a raw vector");
   mizu_ix cur;
   mizu_ix_item it, code, pos, named;
-  if (mizu_ixt_open(&cur, RAW(bytes), (size_t) XLENGTH(bytes), &it, 1) !=
-      MIZU_OK)
+  if (mizu_ixt_open(&cur, RAW(bytes), (size_t) XLENGTH(bytes), &it,
+                    MIZU_IX_TASK_SOURCE) != MIZU_OK)
     ixr_stop_tls();
   if (mizu_ixt_want_code(&cur, &code) != MIZU_OK) ixr_stop_tls();
   if (mizu_ixt_want_list(&cur, &pos) != MIZU_OK) ixr_stop_tls();

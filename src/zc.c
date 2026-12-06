@@ -851,8 +851,9 @@ static SEXP mizu_zc_wrap0(mizu_shm *shm, SEXP name_xp, SEXP rel_xp,
     int64_t voff, vcount;
     memcpy(&voff, base + MIZU_HDR_VALID_OFF, 8);
     memcpy(&vcount, base + MIZU_HDR_VALID_COUNT, 8);
-    if (voff == 0) {
-      if (vcount != 0 && vcount != -1) Rf_error("mizu: corrupt payload slot");
+    if (voff == MIZU_VALID_ABSENT) {
+      if (vcount != MIZU_VALID_ABSENT && vcount != MIZU_VALID_NA_FREE)
+        Rf_error("mizu: corrupt payload slot");
     } else if ((voff & 63) != 0 || vcount < 0 || vcount > length ||
                voff > region_size ||
                (uint64_t) ((length + 7) / 8) > (uint64_t) (region_size - voff))
@@ -1098,7 +1099,7 @@ struct mizl_loan_ctx {
 
 static void mizu_zc_mizl_loan(const char *id, int len, void *ctx) {
   struct mizl_loan_ctx *c = (struct mizl_loan_ctx *) ctx;
-  char buf[256];
+  char buf[MIZU_VIEW_REF_SPAN_MAX + 1];
   memcpy(buf, id, (size_t) len);
   buf[len] = '\0';
   char name[MIZU_NAME_MAX];

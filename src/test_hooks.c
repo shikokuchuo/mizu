@@ -376,7 +376,7 @@ static size_t test_interop_emit(int kind, SEXP object, unsigned char *dst,
   case 4:
     if (TYPEOF(object) != VECSXP || XLENGTH(object) != 2)
       Rf_error("mizu test: runner canary expects list(name, seed)");
-    return mizu_interop_write_runner(dst, limit, VECTOR_ELT(object, 0), 1,
+    return mizu_interop_write_runner(dst, limit, VECTOR_ELT(object, 0), 0, 1,
                                      VECTOR_ELT(object, 1), MIZU_LANG_R,
                                      MIZU_R_IDENT);
   default:
