@@ -941,10 +941,10 @@ worker_main <- function(token, slot) {
   repeat {
     e <- tryCatch(.Call(mizu_pool_run, h, 3600), error = identity)
     rc <- .Call(mizu_pool_run_outcome, h, e)
-    if (rc < 0L) {
+    if (rc < run_outcome[["continue"]]) {
       break
     }
-    if (rc > 0L) {
+    if (rc > run_outcome[["continue"]]) {
       cat(
         "mizu worker error: ",
         conditionMessage(e),
@@ -952,7 +952,7 @@ worker_main <- function(token, slot) {
         sep = "",
         file = stderr()
       )
-      status <- 1L
+      status <- run_outcome[["fatal"]]
       break
     }
   }
@@ -960,7 +960,7 @@ worker_main <- function(token, slot) {
   # a retired worker (-2) lingers as a lifetime anchor for its uncollected
   # results: plain bounded sleeps, since no unpark can reach a released
   # slot; shutdown or owner death ends the linger
-  if (rc == -2L) {
+  if (rc == run_outcome[["retired"]]) {
     while (!.Call(mizu_pool_lame_duck, h)) {
       Sys.sleep(1)
     }

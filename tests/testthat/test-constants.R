@@ -135,9 +135,17 @@ test_that("the canonical constants keep their independent literal values", {
     MIZU_NOTIFY_SCAN_N = 64L,
     MIZU_MAP_MORSEL_CAP = 256L,
     MIZU_MAP_MORSELS_PER_RUNNER = 256L,
+    MIZU_RUN_RETIRED = -2L,
+    MIZU_RUN_SHUTDOWN = -1L,
+    MIZU_RUN_CONTINUE = 0L,
+    MIZU_RUN_FATAL = 1L,
+    MIZU_WORKER_STATE_N = 5L,
+    MIZU_SUBMITTER_STATE_N = 3L,
+    MIZU_SLOT_STATE_N = 8L,
+    MIZU_PARK_STATE_N = 4L,
     MIZU_R_GC_BYTES = 8388608L
   )
-  expect_identical(.Call("mizu_constants", PACKAGE = "mizu"), expected)
+  expect_identical(.Call(mizu:::mizu_constants), expected)
   expect_identical(mizu_consts, expected)
   expect_identical(names(expected[["MIZU_R_IDENT"]]), NULL)
 })
@@ -156,6 +164,10 @@ test_that("production policy scalars are cached at namespace initialization", {
   expect_identical(mizu:::map_stream_window_per_worker, 2L)
   expect_identical(mizu:::lang_r, 2L)
   expect_identical(mizu:::entry_runner, 1L)
+  expect_identical(
+    mizu:::run_outcome,
+    c(retired = -2L, shutdown = -1L, continue = 0L, fatal = 1L)
+  )
 })
 
 test_that("standalone policy parity and production morsel geometry agree", {

@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="751b32ed6b31d5c5077ddd7f7be444ebc20f4b73"  # libmizu: Add shared fixtures and inline Arrow root metadata (#25)
+PIN="be8cf829476ebc22dc6a974eb8fe25d9f64b0555"  # libmizu: Harden invariants and optimize Arrow copies (#26)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

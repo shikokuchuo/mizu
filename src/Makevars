@@ -21,7 +21,7 @@ OBJECTS = arrow.o bounded.o codec.o condition.o entity.o init.o interop.o livene
           vendor/libmizu/err.o vendor/libmizu/err_tls.o \
           vendor/libmizu/liveness.o \
           vendor/libmizu/parker.o vendor/libmizu/pool.o vendor/libmizu/preamble.o \
-          vendor/libmizu/rng_jump.o vendor/libmizu/shm.o vendor/libmizu/shm_rw.o \
+          vendor/libmizu/shm.o vendor/libmizu/shm_rw.o \
           vendor/libmizu/spill.o vendor/libmizu/tune.o vendor/libmizu/wait_linux.o \
           vendor/libmizu/wait_macos.o vendor/libmizu/wait_win32.o \
           $(MIZU_HOOKS_$(MIZU_TEST_HOOKS)_OBJECTS)

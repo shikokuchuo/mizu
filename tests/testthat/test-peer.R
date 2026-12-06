@@ -84,7 +84,7 @@ test_that("peer death surfaces as a sticky mizu_peer_gone after draining", {
   }))
   nm <- .Call(mizu:::mizu_channel_stat, ch)[["name"]]
   expect_identical(mizu_recv(ch, 30), "before death")
-  tools::pskill(.Call(mizu:::mizu_channel_stat, ch)[["peer_pid"]])
+  kill_hard(.Call(mizu:::mizu_channel_stat, ch)[["peer_pid"]])
 
   # empty ring + confirmed death: the listener wakes the park, the flock
   # probe delivers the verdict

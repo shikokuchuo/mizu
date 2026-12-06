@@ -4,6 +4,41 @@ skip_if_no_test_hooks <- function() {
 
 test_constants <- mizu:::mizu_consts
 
+# The release cascade runs one generation per pass.
+gc_cascade <- function() {
+  gc()
+  gc()
+  gc()
+  invisible()
+}
+
+skip_if_cores_below <- function(n) {
+  limited <- tolower(Sys.getenv("_R_CHECK_LIMIT_CORES_", "FALSE")) %in%
+    c("1", "true", "yes")
+  cores <- if (limited) 2L else parallel::detectCores()
+  testthat::skip_if(
+    is.na(cores) || cores < n,
+    sprintf("fewer than %d available cores", n)
+  )
+}
+
+skip_on_cran_procs <- function(n) {
+  if (n > 2L) {
+    testthat::skip_on_cran()
+  }
+}
+
+# The churn signal is Linux-only (spill_fl_pop).
+skip_if_no_churn <- function() {
+  skip_on_os(c("mac", "windows"))
+}
+
+# mori's vendored view layer may lag this layout.
+skip_if_no_mori <- function() {
+  skip_on_cran()
+  skip_if_not_installed("mori")
+}
+
 caps <- function(...) {
   requested <- c(...)
   if (is.null(requested)) {
@@ -56,6 +91,19 @@ refheld <- function(x) {
     bitwAnd(rc[[2L]], test_constants[["MIZU_ZC_FLAG_REFHELD"]]) != 0L
 }
 
+collect30 <- function(pool, st) {
+  mizu:::map_collect(st, deadline = mizu:::mono_time() + 30)
+}
+
+run_map <- function(p, x, f, dots = list(), ..., steps = 256L) {
+  st <- mizu:::map_stage(p[["ctrl"]], x, f, dots, ...)
+  mizu:::map_submit(p[["ctrl"]], st)
+  for (i in seq_len(steps)) {
+    if (pool_step(p) != 1L) break
+  }
+  collect30(p[["ctrl"]], st)
+}
+
 # Forward-slashed tempfile safe to embed in child code via deparse()
 tfile <- function() gsub("\\\\", "/", tempfile())
 
@@ -75,8 +123,17 @@ wait_for_file <- function(path, timeout = 10) {
 # value anyway — any non-NA signal is TerminateProcess — so SIGTERM gives
 # SIGKILL semantics on Windows.
 kill_hard <- function(pid) {
+  valid <- is.numeric(pid) &&
+    length(pid) > 0L &&
+    all(is.finite(pid)) &&
+    all(pid > 0) &&
+    all(pid == floor(pid)) &&
+    all(pid <= .Machine[["integer.max"]])
+  if (!valid) {
+    stop("pid must contain only positive integer process IDs", call. = FALSE)
+  }
   tools::pskill(
-    pid,
+    as.integer(pid),
     if (is.na(tools::SIGKILL)) {
       tools::SIGTERM
     } else {
@@ -154,6 +211,43 @@ wait_until <- function(expr, timeout = 10) {
     }
     Sys.sleep(0.05)
   }
+}
+
+pool_wait_parked <- function(p, n) {
+  if (!wait_until(mizu_pool_info(p)[["parked"]] == n)) {
+    stop("pool workers did not reach the parked state", call. = FALSE)
+  }
+  invisible(p)
+}
+
+parked_pool <- function(n_workers, ...) {
+  p <- mizu_pool(n_workers = n_workers, ...)
+  pool_wait_parked(p, n_workers)
+  p
+}
+
+pool_stats_parked <- function(p, n) {
+  pool_wait_parked(p, n)
+  mizu_pool_stats(p)
+}
+
+rdv_checkin <- function(rdv, n = 2L, bound = 10) {
+  substitute(
+    {
+      file.create(file.path(RDV, Sys.getpid()))
+      t0 <- Sys.time()
+      while (
+        length(list.files(RDV)) < N &&
+          difftime(Sys.time(), t0, units = "secs") < BOUND
+      ) {
+        Sys.sleep(0.05)
+      }
+      if (length(list.files(RDV)) < N) {
+        file.create(file.path(RDV, "gave-up"))
+      }
+    },
+    list(RDV = rdv, N = n, BOUND = bound)
+  )
 }
 
 # A corruption-loop closure over a mapped region: corrupt(off, bytes, msg)
@@ -295,6 +389,7 @@ on_valgrind <- function() {
 
 skip_if_no_fork <- function() {
   testthat::skip_on_cran()
+  testthat::skip_on_os("windows")
   testthat::skip_if(
     on_valgrind(),
     "forked children report inherited thread TLS as lost under valgrind"
@@ -337,6 +432,10 @@ cstack_trigger_depth <- local({
     val
   }
 })
+
+catch_cstack <- function(expr) {
+  tryCatch(expr, error = identity)
+}
 
 # A read failure the C read guard catches (src/stage_r.c) is first raised
 # under R_ToplevelExec, and R prints the error to stderr at that toplevel
@@ -394,6 +493,35 @@ foreign_pair <- function(caps = 0L, ...) {
 # c(refcount, flags) of the region behind a view; integer(0) otherwise.
 rc_of <- function(x) .Call(mizu:::mizu_zc_refcount, x)
 
+expect_view_identical <- function(
+  x,
+  want,
+  view = x,
+  rc = NULL,
+  min_rc = NULL,
+  held = NULL,
+  ...
+) {
+  expect_true(.Call(mizu:::mizu_zc_view_check, view))
+  counts <- rc_of(view)
+  refheld_now <- refheld(view)
+  if (!is.null(rc)) {
+    actual <- if (length(rc) == 1L) counts[[1L]] else counts
+    expect_identical(actual, rc)
+  }
+  if (!is.null(min_rc)) {
+    expect_gte(counts[[1L]], min_rc)
+  }
+  if (!is.null(held)) {
+    expect_identical(refheld_now, held)
+  }
+  expect_identical(x, want, ...)
+}
+
+expect_view_value <- function(view, want, ...) {
+  expect_view_identical(view, want, ...)
+}
+
 # Snapshot transform for print-output tests: scrub volatile region names —
 # "/mizu_<pid>_<counter>" on POSIX, "Local\mizu_<pid>_<counter>" on Windows —
 # so snapshots stay byte-stable across runs and platforms.
@@ -423,6 +551,21 @@ channel_end <- function(p) {
   .Call(mizu:::mizu_channel_close_signal, p[["peer"]])
   .Call(mizu:::mizu_channel_close, p[["host"]], 5)
   .Call(mizu:::mizu_channel_close, p[["peer"]], 5)
+}
+
+spawn_unparker <- function(xp, entity = 0L) {
+  .Call(mizu:::mizu_park_call, xp, entity, 0L, TRUE)
+  nm <- .Call(mizu:::mizu_region_name, xp)
+  mizu:::mizu_spawn(sprintf(
+    '
+    library(mizu)
+    rw <- .Call(mizu:::mizu_region_open, %s, TRUE)
+    Sys.sleep(0.3)
+    .Call(mizu:::mizu_unpark_call, rw, %dL, FALSE)
+  ',
+    deparse(nm),
+    entity
+  ))
 }
 
 # In-process pool pair: controller plus one or more worker handles joined
@@ -469,6 +612,10 @@ pool_step <- function(p, timeout = 0, wk = p[["wk"]]) {
     stop(e)
   }
   1L
+}
+
+pool_idle_sweep <- function(p) {
+  expect_identical(pool_step(p), 0L)
 }
 
 # Test-only: move up to n queued injection entries onto the worker's own

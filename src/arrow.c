@@ -322,16 +322,15 @@ SEXP mizu_arrow_value(SEXP xp) {
 
 /* The open: the core borrows the schema, the batch structs, and the
    pointer array — all owned by the held struct, outliving the handle.
-   0 opened, -1 the core's decline, -2 the allocation failure — the caller
-   raises. fsize NULL is the lazy open: the string walks and the size pass
-   wait for the caller's mizu_arrow_validate, past its remote overrides. */
-static int arrow_open_into(mizu_arrow_held *hd, uint32_t caps,
-                           size_t *fsize) {
+   fsize NULL is the lazy open: the string walks and the size pass wait for
+   the caller's mizu_arrow_validate, past its remote overrides. */
+static arrow_open_rc arrow_open_into(mizu_arrow_held *hd, uint32_t caps,
+                                     size_t *fsize) {
   const size_t nb = hd->nbatches;
   hd->a = NULL;
   hd->bp = (const ArrowArray **)
     malloc((nb > 0 ? nb : 1) * sizeof(ArrowArray *));
-  if (hd->bp == NULL) return -2;
+  if (hd->bp == NULL) return ARROW_OPEN_NOMEM;
   for (size_t i = 0; i < nb; i++) hd->bp[i] = &hd->batches[i];
   const mizu_status st = fsize != NULL
     ? mizu_arrow_open(&hd->a, &hd->schema, hd->bp, nb, caps)
@@ -339,28 +338,28 @@ static int arrow_open_into(mizu_arrow_held *hd, uint32_t caps,
   if (st != MIZU_OK) {
     free(hd->bp);
     hd->bp = NULL;
-    return -1;
+    return ARROW_OPEN_DECLINED;
   }
   if (fsize != NULL) *fsize = mizu_arrow_size(hd->a);
-  return 0;
+  return ARROW_OPEN_OK;
 }
 
-NORET static void arrow_open_raise(int rc) {
-  if (rc == -2) Rf_error("mizu: allocation failure");
+NORET static void arrow_open_raise(arrow_open_rc rc) {
+  if (rc == ARROW_OPEN_NOMEM) Rf_error("mizu: allocation failure");
   mizu_stop_not_portable("the Arrow frame", mizu_last_error_message(), "");
 }
 
-int mizu_arrow_try_open_r(SEXP xp, uint32_t caps, size_t *fsize) {
-  const int rc =
+arrow_open_rc mizu_arrow_try_open_r(SEXP xp, uint32_t caps, size_t *fsize) {
+  const arrow_open_rc rc =
     arrow_open_into((mizu_arrow_held *) R_ExternalPtrAddr(xp), caps, fsize);
-  if (rc == -2) Rf_error("mizu: allocation failure");
+  if (rc == ARROW_OPEN_NOMEM) Rf_error("mizu: allocation failure");
   return rc;
 }
 
 void mizu_arrow_open_r(SEXP xp, uint32_t caps, size_t *fsize) {
-  const int rc =
+  const arrow_open_rc rc =
     arrow_open_into((mizu_arrow_held *) R_ExternalPtrAddr(xp), caps, fsize);
-  if (rc != 0) arrow_open_raise(rc);
+  if (rc != ARROW_OPEN_OK) arrow_open_raise(rc);
 }
 
 SEXP mizu_arrow_ix_value(SEXP xp, mizu_arrow_warn *warn) {
@@ -382,27 +381,29 @@ SEXP mizu_arrow_ix_value(SEXP xp, mizu_arrow_warn *warn) {
   return out;
 }
 
-/* The stage over a held handle: 0 staged, the core handle closed and the
-   (hdr, payload) stamp left in the struct's scratch; -1 declined (the gate or
-   the reservation), handle and pull kept for the caller's direct by-value
+/* The stage over a held handle: ARROW_OPEN_OK staged, the core handle closed
+   and the (hdr, payload) stamp left in the struct's scratch;
+   ARROW_OPEN_DECLINED (the gate or the reservation), handle and pull kept for
+   the caller's direct by-value
    write. A self-contained frame releases the pulled structs here; keep != 0
    (the frame carries remote leaves into the batches' source regions) leaves
    them held for the caller's pin. */
-static int arrow_stage_held(mizu_arrow_held *hd, mizu_handle *h,
-                            unsigned char *name, uint32_t *name_len,
-                            mizu_arrow_warn *warn, int keep) {
+static arrow_open_rc arrow_stage_held(mizu_arrow_held *hd, mizu_handle *h,
+                                      unsigned char *name, uint32_t *name_len,
+                                      mizu_arrow_warn *warn, int keep) {
   const int staged =
     mizu_arrow_stage(h, hd->a, &hd->hdr, hd->name, warn) == MIZU_OK;
-  if (!staged) return -1;
+  if (!staged) return ARROW_OPEN_DECLINED;
   arrow_close_core(hd);
   if (!keep) arrow_release_pulled(hd);
   if (name != NULL) memcpy(name, hd->name, hd->hdr.len);
   if (name_len != NULL) *name_len = (uint32_t) hd->hdr.len;
-  return 0;
+  return ARROW_OPEN_OK;
 }
 
-int mizu_arrow_stage_held(SEXP xp, mizu_handle *h, unsigned char *name,
-                          uint32_t *name_len, mizu_arrow_warn *warn) {
+arrow_open_rc mizu_arrow_stage_held(SEXP xp, mizu_handle *h,
+                                    unsigned char *name, uint32_t *name_len,
+                                    mizu_arrow_warn *warn) {
   return arrow_stage_held(
     (mizu_arrow_held *) R_ExternalPtrAddr(xp), h, name, name_len, warn, 0
   );
@@ -454,8 +455,9 @@ static void arrow_stage_ix(mizu_arrow_held *hd, mizu_slot_hdr *hdr,
 static int arrow_prov_match(mizu_arrow_held *hd, uint32_t caps);
 
 void mizu_arrow_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
-                        uint32_t inline_max, mizu_handle *h, void *ctx,
-                        uint32_t caps, mizu_stage_fn reenter) {
+                        uint32_t inline_max, mizu_handle *h,
+                        mizu_r_handle *ctx, uint32_t caps,
+                        mizu_stage_fn reenter) {
   SEXP xp = PROTECT(mizu_arrow_pull(x));
   mizu_arrow_held *hd = (mizu_arrow_held *) R_ExternalPtrAddr(xp);
   if (hd->nonstruct) {
@@ -468,8 +470,8 @@ void mizu_arrow_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
     return;
   }
   const size_t gate = mizu_zc_gate(inline_max);
-  const int orc = arrow_open_into(hd, caps, NULL);
-  if (orc != 0) arrow_open_raise(orc);
+  const arrow_open_rc orc = arrow_open_into(hd, caps, NULL);
+  if (orc != ARROW_OPEN_OK) arrow_open_raise(orc);
   mizu_arrow_warn warn = { 0, 0, 0 };
   /* the provenance match runs only where a region stage is on the table
      (the local span past the gate, no churn) and the peer reads remote
@@ -482,10 +484,12 @@ void mizu_arrow_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
   const int early = prov && mizu_arrow_size_floor(hd->a) > gate;
   int nremote = 0, staged = 0;
   if (early) nremote = arrow_prov_match(hd, caps);
-  if (mizu_arrow_validate(hd->a) != MIZU_OK) arrow_open_raise(-1);
+  if (mizu_arrow_validate(hd->a) != MIZU_OK)
+    arrow_open_raise(ARROW_OPEN_DECLINED);
   if (early || mizu_arrow_size(hd->a) > gate) {
     if (prov && !early) nremote = arrow_prov_match(hd, caps);
-    staged = arrow_stage_held(hd, h, NULL, NULL, &warn, nremote != 0) == 0;
+    staged =
+      arrow_stage_held(hd, h, NULL, NULL, &warn, nremote != 0) == ARROW_OPEN_OK;
   }
   if (staged) {
     *hdr = hd->hdr;
@@ -507,21 +511,10 @@ void mizu_arrow_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
 
 // The receive-side export (mizu_as_arrow) -----------------------------------------
 
-/* The export kinds: 0 the nanoarrow copy / the borrows 1 double / 2 int32
-   / 3 int64 / 4 string / 5 uint64 / 6 raw (uint8) / and 7, the double
-   copy built here (values and the sentinel bitmap owned by the holder):
-   nanoarrow exports every NaN as a null, so a double that does not borrow
-   never converts through it — the copy and the borrow share one null
-   rule (mizu_na_build: NA by payload, a genuine NaN a value). */
-enum {
-  ARROW_BORROW_REAL = 1,
-  ARROW_BORROW_INT = 2,
-  ARROW_BORROW_INT64 = 3,
-  ARROW_BORROW_STR = 4,
-  ARROW_BORROW_UINT64 = 5,
-  ARROW_BORROW_RAW = 6,
-  ARROW_COPY_REAL = 7
-};
+/* ARROW_COPY_REAL is built here (values and the sentinel bitmap owned by
+   the holder): nanoarrow exports every NaN as a null, so a double that does
+   not borrow never converts through it — the copy and the borrow share one
+   null rule (mizu_na_build: NA by payload, a genuine NaN a value). */
 
 /* The MIZS leaf's encoding gate for the verbatim export, fused with span
    bounds: 0 when any element's mark cannot cross to Arrow (latin1 /
@@ -558,8 +551,8 @@ typedef struct {
   R_xlen_t i;              /* the column index in x */
   mizu_shm *region;        /* resolved at the acquire; NULL = declined */
   char name[MIZU_NAME_MAX];
-  int kind;                /* the export kind; a failed acquire zeroes it,
-                              or turns a double into the copy kind */
+  arrow_export_kind kind;  /* a failed acquire zeroes it, or turns a double
+                              into the copy kind */
   int nocount;             /* a map output area: the open takes no loan */
   int *clean;              /* its handle's NA-free memo, else NULL */
   const void *src;         /* doubles only: the column's own read-only
@@ -580,25 +573,53 @@ static int arrow_attr_int64(SEXP col, SEXP cls) {
     STRING_ELT(cls, 0) == STRING_ELT(mizu_view_int64_class, 0);
 }
 
+static int arrow_bare_attr_name(SEXP sym) {
+  return sym == R_NamesSymbol || sym == R_DimSymbol ||
+    sym == R_DimNamesSymbol || sym == R_ClassSymbol;
+}
+
+static int arrow_bare_attrs_ok(SEXP col) {
+  if (!ANY_ATTRIB(col)) return 1;
+  int ok = 1;
+  SEXP attrs = PROTECT(R_getAttributes(col));
+  if (TYPEOF(attrs) == VECSXP) {
+    SEXP names = PROTECT(Rf_getAttrib(attrs, R_NamesSymbol));
+    for (R_xlen_t i = 0, n = XLENGTH(attrs); i < n; i++)
+      if (!arrow_bare_attr_name(Rf_installChar(STRING_ELT(names, i)))) {
+        ok = 0;
+        break;
+      }
+    UNPROTECT(1);
+  } else {
+    for (SEXP a = attrs; a != R_NilValue; a = CDR(a))
+      if (!arrow_bare_attr_name(TAG(a))) {
+        ok = 0;
+        break;
+      }
+  }
+  UNPROTECT(1);
+  return ok;
+}
+
 /* The candidate kind off the column alone: the attr gate, then TYPEOF —
    no wire tag, no region read. A data-frame column admits no attribute
    but the class-only integer64 mark. The bare form also admits names /
    dim / dimnames (none of which an Arrow array carries — the export drops
-   them): mizu_as_arrow() has gated the attribute names, so only the class
-   is read here. A live view of the kind borrows when it locates; a double
-   that does not takes the copy kind; the rest convert through nanoarrow.
-   The u64 class identity keeps its own kind: the view is an
-   attribute-free REALSXP, so it would otherwise classify REAL and fail
-   locate's tag cross-check against the entry's INT64. */
-static int arrow_col_kind(SEXP col, int bare) {
+   them). A live view of the kind borrows when it locates; a double that
+   does not takes the copy kind; the rest convert through nanoarrow. The
+   u64 class identity keeps its own kind: the view is an attribute-free
+   REALSXP, so it would otherwise classify REAL and fail locate's tag
+   cross-check against the entry's INT64. */
+static arrow_export_kind arrow_col_kind(SEXP col, int bare) {
   int is64;
   if (bare) {
+    if (!arrow_bare_attrs_ok(col)) return ARROW_COPY;
     const SEXP cls = Rf_getAttrib(col, R_ClassSymbol);
     is64 = arrow_attr_int64(col, cls);
-    if (!is64 && (cls != R_NilValue || Rf_isS4(col))) return 0;
+    if (!is64 && (cls != R_NilValue || Rf_isS4(col))) return ARROW_COPY;
   } else {
     is64 = mizu_view_is_int64_any(col);
-    if (!is64 && ANY_ATTRIB(col)) return 0;
+    if (!is64 && ANY_ATTRIB(col)) return ARROW_COPY;
   }
   switch (TYPEOF(col)) {
   case REALSXP:
@@ -613,18 +634,21 @@ static int arrow_col_kind(SEXP col, int bare) {
   case RAWSXP:
     return ARROW_BORROW_RAW;
   }
-  return 0;
+  return ARROW_COPY;
 }
 
-static int32_t arrow_kind_tag(int kind) {
+static int32_t arrow_kind_tag(arrow_export_kind kind) {
   switch (kind) {
+  case ARROW_COPY:
+  case ARROW_COPY_REAL:
   case ARROW_BORROW_REAL:   return MIZU_TYPE_REAL;
   case ARROW_BORROW_INT:    return MIZU_TYPE_INT;
   case ARROW_BORROW_INT64:  return MIZU_TYPE_INT64;
   case ARROW_BORROW_UINT64: return MIZU_TYPE_INT64;
   case ARROW_BORROW_RAW:    return MIZU_TYPE_RAW;
-  default:                  return MIZU_TYPE_STR;
+  case ARROW_BORROW_STR:    return MIZU_TYPE_STR;
   }
+  return MIZU_TYPE_STR;
 }
 
 /* The uniform locate: a parsed identifier (rc/path) over an open mapping
@@ -642,7 +666,7 @@ static int32_t arrow_kind_tag(int kind) {
    marker excepted, which the kind itself stands for), neither of which an
    Arrow array carries back. */
 static int arrow_locate(const unsigned char *base, size_t size, int rc,
-                        const int32_t *path, int plen, int kind,
+                        const int32_t *path, int plen, arrow_export_kind kind,
                         arrow_col_plan *pl) {
   const int32_t want = arrow_kind_tag(kind);
   if (rc == 0) {
@@ -716,7 +740,7 @@ typedef struct mizu_arrow_owned_s {
 /* One borrowed column's provenance record, beside its 3 buffer pointers
    in the holder's bufs. */
 typedef struct {
-  int kind;                  /* the export kind */
+  arrow_export_kind kind;
   int32_t ref_leaf;          /* -1: never matched (a map output area, the
                                 copy kind) */
   int64_t length;
@@ -807,10 +831,10 @@ static void arrow_prov_unregister(mizu_arrow_holder *hd) {
 }
 
 /* The borrow kind an outgoing column's format can only have come from. */
-static int arrow_prov_kind(const ArrowSchema *sch) {
+static arrow_export_kind arrow_prov_kind(const ArrowSchema *sch) {
   const char *f = sch->format;
   if (f == NULL || f[0] == '\0' || f[1] != '\0' || sch->dictionary != NULL)
-    return 0;
+    return ARROW_COPY;
   switch (f[0]) {
   case 'g': return ARROW_BORROW_REAL;
   case 'i': return ARROW_BORROW_INT;
@@ -818,7 +842,7 @@ static int arrow_prov_kind(const ArrowSchema *sch) {
   case 'U': return ARROW_BORROW_STR;
   case 'L': return ARROW_BORROW_UINT64;
   }
-  return 0;
+  return ARROW_COPY;
 }
 
 /* The record an outgoing column tiles, or NULL: every batch carries the
@@ -831,7 +855,8 @@ static int arrow_prov_kind(const ArrowSchema *sch) {
    be unknown; identical buffers, offset and length imply it). Called
    under the lock. */
 static const arrow_prov_col *arrow_prov_find(const mizu_arrow_held *hd,
-                                             int64_t col, int kind,
+                                             int64_t col,
+                                             arrow_export_kind kind,
                                              const mizu_arrow_holder *ex) {
   const int nbuf = kind == ARROW_BORROW_STR ? 3 : 2;
   const ArrowArray *c0 = hd->batches[0].children[col];
@@ -880,8 +905,8 @@ static int arrow_prov_match(mizu_arrow_held *hd, uint32_t caps) {
   arrow_prov_lock();
   if (arrow_prov_head != NULL) {
     for (int64_t col = 0; col < hd->schema.n_children; col++) {
-      const int kind = arrow_prov_kind(hd->schema.children[col]);
-      if (kind == 0 ||
+      const arrow_export_kind kind = arrow_prov_kind(hd->schema.children[col]);
+      if (kind == ARROW_COPY ||
           (kind == ARROW_BORROW_UINT64 && (caps & MIZU_CAP_MIZL_U64V) == 0))
         continue;
       for (const mizu_arrow_holder *ex = arrow_prov_head; ex != NULL;
@@ -1013,13 +1038,13 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
      COW-materialize a view. */
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP col = PROTECT(VECTOR_ELT(x, i));
-    const int cand = arrow_col_kind(col, bare);
-    if (cand == 0) {
+    const arrow_export_kind cand = arrow_col_kind(col, bare);
+    if (cand == ARROW_COPY) {
       UNPROTECT(1);
       continue;
     }
     arrow_col_plan *pl = &plans[nb];
-    int kind = 0;
+    arrow_export_kind kind = ARROW_COPY;
     pl->nocount = 0;
     pl->clean = NULL;
     pl->src = NULL;
@@ -1063,7 +1088,7 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
       UNPROTECT(1);
     }
     if (cand == ARROW_BORROW_REAL) {
-      if (kind != 0) {
+      if (kind != ARROW_COPY) {
         /* the fallback should the acquire fail: the view's own mapping */
         pl->src = DATAPTR_OR_NULL(col);
       } else {
@@ -1073,7 +1098,7 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
       }
     }
     UNPROTECT(1);
-    if (kind == 0) continue;
+    if (kind == ARROW_COPY) continue;
     pl->i = i;
     pl->region = NULL;
     pl->kind = kind;
@@ -1108,7 +1133,8 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
   hd->ncols = nb;
   int eligible = 0;
   for (int j = 0; j < nb; j++) {
-    if (plans[j].kind == 0 || plans[j].kind == ARROW_COPY_REAL) continue;
+    if (plans[j].kind == ARROW_COPY || plans[j].kind == ARROW_COPY_REAL)
+      continue;
     mizu_shm *reg = holder_acquire(hd, plans[j].name, plans[j].nocount);
     if (reg != NULL) {
       plans[j].region = reg;
@@ -1116,7 +1142,7 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
       continue;
     }
     for (int k = j; k < nb; k++)
-      if (plans[k].kind != 0 && plans[k].kind != ARROW_COPY_REAL &&
+      if (plans[k].kind != ARROW_COPY && plans[k].kind != ARROW_COPY_REAL &&
           strcmp(plans[k].name, plans[j].name) == 0) {
         plans[k].kind =
           plans[k].kind == ARROW_BORROW_REAL && plans[k].src != NULL
@@ -1133,7 +1159,7 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
      values, so the fill below cannot fail. */
   for (int j = 0; j < nb; j++) {
     arrow_col_plan *pl = &plans[j];
-    if (pl->kind == 0) continue;
+    if (pl->kind == ARROW_COPY) continue;
     if (R_ExternalPtrAddr(VECTOR_ELT(arrays, pl->i)) == NULL) {
       mizu_arrow_holder_free(hd);
       Rf_error("mizu: corrupt arrow export call");
@@ -1202,7 +1228,7 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
      strings, 2 otherwise. */
   for (int j = 0; j < nb; j++) {
     arrow_col_plan *pl = &plans[j];
-    if (pl->kind == 0) continue;
+    if (pl->kind == ARROW_COPY) continue;
     struct ArrowArray *a =
       (struct ArrowArray *) R_ExternalPtrAddr(VECTOR_ELT(arrays, pl->i));
     const void **bufs = hd->bufs + 3 * j;
@@ -1241,7 +1267,8 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
          calloc((size_t) nb, sizeof(arrow_prov_col))) != NULL) {
     for (int j = 0; j < nb; j++) {
       hd->prov[j].kind = plans[j].kind;
-      hd->prov[j].ref_leaf = plans[j].kind != 0 ? plans[j].ref_leaf : -1;
+      hd->prov[j].ref_leaf =
+        plans[j].kind != ARROW_COPY ? plans[j].ref_leaf : -1;
       hd->prov[j].length = plans[j].length;
       hd->prov[j].region = plans[j].region;
     }

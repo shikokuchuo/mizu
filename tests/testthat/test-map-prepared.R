@@ -3,11 +3,6 @@
 # for deterministic single-stepping; the blocking mizu_map_run() surface is
 # exercised end-to-end over spawned workers.
 
-# collect under a file-wide 30s guard, as in test-map.R
-collect30 <- function(pool, st) {
-  mizu:::map_collect(st, deadline = mizu:::mono_time() + 30)
-}
-
 test_that("a prepared map re-runs on one region under a bumped generation", {
   p <- pool_pair()
   pm <- mizu_map_prepare(p[["ctrl"]], 1:6 + 0, function(i) i * 2)

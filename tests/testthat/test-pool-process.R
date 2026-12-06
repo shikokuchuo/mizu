@@ -134,7 +134,7 @@ test_that("a second process attaches as a submitter and collects", {
 })
 
 test_that("two processes submit concurrently to one pool", {
-  skip_on_cran() # host + attached submitter + 2 workers exceeds 2 cores
+  skip_on_cran_procs(4L)
   skip_if_no_child_mizu()
   p <- mizu_pool(2L)
   suffix <- .Call(mizu:::mizu_pool_suffix, p)

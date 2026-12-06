@@ -4,20 +4,69 @@
 # drive map_stage / map_submit / map_collect and interleave pool_step()
 # between submit and collect.
 
-# collect under a file-wide 30s guard: a chunk missed by the stepping
-# above fails the test loudly instead of hanging CI on an infinite wait
-collect30 <- function(pool, st) {
-  mizu:::map_collect(st, deadline = mizu:::mono_time() + 30)
-}
+test_that("private map descriptors preserve their shapes and values", {
+  f <- function(x) x
+  dots <- list(a = 1L)
+  x <- list("a", "b")
 
-run_map <- function(p, x, f, dots = list(), ..., steps = 256L) {
-  st <- mizu:::map_stage(p[["ctrl"]], x, f, dots, ...)
-  mizu:::map_submit(p[["ctrl"]], st)
-  for (i in seq_len(steps)) {
-    if (pool_step(p) != 1L) break
+  d2 <- mizu:::map_desc_new(f, dots, x, xraw = TRUE)
+  expect_length(d2, 2L)
+  expect_null(names(d2))
+  expect_identical(mizu:::map_desc_f(d2), f)
+  expect_identical(mizu:::map_desc_dots(d2), dots)
+  expect_null(mizu:::map_desc_x(d2))
+  expect_identical(mizu:::map_desc_char_m(d2), 0L)
+
+  d3 <- mizu:::map_desc_new(f, dots, x, xraw = FALSE)
+  expect_length(d3, 3L)
+  expect_null(names(d3))
+  expect_identical(mizu:::map_desc_x(d3), x)
+  expect_identical(mizu:::map_desc_char_m(d3), 0L)
+
+  d4 <- mizu:::map_desc_new(f, dots, x, xraw = FALSE, char_m = 2L)
+  expect_length(d4, 4L)
+  expect_null(names(d4))
+  expect_identical(mizu:::map_desc_f(d4), f)
+  expect_identical(mizu:::map_desc_dots(d4), dots)
+  expect_identical(mizu:::map_desc_x(d4), x)
+  expect_identical(mizu:::map_desc_char_m(d4), 2L)
+
+  d4raw <- mizu:::map_desc_new(f, dots, x, xraw = TRUE, char_m = 2L)
+  expect_length(d4raw, 4L)
+  expect_null(mizu:::map_desc_x(d4raw))
+  expect_identical(mizu:::map_desc_char_m(d4raw), 2L)
+})
+
+test_that("the R attribute gate and C map eligibility agree on raw x", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  cases <- list(
+    list(x = c(1L, 2L, 3L), attrs = TRUE, raw = TRUE),
+    list(x = c(a = 1L, b = 2L), attrs = TRUE, raw = TRUE),
+    list(
+      x = structure(c(1, 2), class = "integer64"),
+      attrs = TRUE,
+      raw = TRUE
+    ),
+    list(
+      x = structure(c(a = 1), class = "integer64"),
+      attrs = FALSE,
+      raw = FALSE
+    ),
+    list(x = matrix(1:4, 2L), attrs = FALSE, raw = FALSE),
+    list(x = structure(1:3, class = "custom"), attrs = FALSE, raw = FALSE),
+    list(x = letters[1:3], attrs = TRUE, raw = FALSE),
+    list(x = 1:1000, attrs = TRUE, raw = FALSE)
+  )
+  for (case in cases) {
+    x <- case[["x"]]
+    expect_identical(mizu:::map_x_attrs_ok(x), case[["attrs"]])
+    eligible <- .Call(mizu:::mizu_map_eligible, x) >= 0
+    st <- mizu:::map_stage(p[["ctrl"]], x, identity, list(), NULL)
+    expect_identical(st[["xraw"]], eligible && case[["attrs"]])
+    expect_identical(st[["xraw"]], case[["raw"]])
   }
-  collect30(p[["ctrl"]], st)
-}
+})
 
 test_that("strip_srcref strips source references, original and attrs intact", {
   f <- eval(parse(
@@ -1833,6 +1882,17 @@ test_that("rng_install installs the stream state and returns its jump", {
   nxt <- .Call(mizu:::mizu_map_rng_install, base)
   expect_identical(.Random.seed, c(10407L, base))
   expect_identical(nxt, .Call(mizu:::mizu_map_rng_seek, base, 1L))
+  expect_identical(
+    .Call(mizu:::mizu_map_rng_install, 1:6),
+    c(
+      -447371532L,
+      542750874L,
+      -935969228L,
+      -269326340L,
+      701604884L,
+      -1748056907L
+    )
+  )
 })
 
 test_that("mizu_map validates its arguments", {

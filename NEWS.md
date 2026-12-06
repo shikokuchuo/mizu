@@ -1,5 +1,7 @@
 # mizu (development version)
 
+* `mizu_current_pool()` is restored on every task exit, including an erroring task, so later tasks no longer depend on garbage collection to recover it.
+* Wait verbs now reject invalid timeout values consistently instead of allowing an `NA` timeout to park indefinitely.
 * Faster `[` subsetting of received atomic vector views.
 * `mizu_as_arrow()` now also accepts an atomic vector, exported as a single Arrow array; a matrix exports flat, in column-major order.
 * `mizu_as_arrow()` exports the output of a `mizu_map()` collected with `.collect = "view"` without copying, and likewise received raw vectors.

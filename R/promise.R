@@ -4,6 +4,7 @@
 # microseconds each); messages are cheap enough that the items bound
 # only bites ahead of it, and it sizes the batch handler's burst read.
 notify_quantum_secs <- 0.001
+map_watchdog_secs <- 1
 
 # The async verbs' package guards: the requireNamespace probes memoize
 # (they ran twice per async verb call); the env's fields mutate where a
@@ -187,11 +188,11 @@ chan_drain_promise <- function(state) {
       return(invisible())
     }
     bn <- w[["batch_n"]]
-    x <- .Call(
-      mizu_channel_recv_notify,
-      ch,
-      if (is.null(bn)) 0L else min(bn, notify_quantum_n)
-    )
+    x <- if (is.null(bn)) {
+      .Call(mizu_channel_recv_notify, ch)
+    } else {
+      .Call(mizu_channel_recv_batch_notify, ch, min(bn, notify_quantum_n))
+    }
     if (mizu_is_sentinel(x)) {
       if (inherits(x, "mizu_timeout")) {
         # ring empty: re-arm and re-check
@@ -256,11 +257,11 @@ chan_drain_handler <- function(state) {
       if (!identical(state[["mode"]], "handler")) {
         return(invisible())
       }
-      x <- .Call(
-        mizu_channel_recv_notify,
-        ch,
-        if (batch) notify_quantum_n else 0L
-      )
+      x <- if (batch) {
+        .Call(mizu_channel_recv_batch_notify, ch, notify_quantum_n)
+      } else {
+        .Call(mizu_channel_recv_notify, ch)
+      }
       if (mizu_is_sentinel(x)) {
         if (inherits(x, "mizu_timeout")) {
           avail <- .Call(mizu_chan_notify_arm, ch, state)
@@ -878,7 +879,7 @@ as.promise.mizu_map <- function(x) {
           arm_watchdog()
         }
       },
-      1
+      map_watchdog_secs
     )
     invisible()
   }

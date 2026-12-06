@@ -11,6 +11,17 @@
 
 nano <- new.env(parent = emptyenv())
 
+arrow_kind <- c(
+  copy = 0L,
+  double = 1L,
+  int32 = 2L,
+  int64 = 3L,
+  string = 4L,
+  uint64 = 5L,
+  raw = 6L,
+  double_copy = 7L
+)
+
 arrow_ns <- function() {
   ns <- nano$ns
   if (is.null(ns)) {
@@ -227,17 +238,10 @@ mizu_as_arrow <- function(x) {
     arrays[[i]] <- ns$nanoarrow_allocate_array()
   }
   # one fused call: the per-column decision and the fill of every column
-  # mizu builds itself (the zero-copy borrows and the double copy);
-  # kinds[i] == 0L marks a column taking the nanoarrow copy path. The bare
-  # form's attribute gate is split: the names here (an Arrow array carries
-  # none of the admitted ones), the class in C
-  kinds <- if (bare && !all(names(attributes(x)) %in% arrow_bare_attrs)) {
-    0L
-  } else {
-    .Call(mizu_arrow_export, cols, arrays, bare)
-  }
+  # mizu builds itself (the zero-copy borrows and the double copy)
+  kinds <- .Call(mizu_arrow_export, cols, arrays, bare)
   schemas <- vector("list", n)
-  filled <- which(kinds != 0L)
+  filled <- which(kinds != arrow_kind[["copy"]])
   for (i in filled) {
     schemas[[i]] <- switch(
       kinds[i],
@@ -285,8 +289,6 @@ mizu_as_arrow <- function(x) {
   ns$nanoarrow_array_set_schema(parent, struct_sch, validate = FALSE)
   ns$basic_array_stream(list(parent), schema = struct_sch, validate = FALSE)
 }
-
-arrow_bare_attrs <- c("names", "dim", "dimnames", "class")
 
 # The nanoarrow copy conversion, shared by the column loop and the bare
 # form (`name` NULL): list(array, schema). An unclassed character vector

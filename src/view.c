@@ -282,6 +282,18 @@ int mizu_view_is_int64_any(SEXP x) {
   return view_int64_classed(x, 1);
 }
 
+static inline int mizu_view_int64_leaf(SEXP x, int type) {
+  return type != STRSXP && mizu_view_is_int64_any(x);
+}
+
+static inline int mizu_view_layout_has_attrs(SEXP attrs, int int64) {
+  return attrs != R_NilValue && !int64;
+}
+
+static inline int mizu_view_layout_type(int type, int int64) {
+  return int64 ? MIZU_VIEW_TYPE_INT64 : type;
+}
+
 /* Sets class last to avoid validation ordering issues. */
 static void mizu_view_set_attrs_from(SEXP result, SEXP attrs) {
 #if R_VERSION >= R_Version(4, 6, 0)
@@ -393,23 +405,23 @@ static int mizu_view_format_chain(SEXP keeper_extptr, int32_t leaf_index,
 }
 
 /* Parse "<prefix>" or "<prefix>[i1,i2,...]" with 1-based positive indices.
-   Returns 1 (full match with path), 0 (prefix only), or -1 (malformed).
-   On rc 0 or 1, name_out is NUL-terminated with the prefix (variable
-   length, bounded by name_out_size - 1; pass MIZU_NAME_MAX). On rc 1,
-   path_out (capacity MIZU_VIEW_MAX_PATH) is filled with 0-based indices and
-   *path_len is set to the count (>= 1). On rc -1, all outputs are
-   indeterminate. */
-int mizu_view_parse_id(const char *s, char *name_out, size_t name_out_size,
-                  int32_t *path_out, int *path_len) {
+   On MIZU_VIEW_ID_ROOT or MIZU_VIEW_ID_PATH, name_out is NUL-terminated
+   with the prefix (variable length, bounded by name_out_size - 1; pass
+   MIZU_NAME_MAX). On MIZU_VIEW_ID_PATH, path_out (capacity
+   MIZU_VIEW_MAX_PATH) is filled with 0-based indices and *path_len is set
+   to the count (>= 1). On MIZU_VIEW_ID_BAD, all outputs are indeterminate. */
+mizu_view_id_kind mizu_view_parse_id(const char *s, char *name_out,
+                                    size_t name_out_size, int32_t *path_out,
+                                    int *path_len) {
 
   /* Step 1: length cap (cheapest possible bound) */
   const char *eos = (const char *) memchr(s, '\0', MIZU_VIEW_IDENTIFIER_MAX);
-  if (eos == NULL) return -1;
+  if (eos == NULL) return MIZU_VIEW_ID_BAD;
 
   /* Step 2: literal-prefix match */
   const size_t lit_len = sizeof(MIZU_PREFIX_LITERAL) - 1;
-  if ((size_t)(eos - s) < lit_len) return -1;
-  if (memcmp(s, MIZU_PREFIX_LITERAL, lit_len) != 0) return -1;
+  if ((size_t)(eos - s) < lit_len) return MIZU_VIEW_ID_BAD;
+  if (memcmp(s, MIZU_PREFIX_LITERAL, lit_len) != 0) return MIZU_VIEW_ID_BAD;
   const char *p = s + lit_len;
 
   /* Step 3: variable-width random-part scan: hex+ '_' hex+. Each *p deref
@@ -419,23 +431,23 @@ int mizu_view_parse_id(const char *s, char *name_out, size_t name_out_size,
   while (p < eos && (size_t)(p - s) < name_out_size &&
          ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f')))
     p++;
-  if (p == r) return -1;                /* empty first hex run */
-  if (p >= eos || *p != '_') return -1; /* missing separator */
+  if (p == r) return MIZU_VIEW_ID_BAD;       /* empty first hex run */
+  if (p >= eos || *p != '_') return MIZU_VIEW_ID_BAD; /* missing separator */
   p++;
   r = p;
   while (p < eos && (size_t)(p - s) < name_out_size &&
          ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f')))
     p++;
-  if (p == r) return -1;                /* empty second hex run */
+  if (p == r) return MIZU_VIEW_ID_BAD;       /* empty second hex run */
 
   /* Step 4: copy prefix, dispatch on next byte */
   size_t prefix_len = (size_t)(p - s);
-  if (prefix_len >= name_out_size) return -1;  /* prefix too long for buf */
+  if (prefix_len >= name_out_size) return MIZU_VIEW_ID_BAD;
   memcpy(name_out, s, prefix_len);
   name_out[prefix_len] = '\0';
 
-  if (p == eos) return 0;               /* prefix only */
-  if (*p != '[') return -1;
+  if (p == eos) return MIZU_VIEW_ID_ROOT;
+  if (*p != '[') return MIZU_VIEW_ID_BAD;
   p++;
 
   /* Step 5: path parse */
@@ -443,7 +455,7 @@ int mizu_view_parse_id(const char *s, char *name_out, size_t name_out_size,
   while (1) {
     /* First digit of token: must be 1-9 (rejects empty, leading zero,
        junk, and '\0' since '\0' < '1') */
-    if (*p < '1' || *p > '9') return -1;
+    if (*p < '1' || *p > '9') return MIZU_VIEW_ID_BAD;
     uint32_t val = (uint32_t)(*p - '0');
     p++;
     while (*p >= '0' && *p <= '9') {
@@ -451,21 +463,21 @@ int mizu_view_parse_id(const char *s, char *name_out, size_t name_out_size,
       if (val > (uint32_t) INT32_MAX / 10 ||
           (val == (uint32_t) INT32_MAX / 10 &&
            d > (uint32_t) INT32_MAX % 10))
-        return -1;
+        return MIZU_VIEW_ID_BAD;
       val = val * 10 + d;
       p++;
     }
-    if (count >= MIZU_VIEW_MAX_PATH) return -1;
+    if (count >= MIZU_VIEW_MAX_PATH) return MIZU_VIEW_ID_BAD;
     path_out[count++] = (int32_t)(val - 1);  /* convert to 0-based */
 
     if (*p == ',') { p++; continue; }
     if (*p == ']') { p++; break; }
-    return -1;
+    return MIZU_VIEW_ID_BAD;
   }
 
-  if (p != eos) return -1;              /* trailing junk after ']' */
+  if (p != eos) return MIZU_VIEW_ID_BAD;  /* trailing junk after ']' */
   *path_len = count;
-  return 1;
+  return MIZU_VIEW_ID_PATH;
 }
 
 // Generic finalizer for mizu_view_owned_tag extptrs (vec / str / view) ------------
@@ -703,7 +715,7 @@ SEXP mizu_view_vec_wrap(const void *data, R_xlen_t length, int sexptype,
   v->owned.release_arg = release_arg;
   v->data = data;
   v->length = length;
-  v->index = -1;
+  v->index = MIZU_VIEW_INDEX_NONE;
 
   SEXP ptr = PROTECT(R_MakeExternalPtr(v, mizu_view_owned_tag, keeper));
   R_RegisterCFinalizerEx(ptr, mizu_view_owned_finalizer, TRUE);
@@ -767,7 +779,7 @@ static double *mizu_view_u64_convert(mizu_view_u64 *v) {
   const uint64_t *u = (const uint64_t *) v->data;
   uint64_t lost = 0;
   for (R_xlen_t i = 0; i < n; i++) {
-    if (u[i] > 9007199254740992ULL) {   /* 2^53 */
+    if (u[i] > MIZU_VIEW_DBL_EXACT_MAX) {
       out[i] = NA_REAL;
       lost++;
     } else {
@@ -777,8 +789,9 @@ static double *mizu_view_u64_convert(mizu_view_u64 *v) {
   v->converted = out;
   if (lost != 0)
     Rf_warning(
-      "mizu: %llu uint64 value(s) beyond +/-2^53 convert to NA_real_",
-      (unsigned long long) lost
+      "mizu: %llu uint64 value(s) beyond +/-%llu convert to NA_real_",
+      (unsigned long long) lost,
+      (unsigned long long) MIZU_VIEW_DBL_EXACT_MAX
     );
   return out;
 }
@@ -909,7 +922,7 @@ typedef struct {
   const unsigned char *data;
   R_xlen_t length;
   int64_t str_bytes;  /* size of the packed string area; bounds each span */
-  int32_t index;   /* -1 = standalone, >= 0 = element of ALTLIST */
+  int32_t index;   /* MIZU_VIEW_INDEX_NONE = standalone, else ALTLIST element */
 } mizu_view_str;
 
 _Static_assert(offsetof(mizu_view_str, owned) == 0,
@@ -1019,7 +1032,7 @@ SEXP mizu_view_str_wrap(const unsigned char *region_base, R_xlen_t n,
   s->data = region_base + g.data;
   s->length = n;
   s->str_bytes = str_bytes;
-  s->index = -1;
+  s->index = MIZU_VIEW_INDEX_NONE;
 
   SEXP ptr = PROTECT(R_MakeExternalPtr(s, mizu_view_owned_tag, keeper));
   R_RegisterCFinalizerEx(ptr, mizu_view_owned_finalizer, TRUE);
@@ -1602,7 +1615,7 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
       UNPROTECT(1);
       if ((ok != NULL && !*ok) || elt_size == 0) return 0;
     } else if (mizu_view_shm_eligible(type)) {
-      int int64 = type != STRSXP && mizu_view_is_int64_any(elt);
+      int int64 = mizu_view_int64_leaf(elt, type);
       size_t raw_size;
       if (type == STRSXP) {
         if (sp != NULL) {
@@ -1620,7 +1633,7 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
       }
       SEXP elt_attrs = PROTECT(mizu_view_get_attrs_for_serialize(elt));
       size_t attrs_size = 0;
-      if (elt_attrs != R_NilValue && !int64)
+      if (mizu_view_layout_has_attrs(elt_attrs, int64))
         attrs_size = mizu_view_attrs_size(elt, elt_attrs, plan);
       UNPROTECT(1);
       if (attrs_size > INT32_MAX ||
@@ -1746,7 +1759,7 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
       UNPROTECT(1);
       cur = mizu_view_write_advance(cur, written, capacity);
     } else if (!broken_ref && mizu_view_shm_eligible(type)) {
-      int int64 = type != STRSXP && mizu_view_is_int64_any(elt);
+      int int64 = mizu_view_int64_leaf(elt, type);
       SEXP elt_attrs = PROTECT(mizu_view_get_attrs_for_serialize(elt));
       size_t raw_size, attrs_size = 0;
 
@@ -1778,14 +1791,14 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
           memcpy(base + cur, mizu_view_data_ro(elt), raw_size);
         }
       }
-      if (elt_attrs != R_NilValue && !int64)
+      if (mizu_view_layout_has_attrs(elt_attrs, int64))
         attrs_size = mizu_view_attrs_write(base + cur + raw_size,
                                            capacity - cur - raw_size,
                                            elt, elt_attrs, plan);
       if (attrs_size > INT32_MAX)
         Rf_error("mizu: attribute blob is too large");
 
-      entry.sexptype = (int64 ? MIZU_VIEW_TYPE_INT64 : type) |
+      entry.sexptype = mizu_view_layout_type(type, int64) |
         (Rf_isS4(elt) ? MIZU_VIEW_ELEM_S4 : 0);
       entry.attrs_size = (int32_t) attrs_size;
       entry.length = (int64_t) XLENGTH(elt);
@@ -1966,7 +1979,7 @@ static size_t mizh_size(SEXP x, int foreign, mizu_view_layout_plan *plan) {
                           mizu_view_sizeof_elt(TYPEOF(x)), &data_size) ||
       !mizu_view_size_add(MIZU_HEADER_SIZE, data_size, &total))
     return 0;
-  if (!mizu_view_is_int64_any(x)) {
+  if (!mizu_view_int64_leaf(x, TYPEOF(x))) {
     SEXP attrs = PROTECT(mizu_view_get_attrs_for_serialize(x));
     if (attrs != R_NilValue &&
         !mizu_view_size_add(total, mizu_view_attrs_size(x, attrs, plan), &total)) {
@@ -2038,8 +2051,8 @@ static size_t mizh_write(unsigned char *base, size_t capacity, SEXP x,
                          int foreign, int clear_header,
                          mizu_view_layout_plan *plan) {
 
-  int int64 = mizu_view_is_int64_any(x);
   int type = TYPEOF(x);
+  int int64 = mizu_view_int64_leaf(x, type);
   R_xlen_t n = XLENGTH(x);
   size_t data_size, body_size;
   if (!mizu_view_size_mul((size_t) n, mizu_view_sizeof_elt(type), &data_size) ||
@@ -2079,7 +2092,7 @@ static size_t mizh_write(unsigned char *base, size_t capacity, SEXP x,
   }
 
   uint32_t magic = MIZU_MAGIC_VEC;
-  int32_t sexptype = int64 ? (int32_t) MIZU_VIEW_TYPE_INT64 : (int32_t) type;
+  int32_t sexptype = (int32_t) mizu_view_root_type(x);
   int64_t length = (int64_t) n;
   int64_t as64 = (int64_t) attrs_size;
   uint32_t flags = Rf_isS4(x) ? MIZU_VIEW_FLAG_S4 : 0u;
@@ -2392,7 +2405,8 @@ SEXP mizu_view_create(SEXP x) {
 static SEXP mizu_view_open_list(SEXP shm_ptr) {
   mizu_shm *shm = (mizu_shm *) R_ExternalPtrAddr(shm_ptr);
   return mizu_view_list_wrap(
-    (unsigned char *) shm->addr, (int64_t) shm->size, -1, shm_ptr, NULL, NULL
+    (unsigned char *) shm->addr, (int64_t) shm->size, MIZU_VIEW_INDEX_NONE,
+    shm_ptr, NULL, NULL
   );
 }
 
@@ -2596,7 +2610,7 @@ int mizu_view_attrs_match(SEXP x, SEXP id) {
   int32_t path[MIZU_VIEW_MAX_PATH];
   int path_len = 0;
   if (mizu_view_parse_id(CHAR(STRING_ELT(id, 0)), name, sizeof(name),
-                         path, &path_len) < 0)
+                         path, &path_len) == MIZU_VIEW_ID_BAD)
     return 1;
   mizu_shm *shm = mizu_view_chain_shm(x);
   if (shm == NULL) return 1;
@@ -2871,9 +2885,9 @@ SEXP mizu_view_walk_path(unsigned char *base, int64_t region_size,
                     const int32_t *path, int path_len, SEXP keeper) {
   if (path_len <= 0) Rf_error("mizu: empty view path");
 
-  /* Root view (index = -1): uniform chain shape with mizu_view_open_list. */
+  /* Root view: uniform chain shape with mizu_view_open_list. */
   SEXP root_view = PROTECT(mizu_view_make_extptr(
-    base, region_size, -1, keeper, NULL, NULL
+    base, region_size, MIZU_VIEW_INDEX_NONE, keeper, NULL, NULL
   ));
   mizu_view_list *rv = (mizu_view_list *) R_ExternalPtrAddr(root_view);
 
@@ -2929,13 +2943,13 @@ SEXP mizu_view_resolve_id(const char *id, SEXP keeper) {
   char shm_name[MIZU_NAME_MAX];
   int32_t path[MIZU_VIEW_MAX_PATH];
   int path_len = 0;
-  int rc = mizu_view_parse_id(id, shm_name, sizeof(shm_name), path,
-                              &path_len);
-  if (rc < 0) return R_NilValue;
+  mizu_view_id_kind rc = mizu_view_parse_id(id, shm_name, sizeof(shm_name),
+                                            path, &path_len);
+  if (rc == MIZU_VIEW_ID_BAD) return R_NilValue;
   SEXP shm_ptr = PROTECT(mizu_view_open_consumer(shm_name));
   mizu_shm *shm = (mizu_shm *) R_ExternalPtrAddr(shm_ptr);
   SEXP anchor = keeper != R_NilValue ? keeper : shm_ptr;
-  SEXP result = PROTECT(rc == 0 ?
+  SEXP result = PROTECT(rc == MIZU_VIEW_ID_ROOT ?
     mizu_view_dispatch_by_magic(anchor, shm_name) :
     mizu_view_walk_path((unsigned char *) shm->addr, (int64_t) shm->size,
                         path, path_len, anchor));
@@ -3035,12 +3049,12 @@ static int mizu_view_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
   char shm_name[MIZU_NAME_MAX];
   int32_t path[MIZU_VIEW_MAX_PATH];
   int path_len = 0;
-  int rc = mizu_view_parse_id(CHAR(STRING_ELT(id, 0)), shm_name,
-                              sizeof(shm_name), path, &path_len);
-  if (rc < 0) return -1;
+  mizu_view_id_kind rc = mizu_view_parse_id(CHAR(STRING_ELT(id, 0)), shm_name,
+                                            sizeof(shm_name), path, &path_len);
+  if (rc == MIZU_VIEW_ID_BAD) return -1;
   mizu_shm *shm = mizu_view_chain_shm(elt);
   if (shm == NULL) return -1;
-  if (rc == 0)
+  if (rc == MIZU_VIEW_ID_ROOT)
     mizu_view_root_descriptor((unsigned char *) shm->addr, length, attrs,
                               na_free);
   else
@@ -3100,8 +3114,9 @@ static SEXP mizu_view_unwrap_remote(unsigned char *base, int64_t region_size,
   char shm_name[MIZU_NAME_MAX];
   int32_t path[MIZU_VIEW_MAX_PATH];
   int path_len = 0;
-  int rc = mizu_view_parse_id(id, shm_name, sizeof(shm_name), path, &path_len);
-  if (rc < 0)
+  mizu_view_id_kind rc = mizu_view_parse_id(id, shm_name, sizeof(shm_name),
+                                            path, &path_len);
+  if (rc == MIZU_VIEW_ID_BAD)
     Rf_error("mizu: invalid MIZL remote leaf — corrupt or newer region");
 
   SEXP shm_ptr = PROTECT(mizu_view_open_consumer_or_null(shm_name));
@@ -3112,11 +3127,11 @@ static SEXP mizu_view_unwrap_remote(unsigned char *base, int64_t region_size,
 
   int64_t rlength = 0, rattrs = 0;
   int rna_free = 0;
-  SEXP result = PROTECT(rc == 0 ?
+  SEXP result = PROTECT(rc == MIZU_VIEW_ID_ROOT ?
     mizu_view_dispatch_by_magic(shm_ptr, shm_name) :
     mizu_view_walk_path((unsigned char *) shm->addr, (int64_t) shm->size,
                         path, path_len, shm_ptr));
-  if (rc == 0)
+  if (rc == MIZU_VIEW_ID_ROOT)
     mizu_view_root_descriptor((unsigned char *) shm->addr, &rlength, &rattrs,
                               &rna_free);
   else

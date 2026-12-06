@@ -73,17 +73,17 @@ static void chan_binding(mizu_r_handle *h, mizu_binding *b) {
   b->ident = MIZU_R_IDENT;
 }
 
-/* Build the extptr around a created/attached core handle: the prot chain
-   ([0] the zc view cache's wrap table, [1] the pin chain, [2] the decline
-   record, [3] the notify state env, [4] the notify waiter workspace) and
-   the finalizer. */
+/* Build the extptr around a created/attached core handle: its prot chain
+   and finalizer. */
 static SEXP chan_wrap(mizu_r_handle *h) {
-  SEXP prot = PROTECT(Rf_allocVector(VECSXP, 5));
-  SET_VECTOR_ELT(prot, 0, Rf_allocVector(VECSXP, MIZU_OPEN_CACHE_MAX));
-  h->zoc.wraps = VECTOR_ELT(prot, 0);
+  h->role = MIZU_R_ROLE_CHANNEL;
+  SEXP prot = PROTECT(Rf_allocVector(VECSXP, MIZU_CHAN_PROT_SIZE));
+  SET_VECTOR_ELT(prot, MIZU_CHAN_PROT_ZOC,
+                 Rf_allocVector(VECSXP, MIZU_OPEN_CACHE_MAX));
+  h->zoc.wraps = VECTOR_ELT(prot, MIZU_CHAN_PROT_ZOC);
   h->prot = prot;
-  h->pin_slot = 1;
-  h->decline_slot = 2;
+  h->pin_slot = MIZU_CHAN_PROT_PIN;
+  h->decline_slot = MIZU_CHAN_PROT_DECLINE;
   SEXP xp = PROTECT(R_MakeExternalPtr(h, mizu_chan_tag, prot));
   R_RegisterCFinalizerEx(xp, mizu_chan_finalizer, TRUE);
   Rf_setAttrib(xp, R_ClassSymbol, mizu_class_channel);
@@ -454,30 +454,33 @@ SEXP mizu_channel_recv_batch_call(SEXP xp, SEXP n_sexp, SEXP timeout) {
   return out;
 }
 
-/* The async drain's receive (R/promise.R): n == 0 a single message,
-   n >= 1 a batch of up to n; never parks — the drain holds its arm's
-   availability verdict and re-arms on the timeout sentinel. A
+/* The async drain's receives (R/promise.R) never park — the drain holds its
+   arm's availability verdict and re-arms on the timeout sentinel. A
    foreign-payload decline comes back as the interned condition VALUE
    (the drain matches it by identity with mizu_decline_check) instead of
    a signal: a per-message tryCatch was the drain's per-item floor.
    Genuine failures raise as the public verbs do. */
-SEXP mizu_channel_recv_notify(SEXP xp, SEXP n_sexp) {
+SEXP mizu_channel_recv_notify(SEXP xp) {
+  mizu_r_handle *h = chan_get(xp);
+  mizu_channel *c = (mizu_channel *) h->core;
+  mizu_r_recv_begin(h);
+  mizu_status st = chan_recv1(h, c, 0);
+  if (st == MIZU_ERR) {
+    SEXP decline = VECTOR_ELT(h->prot, h->decline_slot);
+    if (decline != R_NilValue) return decline;
+    chan_raise(c);
+  }
+  if (st != MIZU_OK) return status_sentinel(st);
+  return chan_recv1_value(h);
+}
+
+SEXP mizu_channel_recv_batch_notify(SEXP xp, SEXP n_sexp) {
   mizu_r_handle *h = chan_get(xp);
   mizu_channel *c = (mizu_channel *) h->core;
   const int n = Rf_asInteger(n_sexp);
-  if (n == NA_INTEGER || n < 0) Rf_error("mizu: n must be non-negative");
+  if (n == NA_INTEGER || n < 1) Rf_error("mizu: n must be at least 1");
   mizu_r_recv_begin(h);
-  if (n == 0) {
-    mizu_status st = chan_recv1(h, c, 0);
-    if (st == MIZU_ERR) {
-      SEXP decline = VECTOR_ELT(h->prot, h->decline_slot);
-      if (decline != R_NilValue) return decline;
-      chan_raise(c);
-    }
-    if (st != MIZU_OK) return status_sentinel(st);
-    return chan_recv1_value(h);
-  }
-  /* the batch form, sized from availability as mizu_channel_recv_batch */
+  /* sized from availability as mizu_channel_recv_batch */
   size_t cap = (size_t) n;
   const size_t avail = mizu_channel_avail(c);
   if (avail != 0 && avail < cap) cap = avail;

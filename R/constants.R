@@ -14,6 +14,12 @@ mizu_init_constants <- function() {
     notify_scan_n = constants[["MIZU_NOTIFY_SCAN_N"]],
     map_morsel_cap = constants[["MIZU_MAP_MORSEL_CAP"]],
     map_morsels_per_runner = constants[["MIZU_MAP_MORSELS_PER_RUNNER"]],
+    run_outcome = c(
+      retired = constants[["MIZU_RUN_RETIRED"]],
+      shutdown = constants[["MIZU_RUN_SHUTDOWN"]],
+      continue = constants[["MIZU_RUN_CONTINUE"]],
+      fatal = constants[["MIZU_RUN_FATAL"]]
+    ),
     map_ctx_cache_max = 8L,
     map_stream_chunks_per_worker = 32L,
     map_stream_window_per_worker = 2L

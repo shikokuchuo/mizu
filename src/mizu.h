@@ -51,6 +51,45 @@ SEXP R_mkClosure(SEXP formals, SEXP body, SEXP env);
 #define MIZU_R_CHANNEL_SLOT_MIN 64u
 #define MIZU_NOTIFY_QUANTUM_N 2048
 #define MIZU_NOTIFY_SCAN_N 64
+#define MIZU_R_ROLE_CHANNEL ((mizu_role) -1)
+
+typedef enum mizu_run_outcome {
+  MIZU_RUN_RETIRED = MIZU_STEP_RETIRED,
+  MIZU_RUN_SHUTDOWN = MIZU_STEP_SHUTDOWN,
+  MIZU_RUN_CONTINUE = 0,
+  MIZU_RUN_FATAL = 1
+} mizu_run_outcome;
+
+#define MIZU_WORKER_STATE_N (MIZU_WK_REAPING + 1)
+#define MIZU_SUBMITTER_STATE_N (MIZU_SUB_REAPING + 1)
+#define MIZU_SLOT_STATE_N (MIZU_RS_LOST + 1)
+#define MIZU_PARK_STATE_N (MIZU_WPK_WAKING + 1)
+
+typedef enum mizu_submit_mode {
+  SUBMIT_RAISE = 0,
+  SUBMIT_TRY = 1
+} mizu_submit_mode;
+
+typedef enum mizu_spec_slot {
+  MIZU_SPEC_CODE = 0,
+  MIZU_SPEC_KIND = 1,
+  MIZU_SPEC_POSITIONAL = 2,
+  MIZU_SPEC_NAMED = 3,
+  MIZU_SPEC_SIZE = 4
+} mizu_spec_slot;
+
+typedef enum mizu_collect_mode {
+  COLLECT_RAISE = 0,
+  COLLECT_BOX_OUTCOME = 1,
+  COLLECT_BOX_ALL = 2
+} mizu_collect_mode;
+
+typedef enum mizu_exec_fail_mode {
+  MIZU_EXEC_FAIL_NONE = 0,
+  MIZU_EXEC_FAIL_DECODE = 1,
+  MIZU_EXEC_FAIL_GONE = 2
+} mizu_exec_fail_mode;
+
 /* Gate-swept map geometry: the per-runner morsel target and constant grain. */
 #define MIZU_MAP_MORSEL_CAP 256
 #define MIZU_MAP_MORSELS_PER_RUNNER 256
@@ -70,26 +109,39 @@ typedef struct mizu_zc_cache_s {
   uint64_t hits, misses;
 } mizu_zc_cache;
 
+typedef enum mizu_chan_prot_slot {
+  MIZU_CHAN_PROT_ZOC = 0,
+  MIZU_CHAN_PROT_PIN,
+  MIZU_CHAN_PROT_DECLINE,
+  MIZU_CHAN_PROT_NOTIFY,
+  MIZU_CHAN_PROT_NOTIFY_WS,
+  MIZU_CHAN_PROT_SIZE
+} mizu_chan_prot_slot;
+
+typedef enum mizu_pool_prot_slot {
+  MIZU_POOL_PROT_EVAL = 0,
+  MIZU_POOL_PROT_TRACE,
+  MIZU_POOL_PROT_MAP,
+  MIZU_POOL_PROT_ZOC,
+  MIZU_POOL_PROT_PIN,
+  MIZU_POOL_PROT_DECLINE,
+  MIZU_POOL_PROT_NOTIFY,
+  MIZU_POOL_PROT_NOTIFY_WS,
+  MIZU_POOL_PROT_SIZE
+} mizu_pool_prot_slot;
+
 /* The channel/pool extptr's address and the binding ctx. The core handle
    (a mizu_channel or mizu_pool) is opaque; everything R-side rides here: the
    prot chain (GC-visible slots) and the zc view cache — keyed on SEXP views,
-   so it cannot live in the R-free core. Channel prot: [0] zoc wraps,
-   [1] pin chain, [2] decline record, [3] notify state env, [4] notify
-   waiter workspace. Pool prot: [0] eval env, [1] trace fn, [2] map cache,
-   [3] zoc wraps, [4] pin chain, [5] decline record, [6] notify state env,
-   [7] notify waiter workspace. */
-#define MIZU_CHAN_NTFY_SLOT 3
-#define MIZU_POOL_NTFY_SLOT 6
-#define MIZU_CHAN_NTFY_WS_SLOT 4
-#define MIZU_POOL_NTFY_WS_SLOT 7
+   so it cannot live in the R-free core. */
 typedef struct mizu_r_handle_s {
   mizu_handle *core;         /* the core handle; NULL after destroy */
   SEXP prot;                /* the extptr's prot chain */
   SEXP xp;                  /* pool: weak back-ref to the own extptr, read by
                                the current-pool accessor; NULL on channels */
   long self_pid;            /* fork guard */
-  int role;                 /* pool: MIZU_ROLE_*; channel: -1 */
-  int exec_fail;            /* pool, test-only: fail the next task-frame
+  mizu_role role;           /* pool role, MIZU_R_ROLE_CHANNEL on channels */
+  mizu_exec_fail_mode exec_fail; /* pool, test-only: fail the next task-frame
                                decode (mizu_pool_exec_fail) */
   int pin_slot;             /* prot slot of the pin chain */
   int decline_slot;         /* prot slot of the decline record (a stashed
@@ -343,11 +395,16 @@ size_t mizu_interop_write(unsigned char *dst, size_t limit, SEXP x,
 size_t mizu_interop_write_scoped(unsigned char *dst, size_t limit, SEXP x,
                                  mizu_ix_decline *rec, uint32_t caps);
 SEXP mizu_interop_read(const unsigned char *buf, size_t len);
-/* The refs mode of the value reader: with refs, a 0x13 leaf resolves to
-   a view (the task decode, the map descriptor reader, and the pool's
-   collect-side result reader); without, it raises the builder decline
-   (the channel value reader). */
-SEXP mizu_interop_read_mode(const unsigned char *buf, size_t len, int refs);
+typedef enum mizu_ix_refs {
+  IX_REFS_DECLINE = 0,
+  IX_REFS_RESOLVE = 1,
+  IX_REFS_MARKER = 2
+} mizu_ix_refs;
+
+/* The value reader's 0x13 mode: resolve to a view, decline, or preserve the
+   identifier as a classed string (the conformance hook). */
+SEXP mizu_interop_read_mode(const unsigned char *buf, size_t len,
+                            mizu_ix_refs refs);
 /* The err tag (0x11) framer: cond as the bounded top-level error value —
    truncated to fit inline_max by construction, so the caller stamps INLINE
    with the keeperless claim (the writer cannot fail). A mizu_error_remote
@@ -394,12 +451,18 @@ SEXP mizu_interop_attrs_build(SEXP value, SEXP attrs, int validate);
    zero-copy filter in zc.c. */
 int mizu_interop_names_ok(SEXP names);
 int mizu_interop_strings_utf8(SEXP x, size_t *bytes);
+typedef enum mizu_str1_result {
+  MIZU_STR1_DECLINE = -1,
+  MIZU_STR1_NO = 0,
+  MIZU_STR1_STAGED = 1
+} mizu_str1_result;
+
 /* The foreign STR1: the top-level length-1 string tier, normalized to
-   UTF-8 (latin1 translated, CE_BYTES declined). 1 staged, 0 not a
-   length-1 string, -1 decline (the record filled). */
-int mizu_interop_str1_foreign(mizu_slot_hdr *hdr, unsigned char *payload,
-                              uint32_t inline_max, SEXP x,
-                              mizu_ix_decline *rec);
+   UTF-8 (latin1 translated, CE_BYTES declined with the record filled). */
+mizu_str1_result mizu_interop_str1_foreign(mizu_slot_hdr *hdr,
+                                           unsigned char *payload,
+                                           uint32_t inline_max, SEXP x,
+                                           mizu_ix_decline *rec);
 /* The zc ref leaf's conservative reservation in a plan/count walk: the
    fresh region's name length is known only at the checkout, so the fit
    decision uses the bound and the actual write never exceeds it. */
@@ -428,6 +491,7 @@ typedef struct {
   int has_ref;
   size_t zc_ref_size;  /* the selected write's actual ref-leaf size */
 } mizu_ix_plan;
+int mizu_interop_spec_check(SEXP spec);
 /* The task stream (0x12) writer: emits off the spec's components (code,
    positional, named) — two-pass, NULL dst sizes and qualifies (0 = a
    non-portable argument, the record filled). Refs are always on: a
@@ -435,7 +499,7 @@ typedef struct {
    marks the region REFHELD. With h != NULL the selected zc_node stages
    one SHM_VEC checkout mid-write (the write pass only — the count walks
    size a conservative reservation); a mid-write checkout failure returns
-   SIZE_MAX, the caller re-running with no_zc = 1. inline_max is the zc
+   IXW_ABANDON, the caller re-running with no_zc = 1. inline_max is the zc
    floor gate. plan non-NULL runs the walk in record mode (zc_node
    R_NilValue): the optimistic write flips to count-only at the first
    candidate, the plan filled for the caller's arithmetic selection.
@@ -443,19 +507,20 @@ typedef struct {
    eligibility). A selected write may pass the plan back: candidate
    recording stays off and zc_ref_size returns the actual ref-leaf size,
    so the caller checks base + zc_ref_size == the returned stream length. */
-size_t mizu_interop_write_task(unsigned char *dst, size_t limit, SEXP spec,
-                               uint32_t target, uint64_t ident,
-                               mizu_ix_decline *rec, mizu_handle *h,
-                               uint32_t caps, uint32_t inline_max,
-                               SEXP zc_node, size_t zc_size, int no_zc,
-                               mizu_ix_plan *plan);
-size_t mizu_interop_write_task_scoped(unsigned char *dst, size_t limit,
-                                      SEXP spec, uint32_t target,
-                                      uint64_t ident, mizu_ix_decline *rec,
-                                      mizu_handle *h, uint32_t caps,
-                                      uint32_t inline_max, SEXP zc_node,
-                                      size_t zc_size, int no_zc,
-                                      mizu_ix_plan *plan);
+typedef enum mizu_ixw_status {
+  IXW_OK = 0,
+  IXW_DECLINE = 1,
+  IXW_ABANDON = 2
+} mizu_ixw_status;
+
+mizu_ixw_status mizu_interop_write_task(
+  unsigned char *dst, size_t limit, SEXP spec, uint32_t target, uint64_t ident,
+  mizu_ix_decline *rec, mizu_handle *h, uint32_t caps, uint32_t inline_max,
+  SEXP zc_node, size_t zc_size, int no_zc, mizu_ix_plan *plan, size_t *out_n);
+mizu_ixw_status mizu_interop_write_task_scoped(
+  unsigned char *dst, size_t limit, SEXP spec, uint32_t target, uint64_t ident,
+  mizu_ix_decline *rec, mizu_handle *h, uint32_t caps, uint32_t inline_max,
+  SEXP zc_node, size_t zc_size, int no_zc, mizu_ix_plan *plan, size_t *out_n);
 /* The exec-hook decode of a task stream: validates the header and the
    per-kind shape off the cursor, returns the submitter identity through
    ident_out ahead of every field read (so even a torn stream fails the
@@ -516,7 +581,7 @@ mizu_shm *mizu_spill_get_zc_raise(mizu_handle *h, size_t n);
    failed allocation abandons the stage with nothing pinned. ctx is the
    stage hook's binding ctx (the mizu_r_handle). Cold: called
    only on the pinned tiers (which already pay the serialize pass). */
-void mizu_r_pin(mizu_handle *h, void *ctx, SEXP x) MIZU_COLD;
+void mizu_r_pin(mizu_handle *h, mizu_r_handle *ctx, SEXP x) MIZU_COLD;
 /* Serialized streams over the core's mizu_stage_bytes reservation. The
    writer must produce exactly n bytes; a short write or R longjmp publishes
    nothing and leaves the core checkout for the next operation's rollback.
@@ -524,7 +589,8 @@ void mizu_r_pin(mizu_handle *h, void *ctx, SEXP x) MIZU_COLD;
    stream claims keeperless only after its complete write. */
 void mizu_payload_stage_serialize(mizu_slot_hdr *hdr, unsigned char *payload,
                                   uint32_t inline_max, SEXP x, size_t n,
-                                  mizu_handle *h, void *ctx, int inline_ready);
+                                  mizu_handle *h, mizu_r_handle *ctx,
+                                  int inline_ready);
 /* A self-contained byte stream over INLINE / arena / SHM_RAW. The writer
    repeats the sizing pass into each destination and must return n. Inline
    claims keeperless; the out-of-line tiers retain no pin. */
@@ -543,7 +609,7 @@ void mizu_payload_stage_interop(mizu_slot_hdr *hdr, unsigned char *payload,
    SHM_RAW. ctx is the stage hook's binding ctx. */
 void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
                         uint32_t inline_max, SEXP x, mizu_handle *h,
-                        void *ctx);
+                        mizu_r_handle *ctx);
 /* Materialize an INLINE / RAWVEC / SHM_RAW payload, or wrap a SHM_VEC / REF
    payload as an ALTREP view. ctx carries the handle's open cache (via
    mizu_read_region) and the R-side view cache; a vanished out-of-line region
@@ -639,8 +705,8 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
    section and aux carries the write's actual total (the size pass's
    reservation counts clean leaves' unspent bitmap bytes). */
 void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
-                   size_t total, mizu_handle *h, void *ctx, int foreign,
-                   mizu_view_layout_plan *plan);
+                   size_t total, mizu_handle *h, mizu_r_handle *ctx,
+                   int foreign, mizu_view_layout_plan *plan);
 SEXP mizu_zc_ref_id(SEXP x, uint32_t max_len, int foreign, uint32_t caps);
 int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
                       uint32_t inline_max, SEXP x, int foreign, uint32_t caps);
@@ -673,7 +739,6 @@ SEXP mizu_zc_view_check_call(SEXP x);
 SEXP mizu_zc_refcount_call(SEXP x);
 SEXP mizu_zc_armed_bytes_call(void);
 SEXP mizu_zc_gc_boundary_set_call(SEXP bytes);
-SEXP mizu_zc_fl_info(mizu_handle *h);
 
 // Classed error conditions (condition.c) -------------------------------------------
 
@@ -821,7 +886,12 @@ static inline void mizu_priv_set(int slot, SEXP x) {
 
 // init / fini hooks -----------------------------------------------------------------
 
-enum { NTFY_TASK = 0, NTFY_ANY = 1, NTFY_ALL = 2, NTFY_MAP = 3 };
+typedef enum ntfy_mode {
+  NTFY_TASK = 0,
+  NTFY_ANY = 1,
+  NTFY_ALL = 2,
+  NTFY_MAP = 3
+} ntfy_mode;
 
 /* The notify bridge (notify_r.c): init installs its tags/symbols, fini
    (before the death-listener teardown the watches ride on) stops every
@@ -928,7 +998,8 @@ SEXP mizu_channel_send_error_call(SEXP, SEXP);
 SEXP mizu_channel_send_batch_call(SEXP, SEXP);
 SEXP mizu_channel_recv_call(SEXP, SEXP);
 SEXP mizu_channel_recv_batch_call(SEXP, SEXP, SEXP);
-SEXP mizu_channel_recv_notify(SEXP, SEXP);
+SEXP mizu_channel_recv_notify(SEXP);
+SEXP mizu_channel_recv_batch_notify(SEXP, SEXP);
 SEXP mizu_channel_close_call(SEXP, SEXP);
 SEXP mizu_channel_close_signal_call(SEXP);
 SEXP mizu_channel_alive_call(SEXP);
@@ -993,6 +1064,9 @@ SEXP mizu_pool_notify_remove(SEXP, SEXP);
 SEXP mizu_pool_notify_find(SEXP);
 SEXP mizu_pool_notify_count(SEXP);
 SEXP mizu_pool_notify_flush(SEXP);
+#ifdef MIZU_TEST_HOOKS
+SEXP mizu_test_pool_notify_conflict_path(SEXP);
+#endif
 void mizu_r_notify_refuse(mizu_r_handle *h, const mizu_task *ts, size_t n);
 #ifdef MIZU_TEST_HOOKS
 void mizu_test_notify_post_announce(void);
@@ -1044,9 +1118,11 @@ int mizu_map_view_locate(SEXP keeper, char *name, size_t name_cap,
                          int64_t *off, int *type, int64_t *length,
                          const void **data, int **clean);
 /* rng.c */
+extern SEXP mizu_rs_sym;
 SEXP mizu_map_rng_base(SEXP);
 SEXP mizu_map_rng_seek(SEXP, SEXP);
 SEXP mizu_map_rng_install(SEXP);
+void mizu_map_rng_step(int *);
 /* zc.c */
 SEXP mizu_zc_view_name_call(SEXP);
 SEXP mizu_view_align64_call(SEXP);

@@ -70,9 +70,9 @@ test_that("a drain queued behind a timeout disarm leaves the message in the ring
   p <- channel_pair()
   on.exit(channel_end(p))
   o <- observe(mizu_recv_async(p[["host"]], timeout = 0.05))
-  Sys.sleep(0.1) # the timer is now due, but the loop has not run it
-  mizu_send(p[["peer"]], 3L) # the publish schedules a drain behind the timer
-  Sys.sleep(0.1) # let the watch's execLaterNative2 land in the queue
+  expect_true(wait_timer_due())
+  mizu_send(p[["peer"]], 3L)
+  expect_true(wait_notify_sends(p[["peer"]]))
   expect_true(pump_until(function() settled(o)))
   expect_s3_class(o$error, "mizu_timeout")
   expect_identical(mizu_recv(p[["host"]], 0), 3L)
@@ -1207,8 +1207,8 @@ test_that("a removed first waiter leaves the rest of the registry settling", {
 })
 
 test_that("bulk waiters hash the conflict check: disjoint coexist, overlapping error", {
+  skip_if_no_test_hooks()
   skip_if_no_promises()
-  # 50 x 50 crosses the linear/hash crossover of the conflict check
   p <- pool_pair(
     max_submitters = 1L,
     result_slots = 128L,
@@ -1219,6 +1219,7 @@ test_that("bulk waiters hash the conflict check: disjoint coexist, overlapping e
   ts <- lapply(seq_len(100L), function(i) mizu_submit(ctrl, j, j = i))
   o1 <- observe(mizu_collect_all_async(ts[1:50]))
   expect_error(mizu_collect_all_async(ts[1:50]), "pending consumer")
+  expect_identical(.Call(mizu:::mizu_test_pool_notify_conflict_path, ctrl), 2L)
   o2 <- observe(mizu_collect_all_async(ts[51:100]))
   expect_identical(.Call(mizu:::mizu_pool_notify_count, ctrl), 2L)
   while (pool_step(p) == 1L) {
@@ -1420,9 +1421,11 @@ test_that("pool stop rejects an armed map promise and cancels its watchdog", {
   expect_true(pump_until(function() settled(o)))
   expect_s3_class(o$error, "mizu_error_stopped")
   expect_true(m[["done"]])
-  # the cancelled watchdog never fires: quiet a beat past its 1 s cadence
+  # the cancelled watchdog never fires: quiet a beat past its cadence
   t0 <- Sys.time()
-  while (as.numeric(Sys.time() - t0, units = "secs") < 1.2) {
+  while (
+    as.numeric(Sys.time() - t0, units = "secs") < mizu:::map_watchdog_secs + 0.2
+  ) {
     later::run_now(0.05)
   }
 })

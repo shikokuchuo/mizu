@@ -564,3 +564,22 @@ test_that("an unbound-value node reads back", {
   expect_identical(length(x), 1L)
   expect_error(v <- x[[1L]], "Unbound")
 })
+
+test_that("condition flattening retains a field at the exact codec budget", {
+  cond <- structure(
+    list(message = strrep("m", 34L), call = NULL, field = 42L),
+    class = c("mizu_test_error", "error", "condition")
+  )
+  encoded <- .Call(mizu:::mizu_codec_write_call, cond)
+  slot_size <- length(encoded) + test_constants[["MIZU_RS_HDR_SIZE"]]
+  expect_identical(slot_size, 256L)
+  p <- pool_pair(slot_size = slot_size)
+  on.exit(pool_end(p))
+  t <- mizu_submit(p[["ctrl"]], stop(cond), cond = cond)
+  pool_step(p)
+  err <- tryCatch(mizu_collect(t, timeout = 5), error = identity)
+  expect_identical(err[["message"]], cond[["message"]])
+  expect_identical(err[["field"]], 42L)
+  expect_null(err[["dropped_fields"]])
+  expect_identical(.Call(mizu:::mizu_codec_write_call, err), encoded)
+})

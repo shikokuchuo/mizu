@@ -12,27 +12,32 @@ test_that("mizu_prune reaps the orphans of a hard-killed process", {
   skip_if_no_child_mizu()
   skip_if_no_reaper() # a zombie's PID is not free for the reaper
   f <- tfile()
+  g <- tfile()
+  kill_source <- paste(deparse(kill_hard), collapse = "\n")
 
   mizu:::mizu_spawn(sprintf(
     '
     library(mizu)
+    kill_hard <- %s
     xp <- .Call(mizu:::mizu_region_create, 4096)
     tmp <- paste0(%s, ".tmp")
     writeLines(.Call(mizu:::mizu_region_name, xp), tmp)
     file.rename(tmp, %s)
-    Sys.sleep(0.2)                       # let the host observe the orphan
-    tools::pskill(Sys.getpid(), tools::SIGKILL)
+    while (!file.exists(%s)) Sys.sleep(0.05)
+    kill_hard(Sys.getpid())
   ',
+    kill_source,
     deparse(f),
-    deparse(f)
+    deparse(f),
+    deparse(g)
   ))
 
   expect_true(wait_for_file(f))
   nm <- readLines(f)
 
-  # the orphan is openable regardless of whether the kill has landed yet
   ro <- .Call(mizu:::mizu_region_open, nm, FALSE)
   expect_gte(.Call(mizu:::mizu_region_size, ro), 4096)
+  expect_true(file.create(g))
 
   # after SIGKILL: the creator ran no finalizers, so only the reaper can
   # reclaim the name (poll: the kill has to land first)

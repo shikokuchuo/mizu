@@ -26,7 +26,7 @@ test_that("a live process's exit sets the fired flag", {
   w <- .Call(mizu:::mizu_death_watch_call, pid, NULL, 0L, FALSE)
   expect_false(.Call(mizu:::mizu_death_fired_call, w))
 
-  tools::pskill(pid)
+  kill_hard(pid)
   expect_true(wait_until(.Call(mizu:::mizu_death_fired_call, w)))
   .Call(mizu:::mizu_death_stop_call, w)
 })
@@ -40,7 +40,11 @@ test_that("peer death unparks a parked waiter", {
   expect_false(.Call(mizu:::mizu_death_fired_call, w))
 
   # kill lands while parked; the listener converts it into a directed unpark
-  system(sprintf("(sleep 0.3; kill %d) >/dev/null 2>&1", pid), wait = FALSE)
+  mizu:::mizu_spawn(sprintf(
+    "Sys.sleep(0.3); (%s)(%d)",
+    paste(deparse(kill_hard), collapse = "\n"),
+    pid
+  ))
   rc <- .Call(mizu:::mizu_park_call, xp, 0L, 30000L, TRUE)
   expect_identical(rc, 0L)
   expect_true(.Call(mizu:::mizu_death_fired_call, w))
@@ -54,7 +58,8 @@ test_that("stopped watches are inert and handles single-shot", {
   w <- .Call(mizu:::mizu_death_watch_call, pid, NULL, 0L, FALSE)
   .Call(mizu:::mizu_death_stop_call, w)
   expect_error(.Call(mizu:::mizu_death_fired_call, w), "stopped")
-  tools::pskill(pid)
+  kill_hard(pid)
+  expect_true(wait_until(!pid_alive(pid)))
 })
 
 test_that("death-watch entries reject foreign handles", {

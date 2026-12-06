@@ -5,6 +5,22 @@
 # in-process via pool_pair: the single-step harness makes both the counts
 # and the publish cadence deterministic.
 
+test_that("registry label tables cover the core enum ranges", {
+  labels <- list(
+    mizu:::worker_states,
+    mizu:::submitter_states,
+    mizu:::slot_states,
+    mizu:::park_states
+  )
+  counts <- test_constants[c(
+    "MIZU_WORKER_STATE_N",
+    "MIZU_SUBMITTER_STATE_N",
+    "MIZU_SLOT_STATE_N",
+    "MIZU_PARK_STATE_N"
+  )]
+  expect_identical(unname(lengths(labels)), unname(unlist(counts)))
+})
+
 test_that("worker stats count tasks and publish at park cadence, not per task", {
   skip_on_cran() # a timed idle step must park: wall-clock cadence
   p <- pool_pair()

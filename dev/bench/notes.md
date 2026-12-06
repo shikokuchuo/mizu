@@ -2639,3 +2639,29 @@ one per successful transition; the shared-memory transition is unchanged.
 
 Status: full release suite 6516 pass / 0 fail / 0 warn, with 43 expected skips;
 focused morsel protocol suite 85 pass.
+
+## 2026-12-06 — Phase 5 typed domains and test hardening (e928f9e + working tree)
+
+A/B isolation, log only: `e928f9e` against the final Phase 5 working tree. R
+4.6.2, Apple clang 21 with the usual `-flto`, M4 Pro; freshly installed
+identical release arms with no debug or test hooks. Thirty alternating AB/BA
+pairs per row, two driver warmups per arm, using fresh single-worker pool
+processes and one raw measurement per invocation. Samples contain 20000 constant
+tasks, 5000 ordinary-closure tasks or 50000 seeded-map elements. No best-known
+update.
+
+| row | baseline median | candidate median | paired difference median (IQR) | paired ratio median |
+|---|---:|---:|---:|---:|
+| `task-constant` (us/task) | 1.100 | 1.200 | +0.100 (0.1875) | 1.091 |
+| `task-closure` (us/task) | 3.600 | 3.400 | -0.100 (0.4000) | 0.972 |
+| `seeded-map` (us/element) | 0.810 | 0.880 | -0.010 (0.1650) | 0.985 |
+
+The tiny constant-task row is slower in 20/30 pairs. Its 0.100 us/task paired
+median cost is explicitly accepted for the task-decode unwind-safety mechanism;
+the difference sits within its paired IQR. Closure and seeded-map differences
+are within their paired spreads, with balanced slower-pair counts. No other
+repeatable slowdown remains. Both hook-built allocation controls remain at
+0.000 allocations per constant decode and 11.000 per ordinary closure decode.
+
+Status: exact-final release suite 6913 pass / 0 fail / 0 warn, with 46 expected
+skips; debug/hook suite, allocation controls and cross-language legs green.

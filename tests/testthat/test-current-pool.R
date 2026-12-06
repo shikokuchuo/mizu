@@ -4,11 +4,31 @@
 # process by the pool_pair()/pool_step() harness.
 
 test_that("mizu_current_pool() is NULL outside a task", {
-  skip_on_cran() # a finalizer from an earlier file's test must have run at gc()
-  # a prior file's erroring stepped task may have stranded the borrowed
-  # global on a since-unreachable worker: its finalizer clears it
-  gc()
   expect_null(mizu_current_pool())
+})
+
+test_that("an erroring stepped task restores the current pool", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  t <- mizu_submit(p[["ctrl"]], stop("task boom"))
+  expect_identical(pool_step(p), 1L)
+  expect_null(mizu_current_pool())
+  expect_error(mizu_collect(t, timeout = 5), "task boom")
+})
+
+test_that("an infrastructure error does not strand the current pool", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  mizu_pool_trace(p[["wk"]], function(event, id) {
+    if (event == "done") stop("hook boom")
+  })
+  t <- mizu_submit(p[["ctrl"]], {
+    s <- mizu_submit(mizu_current_pool(), 42L)
+    mizu_collect(s, timeout = 5)
+  })
+  expect_error(pool_step(p), class = "mizu_error")
+  expect_null(mizu_current_pool())
+  mizu_pool_trace(p[["wk"]], NULL)
 })
 
 test_that("mizu_current_pool() does not stick after a stepped task", {

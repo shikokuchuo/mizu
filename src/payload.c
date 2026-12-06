@@ -198,7 +198,8 @@ void mizu_payload_stage_codec(mizu_slot_hdr *hdr, unsigned char *payload,
 
 void mizu_payload_stage_serialize(mizu_slot_hdr *hdr, unsigned char *payload,
                                   uint32_t inline_max, SEXP x, size_t n,
-                                  mizu_handle *h, void *ctx, int inline_ready) {
+                                  mizu_handle *h, mizu_r_handle *ctx,
+                                  int inline_ready) {
   unsigned char *dst = payload_reserve(hdr, payload, inline_max, n, h);
   if (!inline_ready && mizu_view_serialize_into(dst, n, x) != n)
     Rf_error("mizu: payload write mismatch");
@@ -244,13 +245,14 @@ void mizu_payload_spill_task(mizu_slot_hdr *hdr, unsigned char *payload,
                              size_t n, mizu_handle *h, uint32_t caps,
                              uint32_t inline_max) {
   unsigned char *dst = payload_reserve(hdr, payload, inline_max, n, h);
-  size_t wrote = mizu_interop_write_task_scoped(
+  size_t wrote = 0;
+  const mizu_ixw_status status = mizu_interop_write_task_scoped(
     dst, n, spec, target, ident, NULL, h, caps, inline_max, R_NilValue, 0, 1,
-    NULL);
+    NULL, &wrote);
 #ifdef MIZU_TEST_HOOKS
   mizu_test_interop_short_rewrite(&wrote, MIZU_TEST_INTEROP_SHORT_TASK);
 #endif
-  if (wrote != n)
+  if (status != IXW_OK || wrote != n)
     Rf_error("mizu: task write mismatch");   /* the walk is deterministic */
 }
 
@@ -261,8 +263,7 @@ void mizu_payload_spill_task(mizu_slot_hdr *hdr, unsigned char *payload,
    alive until consumer-done. */
 void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
                         uint32_t inline_max, SEXP x, mizu_handle *h,
-                        void *ctx) {
-  mizu_r_handle *rh = (mizu_r_handle *) ctx;
+                        mizu_r_handle *rh) {
   /* the reader-language state (one predicted branch per stage): a foreign
      pool handle is the foreign result, its zero-copy admission the
      submitter's capability mask; same-language handles run unchanged */
@@ -286,7 +287,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
      off the shared pages. */
   if (mizu_zc_ref_stage(hdr, payload, inline_max, x, foreign,
                         rh->peer_caps)) {
-    mizu_r_pin(h, ctx, x);
+    mizu_r_pin(h, rh, x);
     return;
   }
   /* one raw probe per stage: the code drives the core's raw-tier
@@ -306,9 +307,14 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
     }
   } else if (foreign) {
     mizu_ix_decline rec = { 0, "", "", "" };
-    int s1 = mizu_interop_str1_foreign(hdr, payload, inline_max, x, &rec);
-    if (s1 > 0) return;
-    if (s1 < 0) mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
+    const mizu_str1_result s1 =
+      mizu_interop_str1_foreign(hdr, payload, inline_max, x, &rec);
+    switch (s1) {
+    case MIZU_STR1_STAGED: return;
+    case MIZU_STR1_DECLINE:
+      mizu_stop_not_portable(rec.path, rec.reason, rec.remedy);
+    case MIZU_STR1_NO: break;
+    }
   } else if (mizu_str1_stage(hdr, payload, inline_max, x)) {
     return;
   } else if (mizu_zc_eligible(x, inline_max, &total, 0, &plan) &&
@@ -320,7 +326,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
        the fresh region per SHM_VEC payload is dearer than the serialize
        copy: fall to SHM_RAW, whose region surrenders deterministically at
        consumer-done. */
-    mizu_zc_stage(hdr, payload, x, total, h, ctx, 0, &plan);
+    mizu_zc_stage(hdr, payload, x, total, h, rh, 0, &plan);
     return;
   }
   /* the reader-language branch: a foreign result writes interop only, the
@@ -333,7 +339,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
       /* the foreign zero-copy gate: the baseline layouts plus whatever
          the submitter's mask advertises; the layout write builds the
          validity-bitmap section for the foreign reader */
-      mizu_zc_stage(hdr, payload, x, total, h, ctx, 1, &plan);
+      mizu_zc_stage(hdr, payload, x, total, h, rh, 1, &plan);
       return;
     }
     mizu_ix_decline rec;
@@ -362,7 +368,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
      spill path's pin decision below. */
   mizu_zc_ref_reset();
   n = mizu_serialize_bounded(payload, inline_max, x);
-  mizu_payload_stage_serialize(hdr, payload, inline_max, x, n, h, ctx,
+  mizu_payload_stage_serialize(hdr, payload, inline_max, x, n, h, rh,
                                n <= (size_t) inline_max);
 }
 
@@ -463,15 +469,17 @@ SEXP mizu_payload_read(const mizu_slot_hdr *hdr, uint32_t kind,
 SEXP mizu_stream_read(const unsigned char *buf, size_t len,
                       mizu_read_ctx *ctx, int consume_foreign) {
   if (len == 0) Rf_error("mizu: corrupt payload stream");
+  if (mizu_stream_is_r_private(buf[0]))
+    return mizu_view_unserialize_from((unsigned char *) buf, len);
   switch (buf[0]) {
   case MIZU_INTEROP_MAGIC:
     /* the pool's collect-side result reader resolves a 0x13 leaf (a
        foreign result may carry one); the channel value reader declines */
-    return mizu_interop_read_mode(buf, len, !consume_foreign);
+    return mizu_interop_read_mode(
+      buf, len, consume_foreign ? IX_REFS_DECLINE : IX_REFS_RESOLVE
+    );
   case MIZU_CODEC_MAGIC:
     return mizu_codec_read(buf, len);
-  case 'B': case 'X': case 'A':
-    return mizu_view_unserialize_from((unsigned char *) buf, len);
   default:
     if (consume_foreign) {
       mizu_decline_foreign(ctx);
