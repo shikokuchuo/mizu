@@ -5,14 +5,16 @@
 test_that("the lock excludes other open file descriptions, even in-process", {
   skip_on_cran() # in-process flock exclusion on TMPDIR: NFS locks per process
   lf <- tempfile()
+  acquired <- test_constants[["MIZU_LIVE_ACQUIRED"]]
+  held <- test_constants[["MIZU_LIVE_HELD"]]
   h1 <- .Call(mizu:::mizu_live_open_call, lf)
-  expect_identical(.Call(mizu:::mizu_live_try_call, h1), 0L) # ACQUIRED
+  expect_identical(.Call(mizu:::mizu_live_try_call, h1), acquired)
 
   h2 <- .Call(mizu:::mizu_live_open_call, lf)
-  expect_identical(.Call(mizu:::mizu_live_try_call, h2), 1L) # HELD
+  expect_identical(.Call(mizu:::mizu_live_try_call, h2), held)
 
   .Call(mizu:::mizu_live_close_call, h1)
-  expect_identical(.Call(mizu:::mizu_live_try_call, h2), 0L) # holder gone
+  expect_identical(.Call(mizu:::mizu_live_try_call, h2), acquired)
   expect_error(.Call(mizu:::mizu_live_try_call, h1), "closed")
 })
 
@@ -62,7 +64,8 @@ test_that("a holder's death releases the lock to a probing survivor", {
     '
     library(mizu)
     h <- .Call(mizu:::mizu_live_open_call, %s)
-    if (.Call(mizu:::mizu_live_try_call, h) != 0L) stop("lock busy")
+    acquired <- mizu:::mizu_consts[["MIZU_LIVE_ACQUIRED"]]
+    if (.Call(mizu:::mizu_live_try_call, h) != acquired) stop("lock busy")
     tmp <- paste0(%s, ".tmp")
     writeLines(as.character(Sys.getpid()), tmp)
     file.rename(tmp, %s)
@@ -77,10 +80,16 @@ test_that("a holder's death releases the lock to a probing survivor", {
   pid <- as.integer(readLines(pidfile))
 
   h <- .Call(mizu:::mizu_live_open_call, lf)
-  expect_identical(.Call(mizu:::mizu_live_try_call, h), 1L) # child alive
+  expect_identical(
+    .Call(mizu:::mizu_live_try_call, h),
+    test_constants[["MIZU_LIVE_HELD"]]
+  )
 
   tools::pskill(pid)
-  expect_true(wait_until(.Call(mizu:::mizu_live_try_call, h) == 0L))
+  expect_true(wait_until(
+    .Call(mizu:::mizu_live_try_call, h) ==
+      test_constants[["MIZU_LIVE_ACQUIRED"]]
+  ))
 })
 
 test_that("liveness handles validate their arguments", {

@@ -285,7 +285,6 @@ static size_t mizu_zc_str_probe(SEXP x) {
    leaf the size pass would walk but the walk didn't measure — a lazy
    ALTREP container or string leaf the probe skips, or the buffer
    filling — and the caller falls back to the plain size pass. */
-#define MIZU_ZC_SUMS_MAX 128
 typedef struct {
   size_t v[MIZU_ZC_SUMS_MAX];
   size_t n;
@@ -1231,6 +1230,12 @@ SEXP mizu_zc_refcount_call(SEXP x) {
 SEXP mizu_zc_view_name_call(SEXP x) {
   if (!mizu_view_check(x)) return R_NilValue;
   return mizu_view_shm_name(x);
+}
+
+SEXP mizu_view_align64_call(SEXP bytes) {
+  double n = mizu_r_size_arg(bytes, "alignment size");
+  if (n > (double) (SIZE_MAX - 63)) Rf_error("mizu: alignment size is too large");
+  return Rf_ScalarReal((double) MIZU_VIEW_ALIGN64((size_t) n));
 }
 
 SEXP mizu_zc_armed_bytes_call(void) {

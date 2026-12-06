@@ -131,13 +131,13 @@ test_that("pool results carry the S4 bit on the view tier", {
 
 test_that("the channel's raw floor: mid-size vectors copy, big ones view", {
   p <- channel_pair(arena_size = 2 * 1024 * 1024)
-  x <- runif(20000) # 160 KB: past the zc floor, under the raw floor
+  x <- runif(zc_floor_raw() %/% 16L) # past the zc floor, under the raw floor
   mizu_send(p[["host"]], x)
   y <- mizu_recv(p[["peer"]], 5)
   expect_false(is_view(y)) # the arena's bare-bytes copy wins here
   expect_identical(y, x)
 
-  big <- runif(100000) # 800 KB: past the raw floor — the view wins
+  big <- runif(zc_floor_raw() %/% 8L + 1L) # just past the raw floor: a view
   mizu_send(p[["host"]], big)
   z <- mizu_recv(p[["peer"]], 5)
   expect_true(is_view(z))
@@ -345,13 +345,16 @@ test_that("root-view reads arm exactly one counted loan", {
   p <- channel_pair(arena_size = 0)
   mizu_send(p[["host"]], runif(100000))
   v <- mizu_recv(p[["peer"]], 5)
-  expect_identical(rc_of(v), c(2L, 0L))
+  expect_identical(rc_of(v)[1L], 2L)
+  expect_identical(refheld(v), FALSE)
   mizu_send(p[["peer"]], v)
   w <- mizu_recv(p[["host"]], 5)
-  expect_identical(rc_of(w), c(2L, 1L))
+  expect_identical(rc_of(w)[1L], 2L)
+  expect_all_true(refheld(w))
   mizu_send(p[["host"]], w)
   v2 <- mizu_recv(p[["peer"]], 5)
-  expect_identical(rc_of(v2), c(3L, 1L))
+  expect_identical(rc_of(v2)[1L], 3L)
+  expect_all_true(refheld(v2))
   channel_end(p)
 })
 
@@ -423,7 +426,7 @@ test_that("a REF slot validates its identifier at read", {
   .Call(
     mizu:::mizu_poke,
     rw,
-    512L + 256L + 16L,
+    512L + 256L + test_constants[["MIZU_SLOT_HDR_SIZE"]],
     charToRaw("x") # the literal prefix no longer matches
   )
   expect_corrupt_recv(p)
@@ -488,7 +491,12 @@ test_that("SHM_VEC string and list slots cross-check the aux word too", {
     TRUE
   )
   # the staged type is a list; the aux byte now says a vector
-  .Call(mizu:::mizu_poke, rw, 512L + 8L, as.raw(14L))
+  .Call(
+    mizu:::mizu_poke,
+    rw,
+    512L + 8L,
+    as.raw(test_constants[["MIZU_TYPE_REAL"]])
+  )
   expect_corrupt_recv(p)
   channel_end(p)
 })
@@ -519,8 +527,16 @@ test_that("a REF naming a vanished region fails the read", {
   mizu_send(p[["host"]], v) # REF into slot 1
   nm <- .Call(mizu:::mizu_channel_stat, p[["host"]])[["name"]]
   rw <- .Call(mizu:::mizu_region_open, nm, TRUE)
-  id <- .Call(mizu:::mizu_peek, rw, 512L + 256L + 16L, 40L)
-  hex0 <- 512L + 256L + 16L + which(id == charToRaw("_"))[1L]
+  id <- .Call(
+    mizu:::mizu_peek,
+    rw,
+    512L + 256L + test_constants[["MIZU_SLOT_HDR_SIZE"]],
+    40L
+  )
+  hex0 <- 512L +
+    256L +
+    test_constants[["MIZU_SLOT_HDR_SIZE"]] +
+    which(id == charToRaw("_"))[1L]
   b <- .Call(mizu:::mizu_peek, rw, hex0, 1L)
   # a well-formed name that does not exist (one hex digit flipped)
   .Call(
@@ -539,7 +555,7 @@ test_that("a data.frame that is itself a view declines the foreign frame gate", 
   on.exit(channel_end(p))
   mizu_send(p[["host"]], df)
   v <- mizu_recv(p[["peer"]], 5)
-  f <- foreign_pair(caps = 22L) # ATTRS | MIZL | MIZL_REF
+  f <- foreign_pair(caps = caps("ATTRS", "MIZL", "MIZL_REF"))
   on.exit(channel_end(f), add = TRUE)
   mizu_send(f[["host"]], v)
   expect_identical(mizu_recv(f[["peer"]], 5), df)
@@ -602,7 +618,7 @@ test_that("REF reads keep the validated identifier length", {
 })
 
 test_that("zc checkout clears recycled root and nested reserved bands", {
-  p <- foreign_pair(caps = 7L, arena_size = 0)
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"), arena_size = 0)
   on.exit(channel_end(p))
   x <- runif(100000L)
   x[1L] <- NA_real_
@@ -617,7 +633,8 @@ test_that("zc checkout clears recycled root and nested reserved bands", {
   mizu_send(p$host, list(list(y)))
   second <- mizu_recv(p$peer, 5)
   expect_identical(.Call(mizu:::mizu_zc_view_name, second), name)
-  expect_identical(rc_of(second), c(2L, 0L))
+  expect_identical(rc_of(second)[1L], 2L)
+  expect_identical(refheld(second), FALSE)
   peek <- view_peek(second)
   clean_validity <- c(raw(8L), as.raw(rep(0xff, 8L)))
   expect_identical(peek(28L, 12L), raw(12L))
@@ -646,7 +663,8 @@ test_that("zc checkout clears recycled atomic and string root headers", {
     second <- mizu_recv(p[["peer"]], 5)
     expect_true(is_view(second))
     expect_identical(.Call(mizu:::mizu_zc_view_name, second), name)
-    expect_identical(rc_of(second), c(2L, 0L))
+    expect_identical(rc_of(second)[1L], 2L)
+    expect_identical(refheld(second), FALSE)
     peek <- view_peek(second)
     expect_identical(peek(28L, 36L), raw(36L))
     expect_identical(as.vector(second), y)
@@ -662,7 +680,7 @@ test_that("zc checkout clears recycled atomic and string root headers", {
 })
 
 test_that("foreign zc checkout clears a recycled atomic root header", {
-  p <- foreign_pair(caps = 7L, arena_size = 0)
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"), arena_size = 0)
   on.exit(channel_end(p))
   x <- runif(100000L)
   x[1L] <- NA_real_
@@ -678,7 +696,8 @@ test_that("foreign zc checkout clears a recycled atomic root header", {
   second <- mizu_recv(p[["peer"]], 5)
   expect_true(is_view(second))
   expect_identical(.Call(mizu:::mizu_zc_view_name, second), name)
-  expect_identical(rc_of(second), c(2L, 0L))
+  expect_identical(rc_of(second)[1L], 2L)
+  expect_identical(refheld(second), FALSE)
   peek <- view_peek(second)
   expect_identical(peek(28L, 36L), raw(36L))
   expect_identical(as.numeric(second), y)
@@ -965,12 +984,12 @@ test_that("zc churn falls back past the lent budget and clears once lent regions
 test_that("the exec-entry boundary fires past the byte gate", {
   p <- pool_pair()
   armed <- function() .Call(mizu:::mizu_zc_armed_bytes)
-  x <- runif(2^20) # 8 MB payload: one wrap arms past the 8 MB gate
+  x <- runif(gc_bytes() %/% 8) # one wrap arms past the gate
   t <- mizu_submit(p[["ctrl"]], x, x = x)
   pool_step(p) # the arg wrap arms the gate (a residual counter fires first)
   r <- mizu_collect(t, 5) # the collect boundary fires; the REF wrap re-arms
   expect_true(is_view(r))
-  expect_gt(armed(), 8 * 1024 * 1024)
+  expect_gt(armed(), gc_bytes())
   # the next exec entry fires the boundary; a value task arms nothing
   t2 <- mizu_submit(p[["ctrl"]], 1L)
   pool_step(p)
@@ -984,13 +1003,13 @@ test_that("the collect-entry boundary fires past the gate; dead views never leak
   p <- channel_pair(arena_size = 0)
   pp <- pool_pair()
   armed <- function() .Call(mizu:::mizu_zc_armed_bytes)
-  x <- runif(2^20)
+  x <- runif(gc_bytes() %/% 8)
   t <- mizu_submit(pp[["ctrl"]], 1L) # a value task arms nothing
   pool_step(pp) # clears any residual counter through the exec boundary
   mizu_send(p[["host"]], x)
   y <- mizu_recv(p[["peer"]], 5)
   expect_true(is_view(y))
-  expect_gt(armed(), 8 * 1024 * 1024)
+  expect_gt(armed(), gc_bytes())
   # the collect veneer is the only boundary past the wrap: it fires, resets
   expect_identical(mizu_collect(t, 5), 1L)
   expect_identical(armed(), 0)
@@ -1009,14 +1028,14 @@ test_that("an aliased re-wrap charges its region once per pending lifetime", {
   skip_on_cran() # ~24 MiB of regions held; the ledger drains at gc() finalizers
   p <- channel_pair(arena_size = 0)
   armed <- function() .Call(mizu:::mizu_zc_armed_bytes)
-  x <- runif(2^20) # 8 MB region: one wrap crosses the gate
+  x <- runif(gc_bytes() %/% 8) # one wrap crosses the gate
   mizu_send(p[["host"]], 1L)
   mizu_recv(p[["peer"]], 5) # fires any standing charge through the recv boundary
   expect_identical(armed(), 0)
   mizu_send(p[["host"]], x)
   y1 <- mizu_recv(p[["peer"]], 5)
   expect_true(is_view(y1))
-  expect_gt(armed(), 8 * 1024 * 1024)
+  expect_gt(armed(), gc_bytes())
   mizu_send(p[["peer"]], y1) # REF: the region identifier, zero bytes
   y2 <- mizu_recv(p[["host"]], 5)
   expect_true(is_view(y2))
@@ -1030,7 +1049,7 @@ test_that("an aliased re-wrap charges its region once per pending lifetime", {
   mizu_send(p[["host"]], x)
   y4 <- mizu_recv(p[["peer"]], 5)
   expect_true(is_view(y4))
-  expect_gt(armed(), 8 * 1024 * 1024)
+  expect_gt(armed(), gc_bytes())
   # the releases drain the pending set: a fresh wrap charges again
   rm(y1, y2, y3, y4)
   invisible(gc())
@@ -1040,17 +1059,24 @@ test_that("an aliased re-wrap charges its region once per pending lifetime", {
   mizu_send(p[["host"]], x)
   y5 <- mizu_recv(p[["peer"]], 5)
   expect_true(is_view(y5))
-  expect_gt(armed(), 8 * 1024 * 1024)
+  expect_gt(armed(), gc_bytes())
   rm(y5)
   channel_end(p)
 })
 
 test_that("a zero mizu.gc_boundary disables the boundary collection", {
   p <- pool_pair()
+  on.exit(pool_end(p), add = TRUE)
   armed <- function() .Call(mizu:::mizu_zc_armed_bytes)
-  set <- function(x) invisible(.Call(mizu:::mizu_zc_gc_boundary_set, x))
-  on.exit(set(8 * 1024 * 1024))
-  x <- runif(2^20) # 8 MB: one wrap arms past the default gate
+  reset <- function(x) invisible(.Call(mizu:::mizu_zc_gc_boundary_set, x))
+  old <- getOption("mizu.gc_boundary")
+  on.exit(reset(if (is.null(old)) gc_bytes() else old), add = TRUE)
+  on.exit(options(mizu.gc_boundary = old), add = TRUE)
+  set <- function(x) {
+    options(mizu.gc_boundary = x)
+    mizu:::init_gc_boundary()
+  }
+  x <- runif(gc_bytes() %/% 8) # one wrap arms past the default gate
   set(0)
   t <- mizu_submit(p[["ctrl"]], x, x = x)
   pool_step(p)
@@ -1058,59 +1084,120 @@ test_that("a zero mizu.gc_boundary disables the boundary collection", {
   expect_true(is_view(r))
   t2 <- mizu_submit(p[["ctrl"]], 1L)
   pool_step(p) # the exec entry would fire an enabled boundary
-  expect_gt(armed(), 8 * 1024 * 1024)
+  expect_gt(armed(), gc_bytes())
   expect_identical(mizu_collect(t2, 5), 1L)
   set(1) # a 1-byte gate fires at the next boundary
   t3 <- mizu_submit(p[["ctrl"]], 1L)
   pool_step(p)
   expect_identical(armed(), 0)
   expect_identical(mizu_collect(t3, 5), 1L)
-  pool_end(p)
 })
 
 test_that("the mizu.gc_boundary setter rejects out-of-range values", {
   set <- function(x) invisible(.Call(mizu:::mizu_zc_gc_boundary_set, x))
-  on.exit(set(8 * 1024 * 1024))
+  old <- getOption("mizu.gc_boundary")
+  on.exit(set(if (is.null(old)) gc_bytes() else old))
   expect_error(set(-1), "not exceeding 2^53", fixed = TRUE)
   expect_error(set(2^54), "not exceeding 2^53", fixed = TRUE)
   expect_error(set(NA_real_), "not exceeding 2^53", fixed = TRUE)
+  expect_error(set(NaN), "not exceeding 2^53", fixed = TRUE)
+  expect_error(set(Inf), "not exceeding 2^53", fixed = TRUE)
+  expect_error(set(-Inf), "not exceeding 2^53", fixed = TRUE)
   expect_error(set(2^53), NA)
 })
 
 test_that("the mizu.gc_boundary option is validated at package load", {
   skip_if_no_child_mizu()
-  f <- tfile()
-  mizu:::mizu_spawn(sprintf(
-    "options(mizu.gc_boundary = 0); library(mizu); file.create(%s)",
-    deparse(f)
-  ))
-  expect_true(wait_for_file(f))
-  unlink(f)
-  g <- tfile()
-  mizu:::mizu_spawn(sprintf(
-    "options(mizu.gc_boundary = -1); tryCatch(library(mizu), error = function(e) file.create(%s))",
-    deparse(g)
-  ))
-  expect_true(wait_for_file(g))
-  unlink(g)
-  h <- tfile()
-  mizu:::mizu_spawn(sprintf(
-    "options(mizu.gc_boundary = 2^54); tryCatch(library(mizu), error = function(e) file.create(%s))",
-    deparse(h)
-  ))
-  expect_true(wait_for_file(h))
-  unlink(h)
+  paths <- c(tfile(), tfile(), tfile())
+  on.exit(unlink(c(paths, paste0(paths, ".tmp"))), add = TRUE)
+  spawn_load <- function(option, path) {
+    mizu:::mizu_spawn(sprintf(
+      '
+      options(mizu.gc_boundary = %s)
+      result <- tryCatch(
+        {
+          library(mizu)
+          list(
+            ok = TRUE,
+            loaded = isNamespaceLoaded("mizu"),
+            constants = mizu:::mizu_consts
+          )
+        },
+        error = function(e) {
+          list(
+            ok = FALSE,
+            message = conditionMessage(e),
+            loaded = isNamespaceLoaded("mizu")
+          )
+        }
+      )
+      tmp <- paste0(%s, ".tmp")
+      saveRDS(result, tmp)
+      file.rename(tmp, %s)
+      ',
+      option,
+      deparse(path),
+      deparse(path)
+    ))
+  }
+
+  spawn_load("0", paths[[1L]])
+  expect_all_true(wait_for_file(paths[[1L]]))
+  out <- readRDS(paths[[1L]])
+  expect_identical(out$ok, TRUE)
+  expect_identical(out$loaded, TRUE)
+  expect_identical(out$constants, test_constants)
+
+  msg <- paste(
+    "mizu: option 'mizu.gc_boundary' must be a single non-negative",
+    "number of bytes not exceeding 2^53"
+  )
+  spawn_load("-1", paths[[2L]])
+  expect_all_true(wait_for_file(paths[[2L]]))
+  out <- readRDS(paths[[2L]])
+  expect_identical(out$ok, FALSE)
+  expect_identical(out$loaded, FALSE)
+  expect_match(out$message, msg, fixed = TRUE)
+
+  spawn_load("2^54", paths[[3L]])
+  expect_all_true(wait_for_file(paths[[3L]]))
+  out <- readRDS(paths[[3L]])
+  expect_identical(out$ok, FALSE)
+  expect_identical(out$loaded, FALSE)
+  expect_match(out$message, msg, fixed = TRUE)
 })
 
-test_that(".onLoad validates and applies the mizu.gc_boundary option", {
-  skip_on_cran() # re-runs .onLoad() in the test process
-  set <- function(x) invisible(.Call(mizu:::mizu_zc_gc_boundary_set, x))
-  on.exit(set(8 * 1024 * 1024))
-  opts <- options(mizu.gc_boundary = 2^20)
-  on.exit(options(opts), add = TRUE)
-  expect_no_error(mizu:::.onLoad())
-  options(mizu.gc_boundary = -1)
-  expect_snapshot(error = TRUE, mizu:::.onLoad())
+test_that("init_gc_boundary validates option values", {
+  reset <- function(x) invisible(.Call(mizu:::mizu_zc_gc_boundary_set, x))
+  old <- getOption("mizu.gc_boundary")
+  on.exit(reset(if (is.null(old)) gc_bytes() else old), add = TRUE)
+  on.exit(options(mizu.gc_boundary = old), add = TRUE)
+
+  for (value in list(NULL, 0L, 2^53)) {
+    options(mizu.gc_boundary = value)
+    expect_no_error(mizu:::init_gc_boundary())
+  }
+
+  msg <- paste(
+    "mizu: option 'mizu.gc_boundary' must be a single non-negative",
+    "number of bytes not exceeding 2^53"
+  )
+  invalid <- list(
+    "1",
+    TRUE,
+    numeric(),
+    c(1, 2),
+    NA_real_,
+    NaN,
+    Inf,
+    -Inf,
+    -1,
+    2^54
+  )
+  for (value in invalid) {
+    options(mizu.gc_boundary = value)
+    expect_error(mizu:::init_gc_boundary(), msg, fixed = TRUE)
+  }
 })
 
 test_that("channel zc churn falls back to the copy tiers past the lent budget and recovers", {
@@ -1163,11 +1250,13 @@ test_that("a uint64 frame column lands as the converting view and REFs", {
   mizu_send(p[["host"]], tab)
   df <- mizu_recv(p[["peer"]], 5)
   expect_true(is_view(df[["u"]]))
-  expect_identical(rc_of(df[["u"]]), c(2L, 0L))
+  expect_identical(rc_of(df[["u"]])[1L], 2L)
+  expect_identical(refheld(df[["u"]]), FALSE)
   mizu_send(p[["peer"]], df[["u"]])
   z <- mizu_recv(p[["host"]], 5)
   expect_true(is_view(z))
-  expect_identical(rc_of(z), c(2L, 1L)) # resolved counted; escape marked REFHELD
+  expect_identical(rc_of(z)[1L], 2L)
+  expect_all_true(refheld(z)) # resolved counted; escape marked REFHELD
   # the u64 class: exact at the Arrow export (uint64, bit-identical)
   s <- mizu_as_arrow(data.frame(u = z))
   expect_identical(s$get_schema()$children$u$format, "L")
@@ -1837,17 +1926,18 @@ test_that("a view nested past the identifier depth serializes by value", {
   p <- channel_pair(arena_size = 0)
   on.exit(channel_end(p))
   deep <- c("leaf", "strings")
-  for (i in 1:64) {
+  depth <- test_constants[["MIZU_VIEW_MAX_PATH"]]
+  for (i in seq_len(depth)) {
     deep <- list(deep)
   }
   mizu_send(p[["host"]], list(runif(100000), deep))
   v <- mizu_recv(p[["peer"]], 5)
   leaf <- v[[2L]]
-  for (i in 1:64) {
+  for (i in seq_len(depth)) {
     leaf <- leaf[[1L]]
   }
   expect_true(is_view(leaf))
-  # the 65-step path no longer formats an identifier
+  # a path one level deeper no longer formats an identifier
   expect_null(.Call(mizu:::mizu_zc_view_name, leaf))
   out <- unserialize(serialize(leaf, NULL))
   expect_false(is_view(out))
@@ -1858,13 +1948,14 @@ test_that("a list view nested past the identifier depth keeps value semantics", 
   p <- channel_pair(arena_size = 0)
   on.exit(channel_end(p))
   deep <- list("x")
-  for (i in 1:64) {
+  depth <- test_constants[["MIZU_VIEW_MAX_PATH"]]
+  for (i in seq_len(depth)) {
     deep <- list(deep)
   }
   mizu_send(p[["host"]], list(runif(100000), deep))
   v <- mizu_recv(p[["peer"]], 5)
   sub <- v[[2L]]
-  for (i in 1:64) {
+  for (i in seq_len(depth)) {
     sub <- sub[[1L]]
   }
   expect_true(is_view(sub))
@@ -1996,12 +2087,14 @@ test_that("a list view re-sends as REF even after element access", {
   x <- list(nums = runif(100000), strs = paste0("s", 1:5000))
   mizu_send(p[["host"]], x)
   y <- mizu_recv(p[["peer"]], 5)
-  expect_identical(rc_of(y), c(2L, 0L))
+  expect_identical(rc_of(y)[1L], 2L)
+  expect_identical(refheld(y), FALSE)
   invisible(y[["nums"]][1]) # the element cache (data2) is not a materialization
   mizu_send(p[["peer"]], y)
   z <- mizu_recv(p[["host"]], 5)
   expect_true(is_view(z))
-  expect_identical(rc_of(y), c(2L, 1L)) # counted; escape marked REFHELD
+  expect_identical(rc_of(y)[1L], 2L)
+  expect_all_true(refheld(y)) # counted; escape marked REFHELD
   expect_identical(as.numeric(z[["nums"]]), x[["nums"]])
   channel_end(p)
 })
@@ -2075,7 +2168,8 @@ test_that("a view nested in a big list tree keeps the tree on the serialize tier
   # v + the remote leaf's lazy resolve + the wrap-time loan that holds the
   # referenced region from the wrap (the lazy resolve alone would count
   # only after the consumer-done signal)
-  expect_identical(rc_of(v), c(3L, 1L))
+  expect_identical(rc_of(v)[1L], 3L)
+  expect_all_true(refheld(v))
   channel_end(p)
 })
 
@@ -2207,17 +2301,20 @@ test_that("a view nested in a larger payload resolves counted (channel)", {
   x <- runif(100000)
   mizu_send(p[["host"]], x)
   v <- mizu_recv(p[["peer"]], 5)
-  expect_identical(rc_of(v), c(2L, 0L)) # the producer's loan + the view
+  expect_identical(rc_of(v)[1L], 2L)
+  expect_identical(refheld(v), FALSE) # the producer's loan + the view
 
   mizu_send(p[["host"]], x) # reap: the loan drops; v pins the region
-  expect_identical(rc_of(v), c(1L, 0L))
+  expect_identical(rc_of(v)[1L], 1L)
+  expect_identical(refheld(v), FALSE)
 
   # the view never reaches tier selection nested in a list: it crosses on
   # the serialize-hook path, and the receive-side resolve is counted
   mizu_send(p[["peer"]], list("wrap", v))
   w <- mizu_recv(p[["host"]], 30)
   expect_true(is_view(w[[2L]]))
-  expect_identical(rc_of(v), c(2L, 1L)) # resolved counted; escape marked REFHELD
+  expect_identical(rc_of(v)[1L], 2L)
+  expect_all_true(refheld(v)) # resolved counted; escape marked REFHELD
   expect_identical(as.numeric(w[[2L]]), x)
   channel_end(p)
 })
@@ -2250,29 +2347,30 @@ test_that("wire resolves cluster on the mapping cache; counts stay per-view", {
 })
 
 test_that("cache eviction never unmaps under live views; counts rebalance after GC", {
-  skip_on_cran() # 36 regions and views held; the counts rebalance at gc()
+  skip_on_cran() # counted resolves release through finalizers at gc()
   p <- channel_pair(arena_size = 0)
-  xs <- lapply(1:18, function(i) runif(100000))
+  n <- test_constants[["MIZU_VIEW_CACHE_MAX"]] + 2L
+  xs <- lapply(seq_len(n), function(i) runif(100000))
   vs <- lapply(xs, function(xi) {
     mizu_send(p[["host"]], xi)
     mizu_recv(p[["peer"]], 5)
   })
   bs <- vapply(vs, function(v) rc_of(v)[1L], integer(1))
 
-  # 18 regions against 16 cache slots: the first two wraps are evicted
+  # two regions beyond the cache capacity: the first two wraps are evicted
   # mid-resolve — their views keep the mappings through their own chains.
   # Counts before values: on R < 4.6 identical() materializes ALTREP views
   # (writable DATAPTR), which fires the release early
   w <- unserialize(serialize(vs, NULL))
   expect_true(is_view(w[[1L]]))
   expect_identical(rc_of(vs[[1L]])[1L], bs[1L] + 1L)
-  expect_identical(rc_of(vs[[18L]])[1L], bs[18L] + 1L)
+  expect_identical(rc_of(vs[[n]])[1L], bs[n] + 1L)
   expect_identical(as.numeric(w[[1L]]), xs[[1L]])
-  expect_identical(as.numeric(w[[18L]]), xs[[18L]])
+  expect_identical(as.numeric(w[[n]]), xs[[n]])
   rm(w)
   invisible(gc())
   expect_identical(rc_of(vs[[1L]])[1L], bs[1L])
-  expect_identical(rc_of(vs[[18L]])[1L], bs[18L])
+  expect_identical(rc_of(vs[[n]])[1L], bs[n])
   channel_end(p)
 })
 
@@ -2283,7 +2381,8 @@ test_that("a nested-resolved view re-marks REFHELD through the shared mapping", 
   v <- mizu_recv(p[["peer"]], 5)
   mizu_send(p[["host"]], "reap") # the loan drops; v pins the region
   mizu_recv(p[["peer"]], 5) # drain the reap message (the ring is FIFO)
-  expect_identical(rc_of(v), c(1L, 0L))
+  expect_identical(rc_of(v)[1L], 1L)
+  expect_identical(refheld(v), FALSE)
 
   # v crosses nested (the serialize-hook path): the host's resolve wraps it
   # over the vendored cache's mapping
@@ -2291,7 +2390,8 @@ test_that("a nested-resolved view re-marks REFHELD through the shared mapping", 
   w <- mizu_recv(p[["host"]], 30)
   rv <- w[[2L]]
   expect_true(is_view(rv))
-  expect_identical(rc_of(v), c(2L, 1L))
+  expect_identical(rc_of(v)[1L], 2L)
+  expect_all_true(refheld(v))
 
   # re-sending the resolved view nested fires the emit hook on a vendored
   # chain terminus: the flag store goes straight through the shared mapping.
@@ -2300,7 +2400,8 @@ test_that("a nested-resolved view re-marks REFHELD through the shared mapping", 
   mizu_send(p[["host"]], list("wrap", rv))
   w2 <- mizu_recv(p[["peer"]], 30)
   expect_true(is_view(w2[[2L]]))
-  expect_identical(rc_of(v), c(3L, 1L))
+  expect_identical(rc_of(v)[1L], 3L)
+  expect_all_true(refheld(v))
   expect_identical(as.numeric(w2[[2L]]), x)
   channel_end(p)
 })
@@ -2362,12 +2463,13 @@ test_that("pool task args carry views counted; a returned view echoes by REF", {
   pool_step(p)
   v <- mizu_collect(t, 5)
   pool_step(p) # the worker's keeper sweep drops its loan
-  expect_identical(rc_of(v), c(1L, 0L))
+  expect_identical(rc_of(v)[1L], 1L)
+  expect_identical(refheld(v), FALSE)
 
   # the view nests inside the task's argument list (the serialize-hook
   # path): the escape is marked at submit, the worker's resolve counted
   t2 <- mizu_submit(p[["ctrl"]], sum(x), x = v)
-  expect_identical(rc_of(v)[2L], 1L)
+  expect_all_true(refheld(v))
   pool_step(p)
   expect_identical(rc_of(v)[1L], 2L) # v + the worker's resolved view
   expect_identical(mizu_collect(t2, 5), sum(v))
@@ -2458,7 +2560,8 @@ test_that("a mid-chain re-sender killed with a nested view outstanding leaks + u
   # reclaimed, and the host's live view still reads its pages
   expect_identical(chan_ledger(ch), 0L)
   expect_identical(chan_fl(ch), 0L)
-  expect_identical(rc_of(w[[2L]]), c(2L, 1L))
+  expect_identical(rc_of(w[[2L]])[1L], 2L)
+  expect_all_true(refheld(w[[2L]]))
   expect_identical(as.numeric(w[[2L]]), x)
   mizu_close(ch, 10)
 })
@@ -2626,7 +2729,7 @@ test_that("a verbatim uint64 frame column serves view reads", {
   skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("nanoarrow")
-  p <- channel_pair(ident = c(2L, 71L)) # MIZS + ATTRS + MIZL + U64V
+  p <- channel_pair(ident = r_ident(caps("MIZS", "ATTRS", "MIZL", "MIZL_U64V")))
   on.exit(channel_end(p))
   u <- arrow::Array$create(
     rep(c(42, 2^53, 7, 2^40), length.out = 9000)
@@ -2674,7 +2777,7 @@ test_that("list views serve element and serialize reads", {
 })
 
 test_that("a compact sequence leaf writes off the region accessors", {
-  p <- foreign_pair(caps = 4L) # MIZL: the foreign gate admits the ALTREP leaf
+  p <- foreign_pair(caps = caps("MIZL")) # MIZL: the foreign gate admits the ALTREP leaf
   on.exit(channel_end(p))
   x <- list(1:100000, runif(70000))
   mizu_send(p$host, x)
@@ -2718,7 +2821,7 @@ test_that("the foreign zc gates decline to the 'I' copy per capability", {
 })
 
 test_that("a foreign string vector stages as MIZS with the bit", {
-  p <- foreign_pair(caps = 1L)
+  p <- foreign_pair(caps = caps("MIZS"))
   on.exit(channel_end(p))
   s <- rep(c("alpha", "beta", "héllo ✓"), length.out = 70000)
   mizu_send(p$host, s)
@@ -2729,7 +2832,7 @@ test_that("a foreign string vector stages as MIZS with the bit", {
 
 test_that("an S4 string vector declines loudly on the foreign path", {
   methods::setClass("reiS4ChrF", contains = "character")
-  p <- foreign_pair(caps = 1L) # MIZS: the gate's STRSXP branch
+  p <- foreign_pair(caps = caps("MIZS")) # MIZS: the gate's STRSXP branch
   on.exit(channel_end(p))
   x <- methods::new("reiS4ChrF", paste0("s", 1:20000))
   expect_error(mizu_send(p$host, x), class = "mizu_error_not_portable")
@@ -2742,19 +2845,19 @@ test_that("a foreign frame with a view column declines without MIZL_REF", {
   v <- mizu_recv(p$peer, 5)
   df <- data.frame(x = runif(70000))
   df$v <- v
-  p2 <- foreign_pair(caps = 7L) # MIZS + ATTRS + MIZL, no MIZL_REF
+  p2 <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL")) # MIZS + ATTRS + MIZL, no MIZL_REF
   on.exit(channel_end(p2), add = TRUE)
   mizu_send(p2$host, df)
   expect_identical(mizu_recv(p2$peer, 5), df)
 })
 
 test_that("the foreign tree walk verdicts per leaf shape and caps", {
-  p <- foreign_pair(caps = 4L) # MIZL without ATTRS: a factor leaf rejects
+  p <- foreign_pair(caps = caps("MIZL")) # MIZL without ATTRS: a factor leaf rejects
   on.exit(channel_end(p))
   x <- list(factor(c("a", "b")), runif(70000))
   mizu_send(p$host, x)
   expect_identical(mizu_recv(p$peer, 5), x)
-  p2 <- foreign_pair(caps = 6L) # MIZL + ATTRS
+  p2 <- foreign_pair(caps = caps("ATTRS", "MIZL"))
   on.exit(channel_end(p2), add = TRUE)
   z <- list(rep("x", 100), runif(70000)) # a string leaf short of MIZS
   mizu_send(p2$host, z)
@@ -2772,7 +2875,7 @@ test_that("a view nested in a foreign tree keeps the tree on the copy tiers", {
   on.exit(channel_end(p))
   mizu_send(p$host, runif(70000))
   v <- mizu_recv(p$peer, 5)
-  p2 <- foreign_pair(caps = 6L)
+  p2 <- foreign_pair(caps = caps("ATTRS", "MIZL"))
   on.exit(channel_end(p2), add = TRUE)
   x <- list(v, runif(70000))
   mizu_send(p2$host, x)
@@ -2852,7 +2955,7 @@ test_that("a uint64 frame column serves summary, serialize, and COW reads", {
   skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("nanoarrow")
-  p <- channel_pair(ident = c(2L, 71L)) # MIZS + ATTRS + MIZL + U64V
+  p <- channel_pair(ident = r_ident(caps("MIZS", "ATTRS", "MIZL", "MIZL_U64V")))
   on.exit(channel_end(p))
   uv <- rep(c(42, 2^53, 7, 2^40), length.out = 9000)
   u <- arrow::Array$create(uv)$cast(arrow::uint64())
@@ -2963,7 +3066,7 @@ test_that("a string view materializes on a radix sort, reads after", {
 })
 
 test_that("ns temporal blobs land as POSIXct and difftime on R peers", {
-  p <- foreign_pair(caps = 2L) # ATTRS: the blob rides the MIZH region
+  p <- foreign_pair(caps = caps("ATTRS")) # ATTRS: the blob rides the MIZH region
   on.exit(channel_end(p))
   t <- .POSIXct(seq(1.7e9, by = 0.5, length.out = 70000), tz = "UTC")
   t[3] <- NA_real_
@@ -2981,7 +3084,7 @@ test_that("ns temporal blobs land as POSIXct and difftime on R peers", {
 
 test_that("the foreign layout NA scan covers integer64 with and without NA", {
   skip_if_not_installed("bit64")
-  p <- foreign_pair(caps = 6L) # ATTRS + MIZL: the frame carries the leaf
+  p <- foreign_pair(caps = caps("ATTRS", "MIZL")) # ATTRS + MIZL: the frame carries the leaf
   on.exit(channel_end(p))
   df <- data.frame(i = bit64::as.integer64(seq_len(70000)))
   mizu_send(p$host, df)
@@ -2992,7 +3095,7 @@ test_that("the foreign layout NA scan covers integer64 with and without NA", {
 })
 
 test_that("a foreign real sequence leaf writes off the region accessors", {
-  p <- foreign_pair(caps = 4L) # MIZL
+  p <- foreign_pair(caps = caps("MIZL"))
   on.exit(channel_end(p))
   x <- list(as.double(1:100000), runif(70000)) # a compact realseq leaf
   mizu_send(p$host, x)
@@ -3008,7 +3111,7 @@ test_that("a remote leaf records its claim in the frame's validity table", {
   mizu_send(p$host, runif(40000)) # a flat MIZH region: the claim is unknown
   v <- mizu_recv(p$peer, 5)
   expect_true(is_view(v))
-  p2 <- foreign_pair(caps = 23L) # MIZS + ATTRS + MIZL + MIZL_REF
+  p2 <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL", "MIZL_REF"))
   on.exit(channel_end(p2), add = TRUE)
   n <- 40000L
   df <- data.frame(
@@ -3049,7 +3152,7 @@ test_that("attributed string and list views re-send foreign as REF", {
   mizu_send(p$host, x)
   xv <- mizu_recv(p$peer, 5)
   expect_true(is_view(xv))
-  p2 <- foreign_pair(caps = 7L) # MIZS + ATTRS + MIZL
+  p2 <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   on.exit(channel_end(p2), add = TRUE)
   mizu_send(p2$host, sv)
   expect_identical(mizu_recv(p2$peer, 5), s)
@@ -3088,7 +3191,7 @@ test_that("a locally re-attributed view crosses a foreign channel by value", {
   names(x) <- paste0("n", seq_along(x))
   mizu_send(p$host, x)
   v <- mizu_recv(p$peer, 5)
-  p2 <- foreign_pair(caps = 7L) # MIZS + ATTRS + MIZL
+  p2 <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   on.exit(channel_end(p2), add = TRUE)
   # unmodified: the ref leaf fires, the receiver wraps the same region
   mizu_send(p2$host, v)
@@ -3152,14 +3255,15 @@ test_that("an over-deep view chain declines the identifier, values cross", {
   on.exit(channel_end(p))
   base <- runif(30000)
   deep <- base
-  for (i in seq_len(66L)) {
+  depth <- test_constants[["MIZU_VIEW_MAX_PATH"]] + 2L
+  for (i in seq_len(depth)) {
     deep <- list(deep)
   }
   mizu_send(p$host, deep)
   v <- mizu_recv(p$peer, 5)
   expect_true(is_view(v))
   el <- v
-  for (i in seq_len(66L)) {
+  for (i in seq_len(depth)) {
     el <- el[[1L]]
   }
   # the element's identifier would exceed the path cap: no remote form
@@ -3177,19 +3281,23 @@ test_that("an identifier past the readers' span cap falls back, values cross", {
   on.exit(channel_end(p))
   base <- runif(30000)
   deep <- base
-  for (i in seq_len(62L)) {
+  depth <- test_constants[["MIZU_VIEW_MAX_PATH"]] - 2L
+  for (i in seq_len(depth)) {
     deep <- c(rep(list(0), 99L), list(deep)) # the chain sits at index 100
   }
   mizu_send(p$host, deep)
   v <- mizu_recv(p$peer, 5)
   expect_true(is_view(v))
   el <- v
-  for (i in seq_len(62L)) {
+  for (i in seq_len(depth)) {
     el <- el[[100L]]
   }
   expect_true(is_view(el))
-  # the identifier formats (62 <= 64 hops) but its span exceeds 255 bytes
-  expect_gt(nchar(.Call(mizu:::mizu_zc_view_name, el)), 255L)
+  # the identifier formats within the path cap but exceeds the span cap
+  expect_gt(
+    nchar(.Call(mizu:::mizu_zc_view_name, el)),
+    test_constants[["MIZU_VIEW_REF_SPAN_MAX"]]
+  )
   tail <- runif(70000)
   mizu_send(p$peer, list(el, tail))
   out <- mizu_recv(p$host, 5)
@@ -3201,7 +3309,17 @@ test_that("verbatim ns temporal columns land as POSIXct and difftime", {
   skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("nanoarrow")
-  p <- foreign_pair(caps = 127L) # the full set incl. MIZL_TSN
+  p <- foreign_pair(
+    caps = caps(
+      "MIZS",
+      "ATTRS",
+      "MIZL",
+      "TASKREF",
+      "MIZL_REF",
+      "MIZL_TSN",
+      "MIZL_U64V"
+    )
+  ) # the full set incl. MIZL_TSN
   on.exit(channel_end(p))
   t0 <- as.POSIXct("2024-01-01 00:00:00.5", tz = "UTC") + 0:9999
   d0 <- as.difftime(0:9999 * 1.5, units = "secs")
@@ -3232,7 +3350,7 @@ test_that("a lazy ALTREP atomic takes the foreign copy path", {
 })
 
 test_that("a named tree declines the foreign layout short of ATTRS", {
-  p <- foreign_pair(caps = 4L) # MIZL without ATTRS
+  p <- foreign_pair(caps = caps("MIZL")) # MIZL without ATTRS
   on.exit(channel_end(p))
   x <- list(a = runif(70000), b = runif(70000))
   mizu_send(p$host, x)
@@ -3242,7 +3360,7 @@ test_that("a named tree declines the foreign layout short of ATTRS", {
 test_that("a foreign-class string view takes the foreign copy path", {
   skip_on_cran()
   skip_if_not_installed("mori")
-  p <- foreign_pair(caps = 1L) # MIZS
+  p <- foreign_pair(caps = caps("MIZS"))
   on.exit(channel_end(p))
   x <- rep(c("alpha", "beta", "héllo ✓"), length.out = 70000)
   mizu_send(p$host, mori::share(x))
@@ -3250,7 +3368,7 @@ test_that("a foreign-class string view takes the foreign copy path", {
 })
 
 test_that("an attributed string vector stages foreign by exact size", {
-  p <- foreign_pair(caps = 3L) # MIZS + ATTRS
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS"))
   on.exit(channel_end(p))
   s <- rep(c("alpha", "beta", "héllo ✓"), length.out = 70000)
   names(s) <- paste0("n", seq_along(s))
@@ -3262,19 +3380,19 @@ test_that("an attributed string vector stages foreign by exact size", {
 
 test_that("the foreign size gate uses the inline budget past the floor", {
   skip_on_cran() # three 16 MiB pre-populated channel regions: a small tmpfs
-  p <- foreign_pair(caps = 1L, slot_size = 131072L)
+  p <- foreign_pair(caps = caps("MIZS"), slot_size = 131072L)
   on.exit(channel_end(p))
   s <- rep(c("alpha", "beta"), length.out = 70000)
   mizu_send(p$host, s)
   out <- mizu_recv(p$peer, 5)
   expect_true(is_view(out))
   expect_identical(out[], s)
-  p2 <- foreign_pair(caps = 6L, slot_size = 131072L)
+  p2 <- foreign_pair(caps = caps("ATTRS", "MIZL"), slot_size = 131072L)
   on.exit(channel_end(p2), add = TRUE)
   df <- data.frame(x = runif(70000), i = seq_len(70000) + 0L)
   mizu_send(p2$host, df)
   expect_identical(mizu_recv(p2$peer, 5), df)
-  p3 <- foreign_pair(caps = 4L, slot_size = 131072L)
+  p3 <- foreign_pair(caps = caps("MIZL"), slot_size = 131072L)
   on.exit(channel_end(p3), add = TRUE)
   x <- list(runif(70000), runif(70000))
   mizu_send(p3$host, x)
@@ -3288,14 +3406,14 @@ test_that("a frame that is itself a view declines the foreign gate", {
   mizu_send(p$host, df)
   v <- mizu_recv(p$peer, 5)
   expect_true(is_view(v))
-  p2 <- foreign_pair(caps = 6L) # ATTRS + MIZL
+  p2 <- foreign_pair(caps = caps("ATTRS", "MIZL"))
   on.exit(channel_end(p2), add = TRUE)
   mizu_send(p2$host, v)
   expect_identical(mizu_recv(p2$peer, 5), df)
 })
 
 test_that("a lazy ALTREP column rides the foreign frame by value", {
-  p <- foreign_pair(caps = 6L) # ATTRS + MIZL
+  p <- foreign_pair(caps = caps("ATTRS", "MIZL"))
   on.exit(channel_end(p))
   df <- data.frame(i = seq_len(70000), x = runif(70000))
   mizu_send(p$host, df)

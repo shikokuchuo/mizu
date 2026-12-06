@@ -266,9 +266,9 @@ test_that("an armed trim reads a flipped claim as abandoned thereafter", {
   )
   h <- st[[2L]]
   .Call(mizu:::mizu_map_cancel_set, h) # arms the trim trigger
-  expect_identical(.Call(mizu:::mizu_map_abandon, h, 0L), 2L)
+  expect_identical(.Call(mizu:::mizu_map_abandon, h, 0L), "abandoned")
   # the second read finds the word already flipped
-  expect_identical(.Call(mizu:::mizu_map_abandon, h, 0L), 2L)
+  expect_identical(.Call(mizu:::mizu_map_abandon, h, 0L), "abandoned")
   expect_identical(
     .Call(mizu:::mizu_map_claim_state, h, 0L)[["state"]],
     "abandoned"

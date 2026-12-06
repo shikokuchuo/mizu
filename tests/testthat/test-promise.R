@@ -489,7 +489,7 @@ test_that("batch handler: a burst over the quantum splits with order and no loss
   skip_if_no_promises()
   K <- mizu:::notify_quantum_n
   n <- K + 10L
-  p <- channel_pair(capacity = 4096L)
+  p <- channel_pair(capacity = burst_capacity(n))
   on.exit(channel_end(p))
   got <- new.env(parent = emptyenv())
   got$bursts <- list()
@@ -518,8 +518,8 @@ test_that("batch handler: a burst over the quantum splits with order and no loss
 
 test_that("a re-scheduled drain behind a handler removal exits cleanly", {
   skip_if_no_promises()
-  n <- 5000L # > 2 quanta: two passes leave the ring non-empty, re-scheduling
-  p <- channel_pair(capacity = 8192L)
+  n <- 2L * mizu:::notify_quantum_n + 10L
+  p <- channel_pair(capacity = burst_capacity(n))
   on.exit(channel_end(p))
   got <- 0L
   mizu_recv_handler(p[["host"]], function(x) got <<- got + 1L)
@@ -903,9 +903,13 @@ test_that("a pool drain over the quantum reschedules and settles every waiter", 
 
 test_that("a burst of task waiters settles across scan batches, values matched", {
   skip_if_no_promises()
-  p <- pool_pair(max_submitters = 1L, injection_cap = 256L, result_slots = 256L)
+  p <- pool_pair(
+    max_submitters = 1L,
+    injection_cap = 4L * mizu:::notify_scan_n,
+    result_slots = 4L * mizu:::notify_scan_n
+  )
   on.exit(pool_end(p))
-  n <- 2L * 64L + 1L # crosses the scan's 64-entry cap twice
+  n <- 2L * mizu:::notify_scan_n + 1L # crosses the scan cap twice
   ts <- lapply(seq_len(n), function(i) mizu_submit(p[["ctrl"]], i, i = i))
   os <- lapply(ts, function(t) observe(promises::as.promise(t)))
   while (pool_step(p) == 1L) {
@@ -1328,10 +1332,16 @@ test_that("the notify .Call entries validate their handles", {
   expect_error(enroll(ctrl, st, w, list(t2), 0L, NULL), "same pool handle")
   expect_error(enroll(ctrl, st, w, list(t1), 4L, NULL), "invalid waiter mode")
   expect_error(.Call(mizu:::mizu_pool_notify_find, 1), "not a task handle")
-  expect_error(.Call(mizu:::mizu_pool_notify_scan, 1, 64L), "not a pool handle")
+  expect_error(
+    .Call(mizu:::mizu_pool_notify_scan, 1, mizu:::notify_scan_n),
+    "not a pool handle"
+  )
   expect_error(.Call(mizu:::mizu_pool_notify_remove, 1, w), "not a pool handle")
   expect_error(.Call(mizu:::mizu_pool_notify_count, 1), "not a pool handle")
-  expect_identical(.Call(mizu:::mizu_pool_notify_scan, ctrl, 64L), list())
+  expect_identical(
+    .Call(mizu:::mizu_pool_notify_scan, ctrl, mizu:::notify_scan_n),
+    list()
+  )
   expect_false(.Call(mizu:::mizu_pool_notify_remove, ctrl, w))
   expect_null(.Call(mizu:::mizu_pool_notify_find, t1))
   expect_error(.Call(mizu:::mizu_task_pool, 1), "not a task handle")
@@ -1362,7 +1372,10 @@ test_that("a destroyed pool refuses an enroll and scans empty", {
     .Call(mizu:::mizu_pool_notify_enroll, ctrl, st, w, list(t), 0L, NULL),
     "pool handle is closed"
   )
-  expect_identical(.Call(mizu:::mizu_pool_notify_scan, ctrl, 64L), list())
+  expect_identical(
+    .Call(mizu:::mizu_pool_notify_scan, ctrl, mizu:::notify_scan_n),
+    list()
+  )
   expect_identical(.Call(mizu:::mizu_pool_notify_count, ctrl), 0L)
   expect_null(.Call(mizu:::mizu_pool_notify_find, t))
   expect_false(settled(o))

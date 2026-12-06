@@ -365,9 +365,10 @@ static int ix_qualify_date(SEXP x) {
     return 0;
   const R_xlen_t n = XLENGTH(x);
   if (ALTREP(x)) {
-    double buf[512];
+    double buf[MIZU_INTEROP_DATE_SCAN_CHUNK];
     for (R_xlen_t i = 0; i < n; ) {
-      const R_xlen_t m = n - i < 512 ? n - i : 512;
+      const R_xlen_t m = n - i < MIZU_INTEROP_DATE_SCAN_CHUNK ?
+        n - i : MIZU_INTEROP_DATE_SCAN_CHUNK;
       REAL_GET_REGION(x, i, m, buf);
       if (!ix_date_integral(buf, m)) return 0;
       i += m;
@@ -994,7 +995,7 @@ static void ixw_atomic_put(mizu_ixw *w, int wire_type, SEXP x) {
      elements: fill an explicitly aligned scratch buffer and land the
      bytes by memcpy — the stream is unchanged. */
   const size_t elt = mizu_view_sizeof_elt(TYPEOF(x));
-  _Alignas(Rcomplex) unsigned char buf[4096];
+  _Alignas(Rcomplex) unsigned char buf[MIZU_INTEROP_ATOMIC_BUF_BYTES];
   const R_xlen_t chunk = (R_xlen_t) (sizeof buf / elt);
   for (R_xlen_t i = 0; i < n && w->depth >= 0; i += chunk) {
     const R_xlen_t m = n - i < chunk ? n - i : chunk;
@@ -1066,9 +1067,10 @@ static void ixw_dict_pairs(mizu_ixw *w, SEXP names, SEXP values) {
    integer(0) writes intv[na, 0]; any other integer or character vector
    writes as-is. */
 static int ix_int_is_seq1n_chunked(SEXP rn, R_xlen_t n) {
-  int buf[8192];
+  int buf[MIZU_INTEROP_SCAN_CHUNK];
   for (R_xlen_t i = 0; i < n; ) {
-    const R_xlen_t m = n - i < 8192 ? n - i : 8192;
+    const R_xlen_t m = n - i < MIZU_INTEROP_SCAN_CHUNK ?
+      n - i : MIZU_INTEROP_SCAN_CHUNK;
     INTEGER_GET_REGION(rn, i, m, buf);
     for (R_xlen_t j = 0; j < m; j++)
       if (buf[j] != (int) (i + j + 1)) return 0;
@@ -1097,7 +1099,7 @@ static int ix_int_is_seq1n(SEXP rn, R_xlen_t n) {
       if (d[0] == (double) n && d[1] == 1 && d[2] == 1) return 1;
     }
   }
-  if (n <= 8192 || n > (R_xlen_t) 1 << 28)
+  if (n <= MIZU_INTEROP_SCAN_CHUNK || n > (R_xlen_t) 1 << 28)
     return ix_int_is_seq1n_chunked(rn, n);
   /* one flat pass: the GET_REGION fill and the compare are both
      memory-bandwidth work (a compact sequence computes its fill; the

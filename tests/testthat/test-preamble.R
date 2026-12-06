@@ -19,7 +19,10 @@ new_channel_region <- function() {
 test_that("a written preamble validates and round-trips its fields", {
   xp <- new_channel_region()
   p <- .Call(mizu:::mizu_preamble_validate_call, xp)
-  expect_identical(p[["version"]], 1) # update with the ABI version
+  expect_identical(
+    p[["version"]],
+    as.numeric(test_constants[["MIZU_ABI_VERSION"]])
+  )
   expect_identical(p[["cap"]], 4)
   expect_identical(p[["slot"]], 64)
   expect_identical(p[["host_pid"]], as.double(Sys.getpid()))

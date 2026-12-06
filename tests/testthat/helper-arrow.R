@@ -42,7 +42,9 @@ map_view <- function(p, x, f, template) {
   while (pool_step(p) == 1L) {
     NULL
   }
-  mizu:::map_collect(st, mizu:::mono_time() + 30, "view")
+  out <- mizu:::map_collect(st, mizu:::mono_time() + 30, "view")
+  expect_all_true(is_view(out))
+  out
 }
 
 arrow_read <- function(stream) {
@@ -77,11 +79,12 @@ array_value <- function(array, schema) {
 }
 
 # The mapped-type matrix, sized so the frame stages as a region (its span
-# past the 32 KiB floor). uint8 stays null-free: a null-bearing one
+# past the zc floor). uint8 stays null-free: a null-bearing one
 # declines (R raw has no NA). float16/float32 columns hold values exact at
 # their width. want is the R-level expectation the receive is compared
 # against.
 arrow_matrix <- function(n = 6000L) {
+  stopifnot(n * 8L > zc_floor())
   i <- seq_len(n)
   want <- data.frame(
     lgl = rep(c(TRUE, FALSE, NA), length.out = n),
@@ -167,6 +170,7 @@ col_regions <- function(df) {
 # valid 0-based dictionary indices), its receive as views over a channel
 # pair, and the return leg of an Arrow consumer's hand-back.
 prov_frame <- function(n = 6000L) {
+  stopifnot(n * 8L > zc_floor())
   df <- data.frame(
     x = runif(n),
     i = rep(0:2, length.out = n),
@@ -178,7 +182,9 @@ prov_frame <- function(n = 6000L) {
 
 prov_recv <- function(p, x) {
   mizu_send(p[["host"]], x)
-  mizu_recv(p[["peer"]], 5)
+  out <- mizu_recv(p[["peer"]], 5)
+  expect_all_true(is_view(out))
+  out
 }
 
 prov_back <- function(p, x) {

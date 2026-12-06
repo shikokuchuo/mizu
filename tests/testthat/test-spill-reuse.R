@@ -15,7 +15,7 @@ reuse_of <- function(p, slot = 1L) {
 }
 
 test_that("collect surrenders the task region; an equal-size spill pops it", {
-  p <- pool_pair() # 512 B slots: these all spill
+  p <- pool_pair(slot_size = 512L)
   v1 <- big_obj(100000)
   t1 <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v1)
   pool_step(p)
@@ -38,7 +38,9 @@ test_that("collect surrenders the task region; an equal-size spill pops it", {
 })
 
 test_that("a cancelled task's region recycles at slot reuse, not at cancel", {
-  p <- pool_pair() # 8 result slots per submitter
+  p <- pool_pair()
+  info <- mizu_pool_info(p[["ctrl"]])
+  share <- info[["result_slots"]] %/% info[["max_submitters"]]
   v <- big_obj(100000)
   t1 <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
   mizu_cancel(t1)
@@ -46,9 +48,9 @@ test_that("a cancelled task's region recycles at slot reuse, not at cancel", {
   # CANCEL is no release point: the region stays pinned by its keeper
   expect_identical(reuse_of(p), 0)
 
-  # walk the 8-slot subrange around; reallocating t1's slot drops its
-  # keeper first, so the same submit's spill pops the surrendered region
-  for (i in 1:7) {
+  # reallocating t1's slot drops its keeper first, so the same submit's
+  # spill pops the surrendered region
+  for (i in seq_len(share - 1L)) {
     t <- mizu_submit(p[["ctrl"]], NULL)
     pool_step(p)
     mizu_collect(t, 5)
@@ -200,19 +202,23 @@ test_that("a surrender past the free list's slot cap is destroyed in place", {
   pool_end(p)
 })
 
-test_that("a seventeenth distinct region evicts from the mapping cache", {
-  p <- pool_pair(result_slots = 256L) # 32 per submitter: all outstanding
+test_that("a region past the mapping-cache capacity forces eviction", {
+  n <- test_constants[["MIZU_OPEN_CACHE_MAX"]] + 1L
+  submitters <- 8L
+  p <- pool_pair(max_submitters = submitters, result_slots = submitters * n)
   v <- runif(100)
-  # no collect until the end: no surrender, so every spill is a fresh
-  # region and the worker's 16-entry mapping cache must evict at the 17th
-  hs <- lapply(1:17, function(i) {
+  # no collect until the end: every spill is a fresh region
+  hs <- lapply(seq_len(n), function(i) {
     mizu_submit(p[["ctrl"]], sum(v) + i, v = v, i = i)
   })
-  for (i in 1:17) {
+  for (i in seq_len(n)) {
     pool_step(p)
   }
-  expect_identical(mizu_pool_dump(p[["wk"]])[["local"]][["open_misses"]], 17)
-  for (i in 1:17) {
+  expect_identical(
+    mizu_pool_dump(p[["wk"]])[["local"]][["open_misses"]],
+    as.numeric(n)
+  )
+  for (i in seq_len(n)) {
     expect_identical(mizu_collect(hs[[i]], 5), sum(v) + i)
   }
   pool_end(p)

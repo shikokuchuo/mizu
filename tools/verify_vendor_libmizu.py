@@ -15,6 +15,9 @@ REQUIRED_RECORDS = frozenset(
         "src/vendor/libmizu/mizu_ext.h",
         "tests/testthat/interop-corpus/cases.txt",
         "tests/testthat/interop-corpus/corpus.txt",
+        "tests/testthat/interop-corpus/attribute-shapes.txt",
+        "tests/testthat/interop-corpus/layout.txt",
+        "tests/testthat/interop-corpus/policy-parity.txt",
     }
 )
 

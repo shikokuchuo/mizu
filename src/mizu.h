@@ -49,6 +49,11 @@ SEXP R_mkClosure(SEXP formals, SEXP body, SEXP env);
 #define MIZU_DBL_U64      0x1p64
 #define MIZU_RNG_CMRG_KIND 10407
 #define MIZU_R_CHANNEL_SLOT_MIN 64u
+#define MIZU_NOTIFY_QUANTUM_N 2048
+#define MIZU_NOTIFY_SCAN_N 64
+/* Gate-swept map geometry: the per-runner morsel target and constant grain. */
+#define MIZU_MAP_MORSEL_CAP 256
+#define MIZU_MAP_MORSELS_PER_RUNNER 256
 
 // The R binding's per-handle context ----------------------------------------------
 
@@ -216,6 +221,48 @@ size_t mizu_serialize_bounded(unsigned char *dst, size_t limit, SEXP object);
 
 // Compact codec (codec.c) ---------------------------------------------------------
 
+/* Node types (low nibble of the tag byte). */
+enum {
+  SC_NIL = 0, SC_SYM, SC_LGL, SC_INT, SC_REAL, SC_CPLX, SC_RAW, SC_STR,
+  SC_VEC, SC_EXPR, SC_LIST, SC_LANG, SC_MISSING, SC_UNBOUND, SC_CLOS,
+  SC_S4, SC_NTYPES
+};
+/* Tag flags (high nibble). */
+#define SC_TYPE_MASK 0x0f
+#define SC_HASATTR 0x10
+#define SC_HASTAG  0x20
+#define SC_HASS4   0x40
+#define SC_PRIM    0x80
+/* The frame leaf (mizu_frame_tier): SC_HASTAG | SC_VEC, a byte the plain
+   writer never produces (SC_HASTAG is emitted only on SC_LIST/SC_LANG
+   chain nodes) and a stale reader loud-rejects through its flag
+   validation. The reader dispatches on one full-byte compare ahead of the
+   nibble mask. */
+#define SC_FRAME (SC_HASTAG | SC_VEC)
+#define SC_IX    (SC_HASTAG | SC_EXPR)
+_Static_assert(SC_NTYPES <= SC_TYPE_MASK + 1,
+               "codec node types fit the low tag nibble");
+_Static_assert(SC_FRAME == 0x28 && SC_IX == 0x29 &&
+               (SC_FRAME & SC_TYPE_MASK) == SC_VEC &&
+               (SC_IX & SC_TYPE_MASK) == SC_EXPR &&
+               (SC_FRAME & SC_TYPE_MASK) != SC_LIST &&
+               (SC_FRAME & SC_TYPE_MASK) != SC_LANG &&
+               (SC_IX & SC_TYPE_MASK) != SC_LIST &&
+               (SC_IX & SC_TYPE_MASK) != SC_LANG,
+               "frame leaves keep bytes the plain writer never emits");
+/* Closure environment reference kinds (the byte after an SC_CLOS tag):
+   global / base / empty by kind, a package namespace by name — the
+   by-reference discipline of R's own serializer, the only environments
+   a closure faithfully crosses with. */
+enum { SC_ENV_GLOBAL = 0, SC_ENV_BASE, SC_ENV_EMPTY, SC_ENV_NS };
+
+/* Recursion bound on both writer and reader: CAR / attribute / element
+   nesting only (CDR chains iterate). Past it the writer falls back (a
+   cyclic graph walks straight into the bound) and the reader errors (a
+   valid stream never approaches it). */
+#define MIZU_CODEC_MAXDEPTH 500
+#define MIZU_FRAME_MAX_CAND 16            /* sizes the fold's candidate arrays */
+
 /* The mizu-native binary framing for the hot-path payload subset. Streams are
    self-describing — the first byte is MIZU_CODEC_MAGIC where an R binary
    stream carries 'B', so readers dispatch on it and the slot header is
@@ -243,6 +290,10 @@ int mizu_frame_tier(mizu_slot_hdr *hdr, unsigned char *payload,
                     uint32_t inline_max, SEXP x, mizu_handle *h);
 
 // Interchange codec (interop.c) ----------------------------------------------------
+
+#define MIZU_INTEROP_ATOMIC_BUF_BYTES 4096
+#define MIZU_INTEROP_DATE_SCAN_CHUNK 512
+#define MIZU_INTEROP_SCAN_CHUNK 8192
 
 /* The 'I' interchange stream (DESIGN.md's Interchange codec section), R
    half over the core's cursor/emitters: the writer runs on foreign
@@ -548,6 +599,8 @@ static inline void mizu_decline_foreign(mizu_read_ctx *ctx) {
 
 // Zero-copy payload tiers (zc.c) ---------------------------------------------------
 
+#define MIZU_ZC_SUMS_MAX 128
+
 /* The boundary-collection gate (zc.c): region bytes armed since the last
    boundary collection that trigger a minor gc at the pool task boundaries
    (the worker's exec entry, the submitter's collect entry). A view is
@@ -754,6 +807,7 @@ enum {
                                   FALSE)) of the boundary collection */
   MIZU_PRIV_FN_MAP_COLLECT,    /* verbs_pool.c: the map_collect_handle
                                   closure */
+  MIZU_PRIV_MORSEL_VERDICTS,   /* map.c: interned abandon verdict labels */
   MIZU_PRIV_MAX
 };
 
@@ -766,6 +820,8 @@ static inline void mizu_priv_set(int slot, SEXP x) {
 }
 
 // init / fini hooks -----------------------------------------------------------------
+
+enum { NTFY_TASK = 0, NTFY_ANY = 1, NTFY_ALL = 2, NTFY_MAP = 3 };
 
 /* The notify bridge (notify_r.c): init installs its tags/symbols, fini
    (before the death-listener teardown the watches ride on) stops every
@@ -803,6 +859,8 @@ SEXP mizu_strip_lang(SEXP x);
    compiles against its own prototype, so a signature drift is a compile
    error rather than a DL_FUNC-cast mismatch. Sectioned by defining TU. */
 
+/* init.c */
+SEXP mizu_constants(void);
 /* bounded.c */
 SEXP mizu_bounded_call(SEXP, SEXP);
 SEXP mizu_unserialize_call(SEXP);
@@ -991,6 +1049,7 @@ SEXP mizu_map_rng_seek(SEXP, SEXP);
 SEXP mizu_map_rng_install(SEXP);
 /* zc.c */
 SEXP mizu_zc_view_name_call(SEXP);
+SEXP mizu_view_align64_call(SEXP);
 /* test_hooks.c */
 #ifdef MIZU_TEST_HOOKS
 SEXP mizu_test_view_walk_empty_path(SEXP);

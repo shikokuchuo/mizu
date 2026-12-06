@@ -396,7 +396,8 @@ test_that("a view x rides the descriptor by reference and reads off the shared p
   pool_step(p)
   v <- mizu_collect(t, 5)
   pool_step(p) # the worker's keeper sweep drops its loan
-  expect_identical(.Call(mizu:::mizu_zc_refcount, v), c(1L, 0L))
+  expect_identical(rc_of(v)[1L], 1L)
+  expect_identical(refheld(v), FALSE)
 
   # globalenv keeps the descriptor to f + dots + the ~30-byte identifier;
   # pad overflows the entry budget, forcing the region path
@@ -405,13 +406,14 @@ test_that("a view x rides the descriptor by reference and reads off the shared p
   st <- mizu:::map_stage(p[["ctrl"]], v, f, list(pad = runif(50)))
   expect_false(st[["xraw"]]) # ALTREP: the descriptor carries the identifier
   expect_null(st[["blob"]])
-  expect_identical(.Call(mizu:::mizu_zc_refcount, v)[2L], 1L) # REFHELD
+  expect_all_true(refheld(v))
   mizu:::map_submit(p[["ctrl"]], st)
   expect_identical(pool_step(p), 1L) # the one runner executes whole
   # the worker's resolve was counted and its element reads never
   # materialized the view (a COW materialize would release the count).
   # Read before any empty step: the idle sweep drops the context cache
-  expect_identical(.Call(mizu:::mizu_zc_refcount, v), c(2L, 1L))
+  expect_identical(rc_of(v)[1L], 2L)
+  expect_all_true(refheld(v))
   expect_identical(
     collect30(p[["ctrl"]], st),
     as.list((seq_len(100000) + 0.5) * 2)
@@ -461,7 +463,8 @@ test_that("a small map over a view stays inline and reads off the pages", {
   pool_step(p)
   v <- mizu_collect(t, 5)
   pool_step(p)
-  expect_identical(.Call(mizu:::mizu_zc_refcount, v), c(1L, 0L))
+  expect_identical(rc_of(v)[1L], 1L)
+  expect_identical(refheld(v), FALSE)
 
   f <- function(i) i * 2
   environment(f) <- globalenv()
@@ -472,7 +475,8 @@ test_that("a small map over a view stays inline and reads off the pages", {
   expect_identical(pool_step(p), 1L)
   # the chunk's resolve was counted and its reads did not materialize the
   # view (a COW materialize would already have released the count)
-  expect_identical(.Call(mizu:::mizu_zc_refcount, v), c(2L, 1L))
+  expect_identical(rc_of(v)[1L], 2L)
+  expect_all_true(refheld(v))
   while (pool_step(p) == 1L) {
     NULL
   }
@@ -951,13 +955,21 @@ test_that("n = 0, n = 1, and n < chunks all behave", {
 })
 
 test_that("the runner count clamps to live workers and free slots", {
-  p <- pool_pair(workers = 4L, slot_size = 256L) # 64 slots / 8 submitters
+  p <- pool_pair(workers = 4L, slot_size = 256L)
+  info <- mizu_pool_info(p[["ctrl"]])
+  live <- sum(info[["workers"]] == "live")
+  share <- info[["result_slots"]] %/% info[["max_submitters"]]
   st <- mizu:::map_stage(p[["ctrl"]], 1:100, identity, list())
-  expect_identical(st[["R"]], 4L) # min(n_morsels, 4 live, 8 free, 64)
-  # occupy five slots: the runner count clamps to the 3 free
+  expect_identical(
+    st[["R"]],
+    as.integer(min(st[["nm"]], live, share, info[["injection_cap"]]))
+  )
   held <- lapply(1:5, function(i) mizu_submit(p[["ctrl"]], v, v = i))
   st <- mizu:::map_stage(p[["ctrl"]], 1:100, identity, list())
-  expect_identical(st[["R"]], 3L)
+  expect_identical(
+    st[["R"]],
+    as.integer(min(st[["nm"]], live, share - 5L, info[["injection_cap"]]))
+  )
   mizu:::map_submit(p[["ctrl"]], st)
   while (pool_step(p) == 1L) {
     NULL
@@ -1031,8 +1043,10 @@ test_that("an inline map splits unevenly when n is not a chunk multiple", {
   pool_end(p)
 })
 
-test_that("the region runner wrapper fits a slot_size = 256 entry budget", {
-  p <- pool_pair(slot_size = 256L) # 224-byte entry inline budget
+test_that("the region runner wrapper fits the entry inline budget", {
+  p <- pool_pair(slot_size = 256L)
+  budget <- mizu_pool_info(p[["ctrl"]])[["slot_size"]] -
+    test_constants[["MIZU_ENTRY_HDR_SIZE"]]
   st <- mizu:::map_stage(
     p[["ctrl"]],
     1:100,
@@ -1040,10 +1054,10 @@ test_that("the region runner wrapper fits a slot_size = 256 entry budget", {
     list(),
     template = numeric(1)
   )
-  sz <- .Call(mizu:::mizu_bounded_call, mizu:::runner_payload(st, 0L), 224L)[[
+  sz <- .Call(mizu:::mizu_bounded_call, mizu:::runner_payload(st, 0L), budget)[[
     1L
   ]]
-  expect_lte(sz, 224)
+  expect_lte(sz, budget)
   # and indeed nothing spilled over a whole template map: runner wrappers
   # stayed inline, and the template path publishes only batch histories
   mizu:::map_submit(p[["ctrl"]], st)
@@ -1755,11 +1769,10 @@ test_that("seeded blob-path chunks draw the same per-element streams", {
   pool_end(p)
 })
 
-test_that("a ninth resident map context clears the worker cache whole", {
+test_that("a miss past the map-context cache bound clears it whole", {
   p <- pool_pair(slot_size = 256L) # region path: the blob path has no cache
-  # nine maps with no empty step in between: no idle sweep runs, so the
-  # ninth miss finds eight resident contexts and drops them all first
-  for (k in 1:9) {
+  # no empty step between runs: the idle sweep cannot clear the cache first
+  for (k in seq_len(mizu:::map_ctx_cache_max + 1L)) {
     st <- mizu:::map_stage(p[["ctrl"]], 1:2, identity, list())
     mizu:::map_submit(p[["ctrl"]], st)
     expect_identical(pool_step(p), 1L)
@@ -2050,7 +2063,7 @@ test_that("a spec f held in a variable bypasses match.fun", {
 })
 
 test_that("a native f on a foreign pool fails fast, a spec passes the guard", {
-  p <- pool_pair(ident = c(3L, 7L))
+  p <- pool_pair(ident = py_ident(caps("MIZS", "ATTRS", "MIZL")))
   expect_error(
     mizu_collect(mizu_map(p[["ctrl"]], 1:4, identity)),
     "workers are not R"
@@ -2345,7 +2358,12 @@ test_that("malformed runner streams fail the runner with the decode error", {
     # ring 0 entry 0 (pool_pair geometry): payload header at +24, payload +40
     base <- 128L + 256L + 8L * 128L + 256L + 256L
     nlen <- readBin(
-      .Call(mizu:::mizu_peek, rw, base + 40L + 16L, 4L),
+      .Call(
+        mizu:::mizu_peek,
+        rw,
+        base + test_constants[["MIZU_ENTRY_HDR_SIZE"]] + 16L,
+        4L
+      ),
       "integer",
       size = 4L,
       endian = "little"
@@ -2356,7 +2374,12 @@ test_that("malformed runner streams fail the runner with the decode error", {
       gen = 15L + 5L + nlen, # the generation tag
       seed = 15L + 5L + nlen + 9L # the seed tag
     )
-    .Call(mizu:::mizu_poke, rw, base + 40L + off, bytes)
+    .Call(
+      mizu:::mizu_poke,
+      rw,
+      base + test_constants[["MIZU_ENTRY_HDR_SIZE"]] + off,
+      bytes
+    )
     if (field == "seed") {
       # the nil seed becomes an INT item: eight more stream bytes (zeros)
       len_at <- base + 24L + 4L
@@ -2390,13 +2413,23 @@ test_that("malformed runner streams fail the runner with the decode error", {
   )
   base <- 128L + 256L + 8L * 128L + 256L + 256L
   nlen <- readBin(
-    .Call(mizu:::mizu_peek, rw, base + 40L + 16L, 4L),
+    .Call(
+      mizu:::mizu_peek,
+      rw,
+      base + test_constants[["MIZU_ENTRY_HDR_SIZE"]] + 16L,
+      4L
+    ),
     "integer",
     size = 4L,
     endian = "little"
   )
   gen_off <- 15L + 1L + 4L + nlen # the generation tag
-  .Call(mizu:::mizu_poke, rw, base + 40L + gen_off, as.raw(4L))
+  .Call(
+    mizu:::mizu_poke,
+    rw,
+    base + test_constants[["MIZU_ENTRY_HDR_SIZE"]] + gen_off,
+    as.raw(4L)
+  )
   pool_step(p)
   expect_error(collect30(p[["ctrl"]], st), "generation is not an integer")
   pool_end(p)

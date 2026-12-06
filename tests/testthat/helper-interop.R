@@ -25,43 +25,66 @@ is_altrep <- function(x) {
   ))
 }
 
-ix_cases <- function() {
-  lines <- readLines(
-    test_path("interop-corpus", "cases.txt"),
-    warn = FALSE,
-    encoding = "UTF-8"
-  )
-  lines <- trimws(lines)
-  lines <- lines[nzchar(lines) & !startsWith(lines, "#")]
-  parts <- strsplit(lines, "|", fixed = TRUE)
-  data.frame(
-    id = trimws(vapply(parts, `[[`, "", 1L)),
-    kind = trimws(vapply(parts, `[[`, "", 2L)),
-    langs = trimws(vapply(parts, `[[`, "", 3L)),
-    value = trimws(vapply(parts, `[[`, "", 4L)),
-    note = trimws(vapply(
-      parts,
-      function(p) if (length(p) == 5L) p[[5L]] else "",
-      ""
-    )),
-    stringsAsFactors = FALSE
-  )
+ix_cache <- new.env(parent = emptyenv())
+
+ix_cached <- function(file, parse) {
+  value <- ix_cache[[file]]
+  if (is.null(value)) {
+    lines <- readLines(
+      test_path("interop-corpus", file),
+      warn = FALSE,
+      encoding = "UTF-8"
+    )
+    lines <- trimws(lines)
+    lines <- lines[nzchar(lines) & !startsWith(lines, "#")]
+    value <- parse(strsplit(lines, "|", fixed = TRUE))
+    ix_cache[[file]] <- value
+  }
+  value
 }
 
-ix_corpus <- function() {
-  lines <- readLines(
-    test_path("interop-corpus", "corpus.txt"),
-    warn = FALSE,
-    encoding = "UTF-8"
-  )
-  lines <- trimws(lines)
-  lines <- lines[nzchar(lines) & !startsWith(lines, "#")]
-  parts <- strsplit(lines, "|", fixed = TRUE)
-  setNames(
-    trimws(vapply(parts, `[[`, "", 2L)),
-    trimws(vapply(parts, `[[`, "", 1L))
-  )
+ix_cases <- function() {
+  ix_cached("cases.txt", function(parts) {
+    data.frame(
+      id = trimws(vapply(parts, `[[`, "", 1L)),
+      kind = trimws(vapply(parts, `[[`, "", 2L)),
+      langs = trimws(vapply(parts, `[[`, "", 3L)),
+      value = trimws(vapply(parts, `[[`, "", 4L)),
+      note = trimws(vapply(
+        parts,
+        function(p) if (length(p) == 5L) p[[5L]] else "",
+        ""
+      )),
+      stringsAsFactors = FALSE
+    )
+  })
 }
+
+ix_fixture <- function(file) {
+  ix_cached(file, function(parts) {
+    setNames(
+      trimws(vapply(parts, `[[`, "", 2L)),
+      trimws(vapply(parts, `[[`, "", 1L))
+    )
+  })
+}
+
+ix_corpus <- function() ix_fixture("corpus.txt")
+
+ix_attribute_shapes <- function() {
+  ix_cached("attribute-shapes.txt", function(parts) {
+    data.frame(
+      id = trimws(vapply(parts, `[[`, "", 1L)),
+      mizu = trimws(vapply(parts, `[[`, "", 2L)),
+      pymizu = trimws(vapply(parts, `[[`, "", 3L)),
+      stringsAsFactors = FALSE
+    )
+  })
+}
+
+ix_layout <- function() ix_fixture("layout.txt")
+
+ix_policy <- function() ix_fixture("policy-parity.txt")
 
 ix_bits_to_real <- function(hex) {
   b <- ix_hex_to_raw(hex)

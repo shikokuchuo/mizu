@@ -749,8 +749,6 @@ typedef struct mizu_arrow_holder_s {
    bounded scan and never across a region reservation or a payload write.
    An unregister precedes its holder's unmap and free, so every recorded
    pointer read under the lock is live. */
-#define ARROW_PROV_MAX 256
-
 static mizu_arrow_holder *arrow_prov_head;
 static int arrow_prov_count;
 static atomic_flag arrow_prov_flag = ATOMIC_FLAG_INIT;

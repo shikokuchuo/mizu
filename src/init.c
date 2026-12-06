@@ -44,9 +44,185 @@ SEXP mizu_tune_malloc(void) {
   return R_NilValue;
 }
 
+typedef struct {
+  const char *name;
+  double value;
+  int kind;
+} mizu_constant;
+
+#define MIZU_CONST_INT(x) {#x, (double) (x), 0}
+#define MIZU_CONST_REAL(x) {#x, (double) (x), 1}
+
+static const mizu_constant mizu_constant_table[] = {
+  MIZU_CONST_INT(MIZU_ABI_VERSION),
+  {"MIZU_SLOT_HDR_SIZE", sizeof(mizu_slot_hdr), 0},
+  {"MIZU_RS_HDR_SIZE", sizeof(mizu_rs_hdr), 0},
+  {"MIZU_ENTRY_HDR_SIZE", sizeof(mizu_entry_hdr), 0},
+  MIZU_CONST_INT(MIZU_KIND_INLINE),
+  MIZU_CONST_INT(MIZU_KIND_ARENA),
+  MIZU_CONST_INT(MIZU_KIND_SHM_RAW),
+  MIZU_CONST_INT(MIZU_KIND_RAWVEC),
+  MIZU_CONST_INT(MIZU_KIND_SHM_VEC),
+  MIZU_CONST_INT(MIZU_KIND_REF),
+  MIZU_CONST_INT(MIZU_KIND_NIL),
+  MIZU_CONST_INT(MIZU_KIND_STR1),
+  MIZU_CONST_INT(MIZU_KIND_RAWSPILL),
+  MIZU_CONST_INT(MIZU_TYPE_LGL),
+  MIZU_CONST_INT(MIZU_TYPE_INT),
+  MIZU_CONST_INT(MIZU_TYPE_REAL),
+  MIZU_CONST_INT(MIZU_TYPE_CPLX),
+  MIZU_CONST_INT(MIZU_TYPE_STR),
+  MIZU_CONST_INT(MIZU_TYPE_VEC),
+  MIZU_CONST_INT(MIZU_TYPE_RAW),
+  MIZU_CONST_INT(MIZU_TYPE_INT64),
+  MIZU_CONST_INT(MIZU_CAP_MIZS),
+  MIZU_CONST_INT(MIZU_CAP_ATTRS),
+  MIZU_CONST_INT(MIZU_CAP_MIZL),
+  MIZU_CONST_INT(MIZU_CAP_TASKREF),
+  MIZU_CONST_INT(MIZU_CAP_MIZL_REF),
+  MIZU_CONST_INT(MIZU_CAP_MIZL_TSN),
+  MIZU_CONST_INT(MIZU_CAP_MIZL_U64V),
+  MIZU_CONST_INT(MIZU_CAP_LABELED),
+  MIZU_CONST_INT(MIZU_CAP_ORDERED),
+  MIZU_CONST_INT(MIZU_LANG_NONE),
+  MIZU_CONST_INT(MIZU_LANG_BYTES),
+  MIZU_CONST_INT(MIZU_LANG_R),
+  MIZU_CONST_INT(MIZU_LANG_PYTHON),
+  MIZU_CONST_INT(MIZU_LIVE_ACQUIRED),
+  MIZU_CONST_INT(MIZU_LIVE_HELD),
+  MIZU_CONST_INT(MIZU_R_CAPS),
+  {"MIZU_R_IDENT", 0, 2},
+  MIZU_CONST_INT(MIZU_ZC_FLOOR),
+  MIZU_CONST_INT(MIZU_ZC_FLOOR_RAW),
+  MIZU_CONST_INT(MIZU_NAME_MAX),
+  MIZU_CONST_INT(MIZU_OPEN_CACHE_MAX),
+  MIZU_CONST_INT(MIZU_DROP_SOURCE),
+  MIZU_CONST_INT(MIZU_CODEC_MAGIC),
+  MIZU_CONST_INT(MIZU_PYMIZU_CODEC_MAGIC),
+  MIZU_CONST_INT(MIZU_INTEROP_MAGIC),
+  MIZU_CONST_INT(MIZU_ZC_FLAG_REFHELD),
+  MIZU_CONST_INT(MIZU_MIZL_TAG_REMOTE),
+  MIZU_CONST_INT(MIZU_REF_ID_MAX),
+  MIZU_CONST_INT(MIZU_ENTRY_RUNNER),
+  MIZU_CONST_INT(MIZU_MORSEL_X_DESC),
+  MIZU_CONST_INT(MIZU_MORSEL_X_RAW),
+  MIZU_CONST_INT(MIZU_MORSEL_IDLE),
+  MIZU_CONST_INT(MIZU_MORSEL_RUNNING),
+  MIZU_CONST_INT(MIZU_MORSEL_ABANDONED),
+  MIZU_CONST_REAL(MIZU_MORSEL_T_TARGET),
+  MIZU_CONST_INT(MIZU_MORSEL_BATCH_CAP),
+  MIZU_CONST_INT(MIZU_IX_DEPTH_MAX),
+  MIZU_CONST_INT(MIZU_IX_TAG_NIL),
+  MIZU_CONST_INT(MIZU_IX_TAG_LGL1),
+  MIZU_CONST_INT(MIZU_IX_TAG_INT),
+  MIZU_CONST_INT(MIZU_IX_TAG_REAL),
+  MIZU_CONST_INT(MIZU_IX_TAG_STR),
+  MIZU_CONST_INT(MIZU_IX_TAG_BYTES),
+  MIZU_CONST_INT(MIZU_IX_TAG_LGLV),
+  MIZU_CONST_INT(MIZU_IX_TAG_INTV),
+  MIZU_CONST_INT(MIZU_IX_TAG_REALV),
+  MIZU_CONST_INT(MIZU_IX_TAG_CPLXV),
+  MIZU_CONST_INT(MIZU_IX_TAG_RAWV),
+  MIZU_CONST_INT(MIZU_IX_TAG_STRV),
+  MIZU_CONST_INT(MIZU_IX_TAG_LIST),
+  MIZU_CONST_INT(MIZU_IX_TAG_DICT),
+  MIZU_CONST_INT(MIZU_IX_TAG_I64V),
+  MIZU_CONST_INT(MIZU_IX_TAG_ATTR),
+  MIZU_CONST_INT(MIZU_IX_TAG_CPLX),
+  MIZU_CONST_INT(MIZU_IX_TAG_ERR),
+  MIZU_CONST_INT(MIZU_IX_TAG_TASK),
+  MIZU_CONST_INT(MIZU_IX_TAG_REF),
+  MIZU_CONST_INT(MIZU_IX_TASK_OFF_TAG),
+  MIZU_CONST_INT(MIZU_IX_TASK_OFF_TARGET),
+  MIZU_CONST_INT(MIZU_IX_TASK_OFF_KIND),
+  MIZU_CONST_INT(MIZU_IX_TASK_NAME),
+  MIZU_CONST_INT(MIZU_IX_TASK_SOURCE),
+  MIZU_CONST_INT(MIZU_IX_TASK_RUNNER),
+  MIZU_CONST_INT(MIZU_IX_TASK_KIND_N),
+  MIZU_CONST_INT(MIZU_IX_RUNNER_GEN_SHIFT),
+  MIZU_CONST_INT(MIZU_IX_ERR_HAS_INDEX),
+  MIZU_CONST_INT(MIZU_VIEW_CACHE_MAX),
+  MIZU_CONST_INT(MIZU_VIEW_MAX_PATH),
+  MIZU_CONST_INT(MIZU_VIEW_REF_SPAN_MAX),
+  MIZU_CONST_INT(MIZU_CODEC_MAXDEPTH),
+  MIZU_CONST_INT(MIZU_FRAME_MAX_CAND),
+  MIZU_CONST_INT(MIZU_INTEROP_ATOMIC_BUF_BYTES),
+  MIZU_CONST_INT(MIZU_INTEROP_DATE_SCAN_CHUNK),
+  MIZU_CONST_INT(MIZU_INTEROP_SCAN_CHUNK),
+  MIZU_CONST_INT(MIZU_ZC_SUMS_MAX),
+  MIZU_CONST_INT(MIZU_IX_PLAN_MAX),
+  MIZU_CONST_INT(MIZU_IX_ZC_RESERVE),
+  MIZU_CONST_INT(SC_NIL),
+  MIZU_CONST_INT(SC_SYM),
+  MIZU_CONST_INT(SC_LGL),
+  MIZU_CONST_INT(SC_INT),
+  MIZU_CONST_INT(SC_REAL),
+  MIZU_CONST_INT(SC_CPLX),
+  MIZU_CONST_INT(SC_RAW),
+  MIZU_CONST_INT(SC_STR),
+  MIZU_CONST_INT(SC_VEC),
+  MIZU_CONST_INT(SC_EXPR),
+  MIZU_CONST_INT(SC_LIST),
+  MIZU_CONST_INT(SC_LANG),
+  MIZU_CONST_INT(SC_MISSING),
+  MIZU_CONST_INT(SC_UNBOUND),
+  MIZU_CONST_INT(SC_CLOS),
+  MIZU_CONST_INT(SC_S4),
+  MIZU_CONST_INT(SC_NTYPES),
+  MIZU_CONST_INT(SC_TYPE_MASK),
+  MIZU_CONST_INT(SC_HASATTR),
+  MIZU_CONST_INT(SC_HASTAG),
+  MIZU_CONST_INT(SC_HASS4),
+  MIZU_CONST_INT(SC_PRIM),
+  MIZU_CONST_INT(SC_FRAME),
+  MIZU_CONST_INT(SC_IX),
+  MIZU_CONST_INT(SC_ENV_GLOBAL),
+  MIZU_CONST_INT(SC_ENV_BASE),
+  MIZU_CONST_INT(SC_ENV_EMPTY),
+  MIZU_CONST_INT(SC_ENV_NS),
+  MIZU_CONST_INT(ARROW_PROV_MAX),
+  MIZU_CONST_INT(NTFY_TASK),
+  MIZU_CONST_INT(NTFY_ANY),
+  MIZU_CONST_INT(NTFY_ALL),
+  MIZU_CONST_INT(NTFY_MAP),
+  MIZU_CONST_INT(MIZU_NOTIFY_QUANTUM_N),
+  MIZU_CONST_INT(MIZU_NOTIFY_SCAN_N),
+  MIZU_CONST_INT(MIZU_MAP_MORSEL_CAP),
+  MIZU_CONST_INT(MIZU_MAP_MORSELS_PER_RUNNER),
+  MIZU_CONST_INT(MIZU_R_GC_BYTES)
+};
+
+#undef MIZU_CONST_INT
+#undef MIZU_CONST_REAL
+
+SEXP mizu_constants(void) {
+  const R_xlen_t n = (R_xlen_t) (sizeof mizu_constant_table /
+                                 sizeof mizu_constant_table[0]);
+  SEXP out = PROTECT(Rf_allocVector(VECSXP, n));
+  SEXP names = PROTECT(Rf_allocVector(STRSXP, n));
+  for (R_xlen_t i = 0; i < n; i++) {
+    const mizu_constant *c = &mizu_constant_table[i];
+    SET_STRING_ELT(names, i, Rf_mkChar(c->name));
+    if (c->kind == 2) {
+      SEXP ident = PROTECT(Rf_allocVector(INTSXP, 2));
+      INTEGER(ident)[0] = MIZU_IDENT_LANG(MIZU_R_IDENT);
+      INTEGER(ident)[1] = MIZU_IDENT_CAPS(MIZU_R_IDENT);
+      SET_VECTOR_ELT(out, i, ident);
+      UNPROTECT(1);
+    } else {
+      SET_VECTOR_ELT(out, i, c->kind == 1 ? Rf_ScalarReal(c->value) :
+                     Rf_ScalarInteger((int) c->value));
+    }
+  }
+  Rf_setAttrib(out, R_NamesSymbol, names);
+  UNPROTECT(2);
+  return out;
+}
+
 static const R_CallMethodDef CallEntries[] = {
   {"mizu_onload_probe",           (DL_FUNC) &mizu_onload_probe,              0},
   {"mizu_tune_malloc",            (DL_FUNC) &mizu_tune_malloc,               0},
+  {"mizu_constants",              (DL_FUNC) &mizu_constants,                 0},
   {"mizu_bounded_call",           (DL_FUNC) &mizu_bounded_call,              2},
   {"mizu_unserialize_call",       (DL_FUNC) &mizu_unserialize_call,          1},
   {"mizu_codec_write_call",       (DL_FUNC) &mizu_codec_write_call,          1},
@@ -186,6 +362,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"mizu_map_rng_seek",           (DL_FUNC) &mizu_map_rng_seek,              2},
   {"mizu_map_rng_install",        (DL_FUNC) &mizu_map_rng_install,           1},
   {"mizu_strip_srcref",           (DL_FUNC) &mizu_strip_srcref,              1},
+  {"mizu_view_align64",           (DL_FUNC) &mizu_view_align64_call,         1},
   {"mizu_zc_view_check",          (DL_FUNC) &mizu_zc_view_check_call,        1},
   {"mizu_zc_refcount",            (DL_FUNC) &mizu_zc_refcount_call,          1},
   {"mizu_zc_view_name",           (DL_FUNC) &mizu_zc_view_name_call,         1},

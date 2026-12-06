@@ -2,6 +2,60 @@ skip_if_no_test_hooks <- function() {
   testthat::skip_if_not(is.loaded("mizu_test_notify_longjmp", PACKAGE = "mizu"))
 }
 
+test_constants <- mizu:::mizu_consts
+
+caps <- function(...) {
+  requested <- c(...)
+  if (is.null(requested)) {
+    return(0L)
+  }
+  keys <- paste0("MIZU_CAP_", requested)
+  if (
+    !is.character(requested) ||
+      anyNA(requested) ||
+      any(!keys %in% names(test_constants))
+  ) {
+    stop("unknown capability")
+  }
+  as.integer(Reduce(
+    bitwOr,
+    vapply(keys, function(key) test_constants[[key]], integer(1L)),
+    0L
+  ))
+}
+
+r_ident <- function(caps = 0L) {
+  c(test_constants[["MIZU_LANG_R"]], as.integer(caps))
+}
+
+py_ident <- function(caps = 0L) {
+  c(test_constants[["MIZU_LANG_PYTHON"]], as.integer(caps))
+}
+
+ident_word <- function(ident) ident[[1L]] + ident[[2L]] * 2^32
+
+zc_floor <- function() test_constants[["MIZU_ZC_FLOOR"]]
+
+zc_floor_raw <- function() test_constants[["MIZU_ZC_FLOOR_RAW"]]
+
+gc_bytes <- function() test_constants[["MIZU_R_GC_BYTES"]]
+
+payload_kind <- function(rw, offset) {
+  readBin(
+    .Call(mizu:::mizu_peek, rw, offset, 4L),
+    "integer",
+    n = 1L,
+    size = 4L,
+    endian = "little"
+  )
+}
+
+refheld <- function(x) {
+  rc <- rc_of(x)
+  length(rc) == 2L &&
+    bitwAnd(rc[[2L]], test_constants[["MIZU_ZC_FLAG_REFHELD"]]) != 0L
+}
+
 # Forward-slashed tempfile safe to embed in child code via deparse()
 tfile <- function() gsub("\\\\", "/", tempfile())
 
@@ -334,7 +388,7 @@ channel_pair <- function(
 # capability mask, so the host end stages interop and the (R) peer end
 # reads it back.
 foreign_pair <- function(caps = 0L, ...) {
-  channel_pair(ident = c(3L, as.integer(caps)), ...)
+  channel_pair(ident = py_ident(caps), ...)
 }
 
 # c(refcount, flags) of the region behind a view; integer(0) otherwise.
@@ -435,8 +489,7 @@ pool_end <- function(p) {
 # Byte-level access to the region behind a root view, for layout tests:
 # view_peek(x) opens the region read-only and returns a reader of
 # (offset, n) -> raw. i64v() decodes little-endian int64 words whose high
-# halves are zero (layout counts and offsets are small); align64() is the
-# layouts' section alignment.
+# halves are zero (layout counts and offsets are small).
 view_peek <- function(x) {
   rg <- .Call(
     mizu:::mizu_region_open,
@@ -452,7 +505,7 @@ i64v <- function(r) {
   as.numeric(w[c(TRUE, FALSE)])
 }
 
-align64 <- function(b) (b + 63) %/% 64 * 64
+align64 <- function(b) .Call(mizu:::mizu_view_align64, b)
 
 # A poke-crafted remote-leaf (tag 33) fixture for the MIZL remote-leaf
 # reader: stage x (wrapped in a list by default) for region A and a

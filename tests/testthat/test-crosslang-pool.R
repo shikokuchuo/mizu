@@ -138,7 +138,7 @@ test_that("a large array argument crosses to Python workers by reference", {
   # the worker's resolve release lands after its result publish
   expect_true(wait_until(.Call(mizu:::mizu_zc_refcount, xv)[1L] == rc0[1L]))
   rc1 <- .Call(mizu:::mizu_zc_refcount, xv)
-  expect_identical(rc1[2L], 1L) # REFHELD
+  expect_all_true(refheld(xv))
 
   # result-is-the-arg: arrives intact, a view, elevated by our own add
   t4 <- mizu_submit_call(p, mizu_call(NULL, xv, .source = "_1"))
@@ -236,7 +236,7 @@ test_that("a worker killed mid-task leaks one bounded count, REFHELD set", {
   expect_s3_class(cnd, "mizu_error_worker_died")
   rc1 <- .Call(mizu:::mizu_zc_refcount, xv)
   expect_identical(rc1[1L], rc0[1L] + 1L) # the dead worker's add leaks one
-  expect_identical(rc1[2L], 1L) # REFHELD
+  expect_all_true(refheld(xv))
   # no free-list corruption: the surviving worker runs the next task
   t2 <- mizu_submit_call(p, mizu_call("numpy.mean", xv))
   expect_equal(mizu_collect(t2), mean(big))
@@ -257,7 +257,7 @@ test_that("a view x crosses to foreign map workers as a ref (D6)", {
   res <- mizu_collect(mizu_map(p, xv, mizu_call("numpy.square")))
   expect_equal(unlist(res), big^2)
   rc1 <- .Call(mizu:::mizu_zc_refcount, xv)
-  expect_identical(rc1[2L], 1L) # REFHELD
+  expect_all_true(refheld(xv))
   # the workers' resolved x views release at their idle sweep (pymizu's
   # ctx cache clears there — the deterministic balance row is the
   # in-process R-worker row in test-call.R)

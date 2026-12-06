@@ -46,8 +46,8 @@ test_that("length-1 strings ride the STR1 fast path byte-identically", {
   # attributes fall through to the serialize path, value intact
   mizu_send(p[["host"]], c(a = "x"))
   expect_identical(mizu_recv(p[["peer"]], 5), c(a = "x"))
-  # past the inline budget (slot 256) a long string spills to the arena
-  long <- paste(rep("x", 300), collapse = "")
+  inline_max <- mizu_channel_info(p[["host"]])[["inline_max"]]
+  long <- strrep("x", inline_max + 1L)
   mizu_send(p[["host"]], long)
   expect_identical(mizu_recv(p[["peer"]], 5), long)
   expect_identical(mizu_send_batch(p[["host"]], list("a", NA_character_)), 2L)
@@ -100,8 +100,11 @@ test_that("the compact codec carries the serialize subset across every tier", {
     mizu_send(p[["host"]], x)
     expect_identical(mizu_recv(p[["peer"]], 5), x)
   }
-  # past the 240 B inline budget: the arena carries a codec stream
-  mid <- structure(lapply(1:50, function(i) c(i, i^2)), label = "arena")
+  inline_max <- mizu_channel_info(p[["host"]])[["inline_max"]]
+  mid <- structure(
+    lapply(seq_len(inline_max %/% 8L), function(i) c(i, i^2)),
+    label = "arena"
+  )
   mizu_send(p[["host"]], mid)
   expect_identical(mizu_recv(p[["peer"]], 5), mid)
   # past the arena: a call tree (zc-ineligible) spills as a codec SHM_RAW
@@ -143,25 +146,39 @@ test_that("payloads past the arena fall back to fresh regions (SHM_RAW)", {
 })
 
 test_that("mid-size atomic vectors ride the arena as bare bytes (RAWSPILL)", {
-  p <- channel_pair(capacity = 8L, arena_size = 8192)
-  # past the 240 B inline budget, under the zc floor: no serialize pass
-  for (x in list(
-    runif(100), # 800 B
-    1L + seq_len(1000L) * 1L, # 4 KB int
-    as.raw(1:200),
-    rep(c(TRUE, NA), 500),
-    (1:300) + 1i
-  )) {
+  bytes <- zc_floor_raw() %/% 64L
+  p <- channel_pair(capacity = 8L, arena_size = 2L * bytes)
+  expect_true(
+    bytes > mizu_channel_info(p[["host"]])[["inline_max"]] &&
+      bytes < zc_floor_raw()
+  )
+  xs <- list(
+    runif(bytes %/% 8L),
+    seq_len(bytes %/% 4L),
+    raw(bytes),
+    rep(c(TRUE, NA), length.out = bytes %/% 4L),
+    complex(bytes %/% 16L, 1, 2)
+  )
+  mizu_send(p[["host"]], xs[[1L]])
+  rw <- .Call(
+    mizu:::mizu_region_open,
+    .Call(mizu:::mizu_channel_stat, p[["host"]])[["name"]],
+    FALSE
+  )
+  expect_identical(
+    payload_kind(rw, 512L),
+    test_constants[["MIZU_KIND_RAWSPILL"]]
+  )
+  expect_identical(mizu_recv(p[["peer"]], 5), xs[[1L]])
+  for (x in xs[-1L]) {
     mizu_send(p[["host"]], x)
     expect_identical(mizu_recv(p[["peer"]], 5), x)
     mizu_send(p[["peer"]], x)
     expect_identical(mizu_recv(p[["host"]], 5), x)
   }
-  # 4 KB chunks in an 8 KB arena: the byte-ring wraps every other send
-  x <- runif(500)
   for (i in 1:10) {
-    expect_true(mizu_send(p[["host"]], x))
-    expect_identical(mizu_recv(p[["peer"]], 5), x)
+    expect_true(mizu_send(p[["host"]], xs[[1L]]))
+    expect_identical(mizu_recv(p[["peer"]], 5), xs[[1L]])
   }
   channel_end(p)
 })
@@ -282,12 +299,22 @@ test_that("batch verbs amortize the call boundary", {
 
 test_that("keepers pin sent payloads across the sender's GC", {
   p <- channel_pair(arena_size = 0)
-  big <- runif(100000)
+  big <- runif(zc_floor() %/% 8 + 1L)
   csum <- sum(big)
   mizu_send(p[["host"]], big)
+  rw <- .Call(
+    mizu:::mizu_region_open,
+    .Call(mizu:::mizu_channel_stat, p[["host"]])[["name"]],
+    FALSE
+  )
+  expect_identical(
+    payload_kind(rw, 512L),
+    test_constants[["MIZU_KIND_SHM_VEC"]]
+  )
   rm(big)
   gc()
   y <- mizu_recv(p[["peer"]], 5)
+  expect_true(is_view(y))
   expect_identical(sum(y), csum)
 })
 
@@ -430,7 +457,7 @@ test_that("corrupt slot headers reject at read, the ring flows on", {
   expect_corrupt_recv(p)
   channel_end(p)
 
-  p <- channel_pair(arena_size = 262144L) # RAWSPILL: a zero wire type
+  p <- channel_pair(arena_size = zc_floor_raw()) # RAWSPILL: a zero wire type
   mizu_send(p[["host"]], as.raw(rep(1L, 100000)))
   poke_hdr(p, 8L, c(i32(0L), raw(4L)))
   expect_error(mizu_recv(p[["peer"]], 5), "corrupt payload slot")
@@ -451,13 +478,13 @@ test_that("the arena-tier kinds bounds-check against a missing arena", {
 
   p <- channel_pair(arena_size = 0)
   mizu_send(p[["host"]], 42L)
-  poke_kind(p, 1L) # ARENA
+  poke_kind(p, test_constants[["MIZU_KIND_ARENA"]])
   expect_error(mizu_recv_batch(p[["peer"]], 1L), "corrupt payload slot")
   channel_end(p)
 
   p <- channel_pair(arena_size = 0)
   mizu_send(p[["host"]], 42L)
-  poke_kind(p, 8L) # RAWSPILL
+  poke_kind(p, test_constants[["MIZU_KIND_RAWSPILL"]])
   expect_error(mizu_recv(p[["peer"]], 5), "corrupt payload slot")
   channel_end(p)
 })
@@ -468,7 +495,12 @@ test_that("a batch receive surfaces a mid-batch decline", {
   mizu_send(p[["host"]], list(2))
   nm <- .Call(mizu:::mizu_channel_stat, p[["host"]])[["name"]]
   rw <- .Call(mizu:::mizu_region_open, nm, TRUE)
-  .Call(mizu:::mizu_poke, rw, 512L + 16L, charToRaw("P")) # a private stream byte
+  .Call(
+    mizu:::mizu_poke,
+    rw,
+    512L + test_constants[["MIZU_SLOT_HDR_SIZE"]],
+    charToRaw("P")
+  ) # a private stream byte
   expect_error(mizu_recv_batch(p[["peer"]], 3L), "cannot interpret")
   channel_end(p)
 })

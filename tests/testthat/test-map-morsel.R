@@ -114,7 +114,7 @@ test_that("the cancel word stops issue before any claim and arms the trim", {
   h <- stage_h(10, 1)
   nxt(h, k = 2)
   # refusal while morsels remain and cancel is clear reports the state
-  expect_identical(abandon(h, 1L), 0L)
+  expect_identical(abandon(h, 1L), "idle")
   expect_identical(claim(h, 1L)[["state"]], "idle")
   .Call(mizu:::mizu_map_cancel_set, h)
   expect_true(.Call(mizu:::mizu_map_cancel_get, h))
@@ -122,7 +122,7 @@ test_that("the cancel word stops issue before any claim and arms the trim", {
   expect_null(nxt(h, k = 2))
   expect_identical(minfo(h)[["cursor"]], cur) # NULL landed before any issue
   # the cancel arm lets teardown trim queued never-started runners
-  expect_identical(abandon(h, 1L), 2L)
+  expect_identical(abandon(h, 1L), "abandoned")
   expect_identical(claim(h, 1L)[["state"]], "abandoned")
   # an abandoned runner's first call returns NULL without issuing
   expect_null(nxt(h, 1L, k = 2))
@@ -133,8 +133,8 @@ test_that("the trim fires on exhaustion and loses to a RUNNING claim", {
   h <- stage_h(4, 1)
   b <- nxt(h, 0L, k = 4) # r0 drains the cursor
   expect_identical(b[[2L]], 4)
-  expect_identical(abandon(h, 0L), 1L) # won CAS beats a late abandon
-  expect_identical(abandon(h, 1L), 2L) # never started: trimmed
+  expect_identical(abandon(h, 0L), "running") # won CAS beats a late abandon
+  expect_identical(abandon(h, 1L), "abandoned") # never started: trimmed
   expect_null(nxt(h, 1L))
   # an exhausted runner's word stays RUNNING for collect
   expect_null(nxt(h, 0L))
@@ -195,26 +195,35 @@ test_that("batch sizing grows <=2x toward the target and settles", {
   t <- 0
   b <- anxt(h, t)
   expect_identical(b[[2L]], 1) # first batch k = 1
-  # per-morsel 8us against the 200us target: double until 16, settle at 25
+  cost <- 8e-6
   ks <- numeric(8)
   for (i in seq_along(ks)) {
-    t <- t + b[[2L]] * 8e-6
+    t <- t + b[[2L]] * cost
     b <- anxt(h, t)
     ks[i] <- b[[2L]]
   }
-  expect_identical(ks, c(2, 4, 8, 16, 25, 25, 25, 25))
+  expect_identical(
+    ks,
+    pmin(
+      2^seq_along(ks),
+      floor(test_constants[["MIZU_MORSEL_T_TARGET"]] / cost),
+      test_constants[["MIZU_MORSEL_BATCH_CAP"]]
+    )
+  )
 })
 
 test_that("cheap morsels ramp to the batch cap; overshoot shrinks at once", {
   h <- stage_h(1e6, 1)
   t <- 0
   b <- anxt(h, t)
+  cost <- 1e-7
+  cap <- test_constants[["MIZU_MORSEL_BATCH_CAP"]]
+  expect_gt(test_constants[["MIZU_MORSEL_T_TARGET"]] / cost, cap)
   for (i in 1:8) {
-    # 0.1us/morsel: want 2000, cap 64
-    t <- t + b[[2L]] * 1e-7
+    t <- t + b[[2L]] * cost
     b <- anxt(h, t)
   }
-  expect_identical(b[[2L]], 64)
+  expect_identical(b[[2L]], as.numeric(cap))
   t <- t + b[[2L]] * 100e-3 # abrupt cost jump
   b <- anxt(h, t)
   expect_identical(b[[2L]], 1)

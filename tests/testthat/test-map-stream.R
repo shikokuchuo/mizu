@@ -37,10 +37,23 @@ test_that("a streaming map slices an integer64 view classed (R-06)", {
 
 test_that("streaming stages a descriptor-only region and balanced chunks", {
   p <- pool_pair(workers = 2L)
+  info <- mizu_pool_info(p[["ctrl"]])
+  live <- sum(info[["workers"]] == "live")
+  free <- info[["result_slots"]] %/% info[["max_submitters"]]
   st <- mizu:::map_stage_stream(p[["ctrl"]], 1:100, identity, list())
-  # C = min(n, 32 x live workers); W = min(C, 2 x live, free slots)
-  expect_identical(st[["C"]], 64L)
-  expect_identical(st[["W"]], 4L)
+  want_c <- as.integer(min(
+    st[["n"]],
+    mizu:::map_stream_chunks_per_worker * live
+  ))
+  expect_identical(st[["C"]], want_c)
+  expect_identical(
+    st[["W"]],
+    as.integer(min(
+      want_c,
+      mizu:::map_stream_window_per_worker * live,
+      free
+    ))
+  )
   # 100 over 64 chunks: 36 of size 2, then 28 of size 1
   expect_identical(st[["lo"]][1:3], c(1, 3, 5))
   expect_identical(st[["hi"]][36], 72)
@@ -312,9 +325,11 @@ test_that("a received view slices read-only through DATAPTR_OR_NULL", {
   invisible(mizu_recv(cp[["peer"]], 5))
   # the refcount reads first: a value comparison that materialized the
   # view (a COW through the writable accessors) would release it early
-  expect_identical(.Call(mizu:::mizu_zc_refcount, v), c(1L, 0L))
+  expect_identical(rc_of(v)[1L], 1L)
+  expect_identical(refheld(v), FALSE)
   s <- .Call(mizu:::mizu_map_xslice, v, 101, 200)
-  expect_identical(.Call(mizu:::mizu_zc_refcount, v), c(1L, 0L))
+  expect_identical(rc_of(v)[1L], 1L)
+  expect_identical(refheld(v), FALSE)
   expect_false(.Call(mizu:::mizu_zc_view_check, s)) # an owning copy
   expect_identical(s, big[101:200])
   channel_end(cp)

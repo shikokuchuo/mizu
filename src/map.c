@@ -27,6 +27,14 @@ void mizu_map_init(void) {
   mizu_srcfile_sym = Rf_install("srcfile");
   mizu_wholesrcref_sym = Rf_install("wholeSrcref");
   mizu_function_sym = Rf_install("function");
+  SEXP labels = PROTECT(Rf_allocVector(VECSXP, 3));
+  SET_VECTOR_ELT(labels, MIZU_MORSEL_IDLE, Rf_ScalarString(Rf_mkChar("idle")));
+  SET_VECTOR_ELT(labels, MIZU_MORSEL_RUNNING,
+                 Rf_ScalarString(Rf_mkChar("running")));
+  SET_VECTOR_ELT(labels, MIZU_MORSEL_ABANDONED,
+                 Rf_ScalarString(Rf_mkChar("abandoned")));
+  mizu_priv_set(MIZU_PRIV_MORSEL_VERDICTS, labels);
+  UNPROTECT(1);
 }
 
 /* The map-local RAWVEC gate, deliberately looser than mizu_raw_type: no
@@ -1173,16 +1181,14 @@ SEXP mizu_map_next(SEXP xp, SEXP r_sexp, SEXP gen_sexp, SEXP sig,
    runner never started and never will do work — mizu_pool_cancel alone
    cannot carry the trim, being advisory and discard-only while the
    trigger condition is the routine end state of every map. Returns the
-   verdict as the morsel-state code itself: MIZU_MORSEL_ABANDONED (won,
-   or already trimmed), MIZU_MORSEL_RUNNING (the runner is executing or
-   already published — collect it), MIZU_MORSEL_IDLE (trigger unarmed:
-   collect defers this handle rather than parking on it). */
+   corresponding interned verdict label. */
 SEXP mizu_map_abandon(SEXP xp, SEXP r_sexp) {
   mizu_map_h *mh = map_h_get(xp);
   uint32_t r = map_ordinal(mh, r_sexp);
   uint32_t gen = mizu_morsel_generation(mh->shm->addr, &mh->h);
-  return Rf_ScalarInteger(
-    mizu_morsel_abandon(mh->shm->addr, &mh->h, r, gen));
+  int verdict = mizu_morsel_abandon(mh->shm->addr, &mh->h, r, gen);
+  if (verdict < 0 || verdict > MIZU_MORSEL_ABANDONED) return R_NilValue;
+  return VECTOR_ELT(mizu_priv(MIZU_PRIV_MORSEL_VERDICTS), verdict);
 }
 
 /* The map waiter's verdict for the notify scan (notify_r.c): every runner

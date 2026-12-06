@@ -42,13 +42,6 @@ runner_payload <- function(st, r) {
 
 map_template_types <- c("logical", "integer", "double", "complex", "raw")
 
-# Morsel geometry: target ~256 morsels per runner, clamped to a constant
-# grain (the morsel cap) so the responsiveness floor — cancellation, help,
-# lost-set granularity — stays n-independent. Hard-coded, no user knob;
-# the gate sweep freezes the value ({256, 1024} candidates).
-map_morsel_cap <- 256
-map_morsels_per_runner <- 256
-
 # The pool's own monotonic clock. The one map deadline is computed against
 # it once and threaded through submit and collect absolute — the _try
 # entries convert to a remaining budget at entry — so R-side expiry checks
@@ -912,14 +905,14 @@ map_rearm_stream <- function(pool, st, seed) {
 # frames that would otherwise each fail remotely, one error per runner);
 # a spec f takes the cross-language path on any pool, needing the pool
 # word already set: the descriptor's target byte stages once, at stage
-# time. Language byte 2 is R. Returns the pool word, which never resets
-# once set — the spec paths downstream take it rather than reading again.
+# time. Returns the pool word, which never resets once set — the spec paths
+# downstream take it rather than reading again.
 map_check_native <- function(pool, f) {
   ident <- .Call(mizu_pool_ident, pool)
   if (is.null(ident)) {
     stop("mizu: no worker has joined this pool", call. = FALSE)
   }
-  if (inherits(f, "mizu_call") || ident[[1L]] == 2L) {
+  if (inherits(f, "mizu_call") || ident[[1L]] == lang_r) {
     return(ident)
   }
   stop(
@@ -1140,7 +1133,7 @@ map_stage <- function(
       # the pool word: read at the entry points; the restage paths fetch
       # it here
       ident <- if (is.null(ident)) .Call(mizu_pool_ident, pool) else ident
-      st[["pymap"]] <- ident[[1L]] != 2L
+      st[["pymap"]] <- ident[[1L]] != lang_r
       desc <- .Call(
         mizu_interop_map_desc_call,
         f,
@@ -1194,24 +1187,35 @@ map_stage <- function(
   st
 }
 
-# The sliding window: min(C, 2 x live workers, free result slots) — one
-# chunk executing per worker plus one covering the collect -> refill ->
-# claim gap, floored at 1 (zero free slots already errored at stage).
+# The sliding window allows one chunk executing per worker plus one covering
+# the collect -> refill -> claim gap, bounded by C and free result slots and
+# floored at 1 (zero free slots already errored at stage).
 map_stream_window <- function(st, caps) {
   st[["W"]] <- max(
     1L,
-    as.integer(min(st[["C"]], 2 * max(1L, caps[[1L]]), caps[[2L]]))
+    as.integer(min(
+      st[["C"]],
+      map_stream_window_per_worker * max(1L, caps[[1L]]),
+      caps[[2L]]
+    ))
   )
   invisible(st)
 }
 
-# Streaming chunk geometry: C fixed chunks over n — min(n, 32 x live
-# workers) by default, .n_chunks overriding outright, bounded only by n (the
+# Streaming chunk geometry: C fixed chunks over n, bounded by the
+# per-worker default, with .n_chunks overriding outright and bounded by n (the
 # window paces outstanding work, so no slot/ring clamp, unlike the blob
 # path; .n_chunks = n is the mirai extreme of one element per task).
 map_stream_geometry <- function(st, caps) {
   n <- st[["n"]]
-  C <- min(n, if (is.null(st[["chunks"]])) 32 * caps[[1L]] else st[["chunks"]])
+  C <- min(
+    n,
+    if (is.null(st[["chunks"]])) {
+      map_stream_chunks_per_worker * caps[[1L]]
+    } else {
+      st[["chunks"]]
+    }
+  )
   st[["C"]] <- max(1L, as.integer(C))
   map_set_ranges(st, n)
   map_stream_window(st, caps)
@@ -1279,7 +1283,7 @@ map_stage_stream <- function(
       st[["x"]] <- x
     }
     ident <- if (is.null(ident)) .Call(mizu_pool_ident, pool) else ident
-    st[["pymap"]] <- ident[[1L]] != 2L
+    st[["pymap"]] <- ident[[1L]] != lang_r
     st[["xraw"]] <- xraw
     st[["f"]] <- f
     st[["lang"]] <- ident[[1L]]
@@ -1673,7 +1677,7 @@ map_submit <- function(pool, st, deadline = Inf) {
         pool,
         payload,
         deadline,
-        if (blob) 0L else 1L
+        if (blob) 0L else entry_runner
       )
     }
     if (inherits(h, "mizu_timeout")) {
@@ -1846,37 +1850,41 @@ map_collect <- function(
     pending <- seq_len(st[["R"]])
     while (length(pending)) {
       progress <- FALSE
-      still <- integer(0L)
+      still <- integer(length(pending))
+      nstill <- 0L
       for (k in pending) {
         if (mono_time() >= deadline) {
           map_cancel(st)
           return(.Call(mizu_map_timeout_call))
         }
-        # the verdict is the C morsel-state code: 2 abandoned, 1 running,
-        # 0 idle
         verdict <- .Call(mizu_map_abandon, st[["wrap"]], k - 1L)
-        done <- if (verdict == 2L) {
-          # abandoned: never started and never will — cancel and drop; a
-          # claim that lands anyway loses its first-call CAS and publishes
-          # empty
-          h <- st[["handles"]][[k]]
-          if (!is.null(h)) {
-            .Call(mizu_pool_cancel, h)
-          }
-          st[["handles"]][k] <- list(NULL)
-          TRUE
-        } else if (verdict == 1L) {
-          consume(k, deadline)
-        } else {
-          FALSE # idle: defer, the trim trigger unarmed
+        done <- switch(
+          verdict,
+          idle = FALSE, # defer, the trim trigger unarmed
+          running = consume(k, deadline),
+          abandoned = {
+            # never started and never will — cancel and drop; a claim that
+            # lands anyway loses its first-call CAS and publishes empty
+            h <- st[["handles"]][[k]]
+            if (!is.null(h)) {
+              .Call(mizu_pool_cancel, h)
+            }
+            st[["handles"]][k] <- list(NULL)
+            TRUE
+          },
+          stop("mizu: unknown morsel verdict", call. = FALSE)
+        )
+        if (is.null(done)) {
+          stop("mizu: unknown morsel verdict", call. = FALSE)
         }
         if (done) {
           progress <- TRUE
         } else {
-          still <- c(still, k)
+          nstill <- nstill + 1L
+          still[[nstill]] <- k
         }
       }
-      pending <- still
+      pending <- if (nstill == length(still)) still else still[seq_len(nstill)]
       if (length(pending) && !progress) {
         # every uncollected handle defers (nothing claimed yet:
         # pre-first-claim, or every worker pinned): park on one in bounded
@@ -2280,8 +2288,8 @@ map_runner <- function(n, a, s = NULL, ctx = NULL) {
 
 # The worker-local map-context cache, keyed by region name in a small
 # environment on the worker handle (created lazily, cleared whole by the
-# idle sweep — see pool_idle_sweep). Plain bounded cache: past 8 resident
-# contexts, clear everything — eviction only drops the cache reference (an
+# idle sweep — see pool_idle_sweep). Past the resident-context bound, clear
+# everything — eviction only drops the cache reference (an
 # in-flight runner's own ctx keeps its mapping alive), and more than a
 # handful of maps interleaving on one worker is pathological and costs one
 # re-attach. Every cached context's mapping is tracked on the worker handle
@@ -2304,7 +2312,7 @@ map_ctx <- function(pool, name, private_single = FALSE) {
       ok <- FALSE
       on.exit(if (!ok) .Call(mizu_map_close, xp), add = TRUE)
     }
-    if (!private && length(ls(cache)) >= 8L) {
+    if (!private && length(ls(cache)) >= map_ctx_cache_max) {
       rm(list = ls(cache), envir = cache)
     }
     d <- .Call(mizu_map_desc, xp)
