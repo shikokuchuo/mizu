@@ -2,11 +2,11 @@
 # R — the probe's candidate set, then a size pass per candidate — against
 # the live selection read off the worker (a selected candidate arrives as
 # a view). Exact under TASKREF-only caps: attribute-free atomic vectors
-# past max(inline_max, the 32 KiB floor) are the only zc candidates
+# past max(inline_max, the zc floor) are the only zc candidates
 # (strings need MIZS, lists MIZL, frames ATTRS|MIZL), so the probe
 # descends into every list.
 
-ix_reserve <- 2L + 29L # MIZU_IX_ZC_RESERVE: 2 + (MIZU_NAME_MAX - 1)
+ix_reserve <- mizu:::mizu_consts[["MIZU_IX_ZC_RESERVE"]]
 
 # The pool's task inline budget, bisected off the spills counter.
 ix_inline_max <- function(p) {
@@ -15,9 +15,9 @@ ix_inline_max <- function(p) {
   }
   total_of <- function(fill) {
     x <- list(
-      target = 2L,
-      kind = 1L,
-      ident = 30064771075,
+      target = test_constants[["MIZU_LANG_R"]],
+      kind = test_constants[["MIZU_IX_TASK_SOURCE"]],
+      ident = ident_word(py_ident(caps("MIZS", "ATTRS", "MIZL"))),
       code = "..1",
       positional = list(fill),
       named = list()
@@ -64,7 +64,7 @@ ix_probe_cands <- function(args, inline_max) {
     es <- ix_elt_size(x)
     if (es > 0L && is.null(attributes(x))) {
       data <- length(x) * es
-      if (data > inline_max && data >= 32768) {
+      if (data > inline_max && data >= zc_floor()) {
         out[[length(out) + 1L]] <<- x
         return()
       }
@@ -85,15 +85,18 @@ ix_probe_cands <- function(args, inline_max) {
 # 1-based candidate index in document order; 0 = none.
 ix_legacy_select <- function(positional, named, inline_max, code) {
   x <- list(
-    target = 2L,
-    kind = 1L,
-    ident = 30064771075,
+    target = test_constants[["MIZU_LANG_R"]],
+    kind = test_constants[["MIZU_IX_TASK_SOURCE"]],
+    ident = ident_word(py_ident(caps("MIZS", "ATTRS", "MIZL"))),
     code = code,
     positional = positional,
     named = named
   )
   total0 <- nchar(ix_write_task(x)) %/% 2L
-  cands <- head(ix_probe_cands(c(positional, named), inline_max), 16L)
+  cands <- head(
+    ix_probe_cands(c(positional, named), inline_max),
+    test_constants[["MIZU_IX_PLAN_MAX"]]
+  )
   for (i in seq_along(cands)) {
     if (total0 - ix_node_size(cands[[i]]) + ix_reserve <= inline_max) {
       return(i)
@@ -106,7 +109,8 @@ ix_legacy_select <- function(positional, named, inline_max, code) {
 # fillers at top level or one list deep, with every candidate's probe path
 # in document order.
 ix_gen_spec <- function(inline_max) {
-  ncand <- sample(c(0L, 1L, 1L, 2L, 2L, 3L, 5L, 16L, 17L), 1L)
+  max_cand <- test_constants[["MIZU_IX_PLAN_MAX"]]
+  ncand <- sample(c(0L, 1L, 1L, 2L, 2L, 3L, 5L, max_cand, max_cand + 1L), 1L)
   nfill <- sample(0:3, 1L)
   nslots <- ncand + nfill
   cand_at <- if (nslots > 0L) sort(sample.int(nslots, ncand)) else integer(0L)
@@ -119,7 +123,7 @@ ix_gen_spec <- function(inline_max) {
     is_cand <- s %in% cand_at
     where <- sample(c("pos", "named", "nest_pos", "nest_named"), 1L)
     if (is_cand) {
-      data <- sample(c(32776L, 40960L, 65536L, 100000L, 200000L), 1L)
+      data <- sample(c(zc_floor() + 8L, 40960L, 65536L, 100000L, 200000L), 1L)
       type <- sample(c("double", "integer", "logical", "raw"), 1L)
       n <- data %/%
         switch(

@@ -67,12 +67,14 @@ typedef struct ntfy_ent_s {
   SEXP wrap;                      /* map: the morsel wrap; else R_NilValue */
 } ntfy_ent;
 
-enum { NTFY_TASK = 0, NTFY_ANY = 1, NTFY_ALL = 2, NTFY_MAP = 3 };
-
-static const char *const ntfy_labels[4] = {
-  "mizu_collect_async()", "mizu_collect_any_async()",
-  "mizu_collect_all_async()", "a map promise"
+static const char *const ntfy_labels[] = {
+  [NTFY_TASK] = "mizu_collect_async()",
+  [NTFY_ANY] = "mizu_collect_any_async()",
+  [NTFY_ALL] = "mizu_collect_all_async()",
+  [NTFY_MAP] = "a map promise"
 };
+_Static_assert(sizeof ntfy_labels / sizeof ntfy_labels[0] == NTFY_MAP + 1,
+               "notify labels cover every waiter mode");
 
 static void ntfy_reg_free(mizu_r_notify *rec);
 

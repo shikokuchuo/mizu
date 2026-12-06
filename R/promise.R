@@ -3,7 +3,6 @@
 # The seconds bound is the real guard for promise resolution (tens of
 # microseconds each); messages are cheap enough that the items bound
 # only bites ahead of it, and it sizes the batch handler's burst read.
-notify_quantum_n <- 2048L
 notify_quantum_secs <- 0.001
 
 # The async verbs' package guards: the requireNamespace probes memoize
@@ -554,9 +553,6 @@ notify_pool_state <- function(pool) {
   st
 }
 
-# Waiter modes: the C registry's settle verdicts.
-waiter_mode <- c(task = 0L, any = 1L, all = 2L, map = 3L)
-
 # Enroll one waiter (a stale task, a conflict, a submitter-less handle
 # are call-site errors — this runs ahead of the promise action). TRUE
 # when the waiter is terminal already and was not registered: the caller
@@ -676,7 +672,7 @@ pool_drain <- function(state) {
   t0 <- mono_time()
   items <- 0L
   repeat {
-    done <- .Call(mizu_pool_notify_scan, pool, 64L)
+    done <- .Call(mizu_pool_notify_scan, pool, notify_scan_n)
     n <- length(done)
     if (n == 0L) {
       return(invisible())

@@ -281,7 +281,9 @@ test_that("the conversion counts warn at send", {
   invisible(gc())
   # an older-version peer (bits 0-5) gets the conversion: exact integer64
   # in range, the sentinel and the send warning past INT64_MAX
-  fp <- foreign_pair(caps = 63L)
+  fp <- foreign_pair(
+    caps = caps("MIZS", "ATTRS", "MIZL", "TASKREF", "MIZL_REF", "MIZL_TSN")
+  )
   on.exit(channel_end(fp), add = TRUE)
   expect_identical(
     grab_warnings(mizu_send(fp$host, tab)),
@@ -409,7 +411,7 @@ test_that("an ordered arrow table crosses; the caps gate declines loudly", {
   )
   # a peer without the ordered capability: the frame gate declines, never
   # a stripped plain factor
-  p2 <- foreign_pair(caps = 6L) # ATTRS + MIZL
+  p2 <- foreign_pair(caps = caps("ATTRS", "MIZL"))
   on.exit(channel_end(p2), add = TRUE)
   expect_error(mizu_send(p2$host, ord), class = "mizu_error_not_portable")
 })
@@ -419,7 +421,7 @@ test_that("the conversion bail keeps the ordered class", {
   skip_if_not_installed("arrow")
   # a peer with the ordered bit but short of the frame conjunction bails
   # to the value conversion: the rebuilt factor column re-marks ordered
-  p <- foreign_pair(caps = 258L) # ATTRS + ORDERED, no MIZL
+  p <- foreign_pair(caps = caps("ATTRS", "ORDERED")) # ATTRS + ORDERED, no MIZL
   on.exit(channel_end(p))
   df <- data.frame(o = ordered(c("b", "a")), n = 1:2)
   mizu_send(p$host, arrow::arrow_table(df))
@@ -475,7 +477,7 @@ test_that("chunked batches round-trip", {
 test_that("a capable foreign peer takes the frame region; view_peek smoke", {
   skip_on_cran()
   skip_if_not_installed("arrow")
-  p <- foreign_pair(caps = 7L) # MIZS + ATTRS + MIZL
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   on.exit(channel_end(p))
   df <- data.frame(x = runif(6000), s = rep(c("a", "b", NA), length.out = 6000))
   mizu_send(p$host, arrow::arrow_table(df))
@@ -511,7 +513,7 @@ test_that("the conversion bail re-marks an ordered dictionary column", {
   # past the region gate with a peer short of the frame conjunction: the
   # held batches convert — the ordered column's flag strips for the
   # nanoarrow conversion and the rebuilt factor re-marks ordered
-  p <- foreign_pair(caps = 258L) # ATTRS + ORDERED, no MIZL
+  p <- foreign_pair(caps = caps("ATTRS", "ORDERED")) # ATTRS + ORDERED, no MIZL
   on.exit(channel_end(p))
   df <- data.frame(
     o = ordered(rep(c("a", "b", "c"), length.out = 10000)),
@@ -1083,7 +1085,7 @@ test_that("an unchanged Arrow round trip re-sends its columns by reference", {
   back <- mizu_recv(p$host, 5)
   expect_identical(col_regions(back), rep(src, 3L))
   expect_false(identical(view_name(back), src))
-  expect_identical(rc_of(v)[2L], 1L) # REFHELD
+  expect_all_true(refheld(v))
   expect_identical(back, df)
   rm(back)
   # the consumer is done: the pin drops at the producer's next reaps
@@ -1290,9 +1292,18 @@ test_that("the remote-leaf capability gates the provenance match", {
     expect_equal(as.numeric(back$u), as.numeric(1:6000))
     col_regions(back) == src
   }
-  expect_identical(remote(7L), c(FALSE, FALSE)) # MIZS + ATTRS + MIZL
-  expect_identical(remote(23L), c(FALSE, TRUE)) # + MIZL_REF: u converts
-  expect_identical(remote(87L), c(TRUE, TRUE)) # + MIZL_U64V
+  expect_identical(
+    remote(caps("MIZS", "ATTRS", "MIZL")),
+    c(FALSE, FALSE)
+  )
+  expect_identical(
+    remote(caps("MIZS", "ATTRS", "MIZL", "MIZL_REF")),
+    c(FALSE, TRUE)
+  )
+  expect_identical(
+    remote(caps("MIZS", "ATTRS", "MIZL", "MIZL_REF", "MIZL_U64V")),
+    c(TRUE, TRUE)
+  )
 })
 
 test_that("the provenance registry caps admission and unregisters", {
@@ -1302,7 +1313,9 @@ test_that("the provenance registry caps admission and unregisters", {
   on.exit(channel_end(p))
   out <- prov_recv(p, arrow::arrow_table(prov_frame()))
   src <- view_name(out)
-  held <- lapply(1:256, function(i) mizu_as_arrow(out))
+  held <- lapply(seq_len(test_constants[["ARROW_PROV_MAX"]]), function(i) {
+    mizu_as_arrow(out)
+  })
   # past the cap an export carries no provenance: its columns copy
   back <- prov_back(p, arrow::as_arrow_table(mizu_as_arrow(out)))
   expect_false(src %in% col_regions(back))
@@ -1444,8 +1457,7 @@ test_that("a table spliced as the task expression round-trips by reference", {
   out <- mizu_collect(t, 5)
   expect_true(is_view(out))
   expect_identical(out, m$want)
-  rc <- rc_of(out)
-  expect_identical(bitwAnd(rc[2L], 1L), 1L) # REFHELD: the reference path
+  expect_all_true(refheld(out))
 })
 
 test_that("a nested table arg crosses as a frame leaf; a second is pre-encoded", {
@@ -1690,24 +1702,25 @@ test_that("a pre-encoded table respects the codec depth bound", {
   p <- channel_pair()
   on.exit(channel_end(p))
   rdr <- arrow::RecordBatchReader$create(arrow::record_batch(x = 1:3))
+  depth <- test_constants[["MIZU_CODEC_MAXDEPTH"]]
   x <- rdr
-  for (i in seq_len(500L)) {
+  for (i in seq_len(depth)) {
     x <- list(x)
   }
   mizu_send(p$host, x)
   out <- mizu_recv(p$peer, 5)
-  for (i in seq_len(500L)) {
+  for (i in seq_len(depth)) {
     out <- out[[1L]]
   }
   expect_identical(out, data.frame(x = 1:3))
   rdr <- arrow::RecordBatchReader$create(arrow::record_batch(x = 1:3))
   x <- rdr
-  for (i in seq_len(501L)) {
+  for (i in seq_len(depth + 1L)) {
     x <- list(x)
   }
   mizu_send(p$host, x)
   out <- mizu_recv(p$peer, 5)
-  for (i in seq_len(501L)) {
+  for (i in seq_len(depth + 1L)) {
     out <- out[[1L]]
   }
   expect_s3_class(out, "RecordBatchReader")
@@ -1716,7 +1729,7 @@ test_that("a pre-encoded table respects the codec depth bound", {
 test_that("a frame declined at the stage writes Arrow values directly", {
   skip_on_cran()
   skip_if_not_installed("nanoarrow")
-  p <- channel_pair(ident = c(2L, 0L)) # an R peer with no capabilities
+  p <- channel_pair(ident = r_ident()) # an R peer with no capabilities
   on.exit(channel_end(p))
   df <- data.frame(
     x = runif(6000),
@@ -1733,7 +1746,7 @@ test_that("a frame declined at the stage writes Arrow values directly", {
 test_that("a stage-declined uint8 column keeps the direct Arrow landing", {
   skip_on_cran()
   skip_if_not_installed("arrow")
-  p <- channel_pair(ident = c(2L, 0L)) # an R peer with no capabilities
+  p <- channel_pair(ident = r_ident()) # an R peer with no capabilities
   on.exit(channel_end(p))
   i <- rep(c(0L, 1L, 255L), length.out = 6000L)
   tab <- arrow::arrow_table(
@@ -1749,7 +1762,7 @@ test_that("a stage-declined uint8 column keeps the direct Arrow landing", {
 test_that("a stage-declined frame crosses without views", {
   skip_on_cran()
   skip_if_not_installed("arrow")
-  p <- channel_pair(ident = c(2L, 0L)) # an R peer with no capabilities
+  p <- channel_pair(ident = r_ident()) # an R peer with no capabilities
   on.exit(channel_end(p))
   df <- data.frame(
     s = rep(c("alpha", "beta", NA), length.out = 6000),

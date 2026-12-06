@@ -81,7 +81,12 @@ test_that("a trailing direct task stream takes the generic decode fallback", {
     base + 28L,
     writeBin(len + 1L, raw(), size = 4L, endian = "little")
   )
-  .Call(mizu:::mizu_poke, rw, base + 40L + len, as.raw(0L))
+  .Call(
+    mizu:::mizu_poke,
+    rw,
+    base + test_constants[["MIZU_ENTRY_HDR_SIZE"]] + len,
+    as.raw(0L)
+  )
   pool_step(p)
   expect_error(mizu_collect(t, timeout = 5), "corrupt payload stream")
 
@@ -327,7 +332,9 @@ test_that("a message past its budget share arrives truncated at a character boun
   pool_step(p)
   err <- tryCatch(mizu_collect(t, timeout = 5), error = identity)
   expect_s3_class(err, "mizu_test_error")
-  expect_identical(nchar(err[["message"]]), 236L) # half the 472 budget
+  budget <- mizu_pool_info(p[["ctrl"]])[["slot_size"]] -
+    test_constants[["MIZU_RS_HDR_SIZE"]]
+  expect_identical(nchar(err[["message"]]), budget %/% 2L)
   t2 <- mizu_submit(p[["ctrl"]], {
     msg <- paste(rep("\u20ac", 134), collapse = "")
     stop(structure(
@@ -337,12 +344,12 @@ test_that("a message past its budget share arrives truncated at a character boun
   })
   pool_step(p)
   err2 <- tryCatch(mizu_collect(t2, timeout = 5), error = identity)
-  expect_identical(nchar(err2[["message"]]), 78L) # 236 bytes backs off to 234
+  expect_identical(nchar(err2[["message"]]), (budget %/% 2L - 2L) %/% 3L)
   pool_end(p)
 })
 
 test_that("a whole condition past the budget falls back, and still stages inline", {
-  p <- pool_pair(slot_size = 256L) # a 216-byte budget forces the fallback
+  p <- pool_pair(slot_size = 256L)
   t <- mizu_submit(p[["ctrl"]], {
     msg <- paste(rep("x", 1000), collapse = "")
     stop(structure(
@@ -503,7 +510,7 @@ test_that("a short result write fails only its task and the worker recovers", {
 })
 
 test_that("the terminal fallback itself spills at the minimum slot size", {
-  p <- pool_pair(slot_size = 128L) # an 88-byte budget: the fallback spills
+  p <- pool_pair(slot_size = 128L)
   t <- mizu_submit(p[["ctrl"]], {
     stop(structure(
       list(message = "typed", call = NULL),

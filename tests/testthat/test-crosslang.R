@@ -33,7 +33,7 @@ test_that("a Python peer echoes a view by reference", {
   mizu_send(ch, x)
   y <- mizu_recv(ch, 30)
   expect_true(.Call(mizu:::mizu_zc_view_check, y))
-  expect_identical(.Call(mizu:::mizu_zc_refcount, y)[[2L]] %% 2L, 1L)
+  expect_all_true(refheld(y))
   expect_identical(y, x)
   expect_true(mizu_close(ch, timeout = 10))
 })
@@ -69,7 +69,7 @@ ch.recv(30)  # wait for the ack: the region must outlive the receive
   x <- mizu_recv(ch, 30)
   expect_true(.Call(mizu:::mizu_zc_view_check, x))
   expect_true(.Call(mizu:::mizu_zc_view_check, x[["b"]]))
-  expect_identical(.Call(mizu:::mizu_zc_refcount, x[["b"]])[[2L]] %% 2L, 0L)
+  expect_identical(refheld(x[["b"]]), FALSE)
   expect_identical(
     x,
     list(
@@ -121,7 +121,7 @@ ch.recv(30)  # wait for the ack: the region must outlive the receive
   el <- y[["k"]]
   expect_true(.Call(mizu:::mizu_zc_view_check, y))
   expect_true(.Call(mizu:::mizu_zc_view_check, el))
-  expect_identical(.Call(mizu:::mizu_zc_refcount, el)[[2L]] %% 2L, 1L)
+  expect_all_true(refheld(el))
   expect_identical(el, x)
   expect_identical(y[["v"]], as.list(0:9999))
   mizu_send(ch, 0)
@@ -343,7 +343,7 @@ ch.send(df)
   expect_false(identical(sub("\\[.*", "", nmi), yroot)) # not y's own region
   rc <- .Call(mizu:::mizu_zc_refcount, y[["i"]])
   expect_true(rc[[1]] >= 2L) # the producer loan plus the resolved view
-  expect_identical(rc[[2]] %% 2L, 1L) # REFHELD
+  expect_all_true(refheld(y[["i"]]))
   expect_identical(y[["i"]], df[["i"]])
   expect_identical(y[["l"]], df[["l"]])
   expect_identical(y[["x"]], 2 * df[["x"]]) # the computed column, laid out
@@ -395,11 +395,13 @@ test_that("a foreign MIZS write bulk-fills UTF-8 marks, zero at NAs", {
 
 test_that("the identity exchange: both ends report foreign", {
   py <- skip_if_no_pymizu()
+  ident <- test_constants[["MIZU_R_IDENT"]]
   ch <- mizu_channel(
-    "
-assert ch._h._peer_ident() == (2, 479)   # MIZU_LANG_R, MIZS | ATTRS | MIZL | TASKREF | MIZL_REF | MIZL_U64V | LABELED | ORDERED
-ch.send('ok')
-",
+    sprintf(
+      "assert ch._h._peer_ident() == (%d, %d)\nch.send('ok')",
+      ident[[1L]],
+      ident[[2L]]
+    ),
     launcher = mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
   )
   expect_identical(mizu_recv(ch, 30), "ok")
@@ -863,7 +865,7 @@ ch.recv(30)  # wait for the ack: the region must outlive the receive
   )
   v <- mizu_recv(ch, 30)
   expect_true(.Call(mizu:::mizu_zc_view_check, v))
-  p <- foreign_pair(caps = 22L) # ATTRS + MIZL + MIZL_REF
+  p <- foreign_pair(caps = caps("ATTRS", "MIZL", "MIZL_REF"))
   on.exit(channel_end(p))
   df <- data.frame(a = runif(40000))
   df$v <- v
@@ -1135,13 +1137,15 @@ test_that("a region-backed labeled array REFs on the pristine echo", {
   mizu_send(ch, m)
   y <- mizu_recv(ch, 30)
   expect_true(.Call(mizu:::mizu_zc_view_check, y))
-  expect_identical(rc_of(y)[[2L]] %% 2L, 1L) # REFHELD: the return was a REF
+  expect_all_true(refheld(y))
   expect_identical(y, m)
   expect_true(mizu_close(ch, timeout = 10))
 })
 
 test_that("the labeled shapes decline on a caps-less peer but still REF", {
-  p <- foreign_pair(caps = 95L)
+  p <- foreign_pair(
+    caps = caps("MIZS", "ATTRS", "MIZL", "TASKREF", "MIZL_REF", "MIZL_U64V")
+  )
   on.exit(channel_end(p))
   e <- tryCatch(
     mizu_send(p$host, c(a = 1)),
@@ -1165,13 +1169,23 @@ test_that("the labeled shapes decline on a caps-less peer but still REF", {
 
   # a received labeled view re-sent still REFs: the REF gate is exempt
   # (the resolver is the labeled blob's creator)
-  q <- foreign_pair(caps = 223L)
+  q <- foreign_pair(
+    caps = caps(
+      "MIZS",
+      "ATTRS",
+      "MIZL",
+      "TASKREF",
+      "MIZL_REF",
+      "MIZL_U64V",
+      "LABELED"
+    )
+  )
   on.exit(channel_end(q), add = TRUE)
   mizu_send(q$host, big)
   z <- mizu_recv(q$peer, 5)
   expect_true(is_view(z))
   mizu_send(q$peer, z)
   z2 <- mizu_recv(q$host, 5)
-  expect_identical(rc_of(z2)[[2L]] %% 2L, 1L)
+  expect_all_true(refheld(z2))
   expect_identical(z2, big)
 })

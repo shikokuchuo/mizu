@@ -67,7 +67,11 @@ test_that("one-way throughput reports against the >100k msg/s regime", {
 
 test_that("pool task dispatch reports against the mirai baseline", {
   skip_if_no_child_mizu()
-  p <- mizu_pool(1L, max_submitters = 2L) # 2048 result slots for us
+  p <- mizu_pool(1L, max_submitters = 2L)
+  info <- mizu_pool_info(p)
+  share <- info[["result_slots"]] %/% info[["max_submitters"]]
+  burst <- min(2000L, share)
+  stopifnot(burst <= share)
 
   rt <- function(n) {
     t0 <- proc.time()[[3]]
@@ -95,7 +99,7 @@ test_that("pool task dispatch reports against the mirai baseline", {
     n / (proc.time()[[3]] - t0)
   }
   tp(200L)
-  rate <- max(tp(2000L), tp(2000L))
+  rate <- max(tp(burst), tp(burst))
   cat(sprintf("pool pipelined: %.0f tasks/s\n", rate))
 
   # fire-then-collect with one batch collect: the R call boundary paid
@@ -110,11 +114,11 @@ test_that("pool task dispatch reports against the mirai baseline", {
     n / (proc.time()[[3]] - t0)
   }
   tpa(200L)
-  ratea <- max(tpa(2000L), tpa(2000L))
+  ratea <- max(tpa(burst), tpa(burst))
   cat(sprintf("pool pipelined, collect_all: %.0f tasks/s\n", ratea))
 
   # once the worker parks, its stat mirror is exact
-  total <- 200 + 2 * 1000 + 2 * (200 + 2 * 2000)
+  total <- 200 + 2 * 1000 + 2 * (200 + 2 * burst)
   expect_true(wait_until(mizu_pool_stats(p)[["workers"]][["tasks"]] == total))
   expect_true(mizu_pool_stop(p))
 })
@@ -242,8 +246,11 @@ test_that("event-driven bursts report the FIFO-depth and per-wake scan regimes",
   # many waiters: w concurrent collections — every wake scans every
   # enrolled waiter on the submitter's one coalescing word
   p <- mizu_pool(1L, max_submitters = 2L)
+  info <- mizu_pool_info(p)
+  share <- info[["result_slots"]] %/% info[["max_submitters"]]
   w <- 64L
-  tpw <- 31L # 64 x 31 = 1984 <= the 2048 result-slot share
+  tpw <- share %/% w
+  stopifnot(tpw > 0L, w * tpw <= share)
   many <- function() {
     prs <- replicate(
       w,

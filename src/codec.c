@@ -103,47 +103,6 @@
 #define Rf_lang3(a, b, c) mizu_test_lang3((a), (b), (c))
 #endif
 
-/* Node types (low nibble of the tag byte). */
-enum {
-  SC_NIL = 0, SC_SYM, SC_LGL, SC_INT, SC_REAL, SC_CPLX, SC_RAW, SC_STR,
-  SC_VEC, SC_EXPR, SC_LIST, SC_LANG, SC_MISSING, SC_UNBOUND, SC_CLOS,
-  SC_S4, SC_NTYPES
-};
-/* Tag flags (high nibble). */
-#define SC_TYPE_MASK 0x0f
-#define SC_HASATTR 0x10
-#define SC_HASTAG  0x20
-#define SC_HASS4   0x40
-#define SC_PRIM    0x80
-/* The frame leaf (mizu_frame_tier): SC_HASTAG | SC_VEC, a byte the plain
-   writer never produces (SC_HASTAG is emitted only on SC_LIST/SC_LANG
-   chain nodes) and a stale reader loud-rejects through its flag
-   validation. The reader dispatches on one full-byte compare ahead of the
-   nibble mask. */
-#define SC_FRAME (SC_HASTAG | SC_VEC)
-#define SC_IX    (SC_HASTAG | SC_EXPR)
-_Static_assert(SC_NTYPES <= SC_TYPE_MASK + 1,
-               "codec node types fit the low tag nibble");
-_Static_assert(SC_FRAME == 0x28 && SC_IX == 0x29 &&
-               (SC_FRAME & SC_TYPE_MASK) == SC_VEC &&
-               (SC_IX & SC_TYPE_MASK) == SC_EXPR &&
-               (SC_FRAME & SC_TYPE_MASK) != SC_LIST &&
-               (SC_FRAME & SC_TYPE_MASK) != SC_LANG &&
-               (SC_IX & SC_TYPE_MASK) != SC_LIST &&
-               (SC_IX & SC_TYPE_MASK) != SC_LANG,
-               "frame leaves keep bytes the plain writer never emits");
-/* Closure environment reference kinds (the byte after an SC_CLOS tag):
-   global / base / empty by kind, a package namespace by name — the
-   by-reference discipline of R's own serializer, the only environments
-   a closure faithfully crosses with. */
-enum { SC_ENV_GLOBAL = 0, SC_ENV_BASE, SC_ENV_EMPTY, SC_ENV_NS };
-
-/* Recursion bound on both writer and reader: CAR / attribute / element
-   nesting only (CDR chains iterate). Past it the writer falls back (a
-   cyclic graph walks straight into the bound) and the reader errors (a
-   valid stream never approaches it). */
-#define MIZU_CODEC_MAXDEPTH 500
-
 // Writer ------------------------------------------------------------------------
 
 /* The frame tier's plan, threaded through the walk (mizu_frame_tier;
@@ -160,7 +119,6 @@ enum { SC_ENV_GLOBAL = 0, SC_ENV_BASE, SC_ENV_EMPTY, SC_ENV_NS };
    reconciles occurrence-for-occurrence. depth is the candidate's deepest
    occurrence: a converted value is sized there so a table nested past the
    depth bound declines instead of failing the write walk mid-stream. */
-#define MIZU_FRAME_MAX_CAND 16            /* the fold's candidate cap */
 typedef struct {
   int mode;                          /* 0 record (count-only), 1 write */
   SEXP anchor;

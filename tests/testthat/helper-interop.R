@@ -48,9 +48,9 @@ ix_cases <- function() {
   )
 }
 
-ix_corpus <- function() {
+ix_fixture <- function(file) {
   lines <- readLines(
-    test_path("interop-corpus", "corpus.txt"),
+    test_path("interop-corpus", file),
     warn = FALSE,
     encoding = "UTF-8"
   )
@@ -62,6 +62,29 @@ ix_corpus <- function() {
     trimws(vapply(parts, `[[`, "", 1L))
   )
 }
+
+ix_corpus <- function() ix_fixture("corpus.txt")
+
+ix_attribute_shapes <- function() {
+  lines <- readLines(
+    test_path("interop-corpus", "attribute-shapes.txt"),
+    warn = FALSE,
+    encoding = "UTF-8"
+  )
+  lines <- trimws(lines)
+  lines <- lines[nzchar(lines) & !startsWith(lines, "#")]
+  parts <- strsplit(lines, "|", fixed = TRUE)
+  data.frame(
+    id = trimws(vapply(parts, `[[`, "", 1L)),
+    mizu = trimws(vapply(parts, `[[`, "", 2L)),
+    pymizu = trimws(vapply(parts, `[[`, "", 3L)),
+    stringsAsFactors = FALSE
+  )
+}
+
+ix_layout <- function() ix_fixture("layout.txt")
+
+ix_policy <- function() ix_fixture("policy-parity.txt")
 
 ix_bits_to_real <- function(hex) {
   b <- ix_hex_to_raw(hex)

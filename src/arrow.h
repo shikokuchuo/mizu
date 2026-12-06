@@ -9,6 +9,8 @@
 
 #include "mizu.h"
 
+#define ARROW_PROV_MAX 256
+
 /* The stage-dispatch gate: an ArrowTabular / RecordBatchReader environment
    or a nanoarrow_array_stream / nanoarrow_array external pointer. The two
    TYPEOF compares run ahead of any inherits call, so the vector hot path

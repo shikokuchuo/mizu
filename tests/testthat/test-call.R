@@ -116,7 +116,7 @@ test_that("a pool no worker has joined: spec and map error, plain submit queues"
 })
 
 test_that("private verbs fail fast on a foreign pool", {
-  p <- pool_pair(ident = c(3L, 7L))
+  p <- pool_pair(ident = py_ident(caps("MIZS", "ATTRS", "MIZL")))
   expect_error(mizu_submit(p$ctrl, 1 + 1), "mizu_submit_call")
   expect_error(
     mizu_submit_batch(p$ctrl, list(quote(1 + 1))),
@@ -131,7 +131,7 @@ test_that("private verbs fail fast on a foreign pool", {
 })
 
 test_that("a task targeting another language fails with a mismatch", {
-  p <- pool_pair(ident = c(3L, 7L))
+  p <- pool_pair(ident = py_ident(caps("MIZS", "ATTRS", "MIZL")))
   t <- mizu_submit_call(p$ctrl, mizu_call("builtins.len", 1:3))
   pool_step(p)
   cnd <- tryCatch(mizu_collect(t), mizu_error_remote = function(c) c)
@@ -147,7 +147,7 @@ test_that("the qualifier check is syntax-shaped per worker language", {
     "qualified name"
   )
   pool_end(p)
-  p <- pool_pair(ident = c(3L, 7L))
+  p <- pool_pair(ident = py_ident(caps("MIZS", "ATTRS", "MIZL")))
   expect_error(
     mizu_submit_call(p$ctrl, mizu_call("stats::quantile", 1:3)),
     "qualified name"
@@ -164,10 +164,22 @@ test_that("foreign-submitter tasks: results, err streams, the result gate", {
   submit <- function(spec, ident) {
     .Call(mizu:::mizu_pool_submit_spec, p$ctrl, spec, Inf, ident)
   }
-  t1 <- submit(mizu_call("base::sqrt", 16), c(3L, 7L))
-  t2 <- submit(mizu_call(.source = "stop(\"boom\")"), c(3L, 7L))
-  t3 <- submit(mizu_call(.source = "lm(mpg ~ wt, mtcars)"), c(3L, 7L))
-  t4 <- submit(mizu_call("base::sqrt", 25), c(3L, 15L))
+  t1 <- submit(
+    mizu_call("base::sqrt", 16),
+    py_ident(caps("MIZS", "ATTRS", "MIZL"))
+  )
+  t2 <- submit(
+    mizu_call(.source = "stop(\"boom\")"),
+    py_ident(caps("MIZS", "ATTRS", "MIZL"))
+  )
+  t3 <- submit(
+    mizu_call(.source = "lm(mpg ~ wt, mtcars)"),
+    py_ident(caps("MIZS", "ATTRS", "MIZL"))
+  )
+  t4 <- submit(
+    mizu_call("base::sqrt", 25),
+    py_ident(caps("MIZS", "ATTRS", "MIZL", "TASKREF"))
+  )
   pool_step(p)
   pool_step(p)
   pool_step(p)
@@ -245,8 +257,14 @@ test_that("a large foreign result is a view only when caps admit", {
   p <- pool_pair()
   x <- strrep("abcdefghij", 10000)
   spec <- mizu_call(.source = "strrep(\"abcdefghij\", 10000)")
-  t1 <- .Call(mizu:::mizu_pool_submit_spec, p$ctrl, spec, Inf, c(3L, 7L))
-  t2 <- .Call(mizu:::mizu_pool_submit_spec, p$ctrl, spec, Inf, c(3L, 0L))
+  t1 <- .Call(
+    mizu:::mizu_pool_submit_spec,
+    p$ctrl,
+    spec,
+    Inf,
+    py_ident(caps("MIZS", "ATTRS", "MIZL"))
+  )
+  t2 <- .Call(mizu:::mizu_pool_submit_spec, p$ctrl, spec, Inf, py_ident())
   pool_step(p)
   pool_step(p)
   v1 <- mizu_collect(t1)
@@ -314,7 +332,7 @@ test_that("a foreign task nests a same-language submit", {
     p$ctrl,
     mizu_call(.source = src),
     Inf,
-    c(3L, 7L)
+    py_ident(caps("MIZS", "ATTRS", "MIZL"))
   )
   pool_step(p)
   expect_identical(mizu_collect(t), 42)
@@ -324,7 +342,13 @@ test_that("a foreign task nests a same-language submit", {
 test_that("a nested submit keeps the outer task's foreign identity", {
   p <- pool_pair()
   submit <- function(spec) {
-    .Call(mizu:::mizu_pool_submit_spec, p$ctrl, spec, Inf, c(3L, 7L))
+    .Call(
+      mizu:::mizu_pool_submit_spec,
+      p$ctrl,
+      spec,
+      Inf,
+      py_ident(caps("MIZS", "ATTRS", "MIZL"))
+    )
   }
   nested <- paste(
     "t <- mizu_submit(mizu_current_pool(), x * 2, x = 21L)",
@@ -353,7 +377,13 @@ test_that("a nested submit keeps the outer task's foreign identity", {
 test_that("collect_any and collect_all cross languages", {
   p <- pool_pair()
   submit <- function(spec) {
-    .Call(mizu:::mizu_pool_submit_spec, p$ctrl, spec, Inf, c(3L, 7L))
+    .Call(
+      mizu:::mizu_pool_submit_spec,
+      p$ctrl,
+      spec,
+      Inf,
+      py_ident(caps("MIZS", "ATTRS", "MIZL"))
+    )
   }
   t1 <- submit(mizu_call(.source = "1 + 1"))
   t2 <- submit(mizu_call(.source = "stop(\"boom\")"))
@@ -395,7 +425,7 @@ test_that("task arguments cross by reference: the SHM_VEC stage and the REF re-s
   expect_equal(mizu_collect(t2), mean(big))
   gc() # the worker's argument loan rides the view's release record
   rc1 <- .Call(mizu:::mizu_zc_refcount, xv)
-  expect_identical(rc1[2L], 1L) # REFHELD
+  expect_all_true(refheld(xv))
   expect_identical(rc1[1L], rc0[1L])
   channel_end(ch)
 })
@@ -555,7 +585,7 @@ test_that("a task that keeps its argument view keeps the loan (R-01)", {
 })
 
 test_that("a ref candidate to a pool without TASKREF declines locally", {
-  p <- pool_pair(ident = c(2L, 7L)) # R workers without the ref reader
+  p <- pool_pair(ident = r_ident(caps("MIZS", "ATTRS", "MIZL"))) # R workers without the ref reader
   on.exit(pool_end(p))
   big <- runif(200000L)
   expect_snapshot(
@@ -568,7 +598,7 @@ test_that("a ref candidate to a pool without TASKREF declines locally", {
 })
 
 test_that("a view whose layout the peer cannot read crosses by value", {
-  p <- pool_pair(ident = c(2L, 13L)) # TASKREF without ATTRS
+  p <- pool_pair(ident = r_ident(caps("MIZS", "MIZL", "TASKREF"))) # TASKREF without ATTRS
   on.exit(pool_end(p))
   m <- matrix(runif(200000L), nrow = 400L)
   t <- mizu_submit_call(p$ctrl, mizu_call("base::mean", m))
@@ -631,7 +661,7 @@ test_that("a view x crosses as a ref on a spec map, read off the pages (D6)", {
   res <- mizu:::map_collect(st, deadline = mizu:::mono_time() + 30)
   expect_equal(unlist(res), sqrt(big))
   rc1 <- .Call(mizu:::mizu_zc_refcount, xv)
-  expect_identical(rc1[2L], 1L) # REFHELD
+  expect_all_true(refheld(xv))
   # the worker's map-context view releases at the idle sweep
   expect_true(wait_until({
     gc()
@@ -656,7 +686,7 @@ test_that("the zc-selection fold matches the legacy loop: candidate matrix", {
   # a fresh pool_pair per row: a pool's first zc submit always selects
   # (the lent-region ledger is empty), keeping the rows deterministic
   # under the Linux churn fallback
-  ident <- c(2L, 8L) # TASKREF only: the exact-model caps
+  ident <- r_ident(caps("TASKREF"))
   p <- pool_pair(ident = ident)
   inline_max <- ix_inline_max(p)
   pool_end(p)
@@ -678,9 +708,9 @@ test_that("the zc-selection fold matches the legacy loop: candidate matrix", {
   # inclusive); adjusted == inline_max + 1 stays by value
   spec_total <- function(positional) {
     x <- list(
-      target = 2L,
-      kind = 1L,
-      ident = 30064771075,
+      target = test_constants[["MIZU_LANG_R"]],
+      kind = test_constants[["MIZU_IX_TASK_SOURCE"]],
+      ident = ident_word(py_ident(caps("MIZS", "ATTRS", "MIZL"))),
       code = ix_probe_src("..1"),
       positional = positional,
       named = list()
@@ -699,10 +729,11 @@ test_that("the zc-selection fold matches the legacy loop: candidate matrix", {
   run(list(list(runif(3L), cand)), list(), "..1[[2]]", 1L)
 
   # k >= 2 never selects (each adjusted total carries the other candidates
-  # by value); 17 candidates exercise the record cap
+  # by value); one beyond the candidate cap exercises the record bound
   run(list(cand, runif(25000L)), list(), c("..1", "..2"), 0L)
-  c17 <- lapply(seq_len(17L), function(i) runif(5120L + i))
-  run(c17, list(), sprintf("..%d", seq_len(17L)), 0L)
+  max_cand <- test_constants[["MIZU_IX_PLAN_MAX"]] + 1L
+  c17 <- lapply(seq_len(max_cand), function(i) runif(5120L + i))
+  run(c17, list(), sprintf("..%d", seq_len(max_cand)), 0L)
 
   # k = 0, inline and spilled by-value totals
   run(list(runif(3L), "abc"), list(), character(0L), 0L)
@@ -711,7 +742,7 @@ test_that("the zc-selection fold matches the legacy loop: candidate matrix", {
 
 test_that("the zc-selection fold matches the legacy loop: randomized specs", {
   skip_on_cran() # 24 randomized specs, tens of MB: minutes under valgrind
-  ident <- c(2L, 8L) # TASKREF only: the exact-model caps
+  ident <- r_ident(caps("TASKREF"))
   p <- pool_pair(ident = ident)
   inline_max <- ix_inline_max(p)
   pool_end(p)

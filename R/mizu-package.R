@@ -32,6 +32,10 @@
 # pointer width and, on Linux, pidfd_open for the peer death listener.
 .onLoad <- function(libname, pkgname) {
   .Call(mizu_onload_probe)
+  ns <- asNamespace("mizu")
+  if (!exists("mizu_consts", envir = ns, inherits = FALSE)) {
+    list2env(mizu_init_constants(), envir = ns)
+  }
   gc_boundary <- getOption("mizu.gc_boundary")
   if (!is.null(gc_boundary)) {
     if (

@@ -300,7 +300,7 @@ test_that("the reader rejects malformed streams", {
 })
 
 test_that("the reader validates stream bounds and shapes", {
-  skip_on_cran() # a 501-deep stream drives the codec's recursion bound
+  skip_on_cran() # an over-deep stream drives the codec's recursion bound
   u32 <- function(x) writeBin(as.integer(x), raw(4L), endian = "little")
   u64 <- function(x) {
     stopifnot(x >= 0 && x < 2^53)
@@ -314,7 +314,7 @@ test_that("the reader validates stream bounds and shapes", {
       writeBin(as.integer(hi), raw(4L), endian = "little")
     )
   }
-  magic <- as.raw(0x52)
+  magic <- as.raw(test_constants[["MIZU_CODEC_MAGIC"]])
   # a string element's length past INT32_MAX
   bad <- c(magic, as.raw(0x07), u64(1), u32(0), u32(4))
   expect_error(.Call(mizu:::mizu_codec_read_call, bad), "corrupt")
@@ -341,14 +341,21 @@ test_that("the reader validates stream bounds and shapes", {
   expect_error(.Call(mizu:::mizu_codec_read_call, bad), "corrupt")
   # a frame leaf with a zero-length region name
   expect_error(
-    .Call(mizu:::mizu_codec_read_call, c(magic, as.raw(0x28), as.raw(0))),
+    .Call(
+      mizu:::mizu_codec_read_call,
+      c(magic, as.raw(test_constants[["SC_FRAME"]]), as.raw(0))
+    ),
     "corrupt"
   )
   # a frame leaf whose name overruns the stream
-  bad <- c(magic, as.raw(0x28), as.raw(10), as.raw(1:3))
+  bad <- c(magic, as.raw(test_constants[["SC_FRAME"]]), as.raw(10), as.raw(1:3))
   expect_error(.Call(mizu:::mizu_codec_read_call, bad), "corrupt")
   # the depth cap
-  deep <- c(magic, rep(c(as.raw(0x08), u64(1)), 501), as.raw(0))
+  deep <- c(
+    magic,
+    rep(c(as.raw(0x08), u64(1)), test_constants[["MIZU_CODEC_MAXDEPTH"]] + 1L),
+    as.raw(0)
+  )
   expect_error(.Call(mizu:::mizu_codec_read_call, deep), "corrupt")
 })
 
@@ -360,7 +367,12 @@ test_that("a pre-encoded interop leaf round-trips and validates its span", {
   }
   df <- data.frame(x = 1:3, s = c("a", "b", NA))
   ix <- .Call(mizu:::mizu_interop_write_call, df)
-  b <- c(as.raw(0x52), as.raw(0x29), u64(length(ix)), ix)
+  b <- c(
+    as.raw(test_constants[["MIZU_CODEC_MAGIC"]]),
+    as.raw(test_constants[["SC_IX"]]),
+    u64(length(ix)),
+    ix
+  )
   expect_identical(.Call(mizu:::mizu_codec_read_call, b), df)
   expect_error(
     .Call(mizu:::mizu_codec_read_call, b[seq_len(length(b) - 1L)]),
@@ -376,13 +388,21 @@ test_that("a pre-encoded interop leaf round-trips and validates its span", {
   bad[11L] <- as.raw(0L)
   expect_error(.Call(mizu:::mizu_codec_read_call, bad))
   ix <- .Call(mizu:::mizu_interop_write_call, 1L)
-  bad <- c(as.raw(0x52), as.raw(0x29), u64(length(ix)), ix)
+  bad <- c(
+    as.raw(test_constants[["MIZU_CODEC_MAGIC"]]),
+    as.raw(test_constants[["SC_IX"]]),
+    u64(length(ix)),
+    ix
+  )
   expect_error(.Call(mizu:::mizu_codec_read_call, bad), "corrupt")
   bad <- c(b, raw(1L))
   expect_error(.Call(mizu:::mizu_codec_read_call, bad), "corrupt")
   deep <- c(
-    as.raw(0x52),
-    rep(c(as.raw(0x08), u64(1)), 501L),
+    as.raw(test_constants[["MIZU_CODEC_MAGIC"]]),
+    rep(
+      c(as.raw(0x08), u64(1)),
+      test_constants[["MIZU_CODEC_MAXDEPTH"]] + 1L
+    ),
     b[-1L]
   )
   expect_error(.Call(mizu:::mizu_codec_read_call, deep), "corrupt")
@@ -413,31 +433,31 @@ test_that("the reader rejects flag combinations the writer never produces", {
   r <- function(b) .Call(mizu:::mizu_codec_read_call, b)
 
   b <- w(1L) # SC_HASTAG is only written on chain nodes
-  b[2L] <- b[2L] | as.raw(0x20)
+  b[2L] <- b[2L] | as.raw(test_constants[["SC_HASTAG"]])
   expect_error(r(b), "corrupt payload stream")
 
   b <- w(NULL) # SC_HASS4 is never written on NIL
-  b[2L] <- b[2L] | as.raw(0x40)
+  b[2L] <- b[2L] | as.raw(test_constants[["SC_HASS4"]])
   expect_error(r(b), "corrupt payload stream")
 
   b <- w(1L) # SC_PRIM is only written on symbols
-  b[2L] <- b[2L] | as.raw(0x80)
+  b[2L] <- b[2L] | as.raw(test_constants[["SC_PRIM"]])
   expect_error(r(b), "corrupt payload stream")
 
   b <- w(NULL) # attributes are never written on NIL
-  b[2L] <- b[2L] | as.raw(0x10)
+  b[2L] <- b[2L] | as.raw(test_constants[["SC_HASATTR"]])
   expect_error(r(b), "corrupt payload stream")
 
   b <- w(quote(x)) # ...or on a symbol
-  b[2L] <- b[2L] | as.raw(0x10)
+  b[2L] <- b[2L] | as.raw(test_constants[["SC_HASATTR"]])
   expect_error(r(b), "corrupt payload stream")
 
   b <- w(quote(zzz_not_a_base_binding)) # a primitive that is not
-  b[2L] <- b[2L] | as.raw(0x80)
+  b[2L] <- b[2L] | as.raw(test_constants[["SC_PRIM"]])
   expect_error(r(b), "corrupt payload stream")
 
   b <- w(quote(ls)) # a base binding that is not a primitive
-  b[2L] <- b[2L] | as.raw(0x80)
+  b[2L] <- b[2L] | as.raw(test_constants[["SC_PRIM"]])
   expect_error(r(b), "corrupt payload stream")
 
   b <- w(function(x) x) # an unknown environment kind byte
@@ -461,8 +481,8 @@ test_that("a frame leaf resolving to a non-list view rejects", {
   # a frame leaf (SC_FRAME tag, u8 name length, the name) naming the
   # vector's region: its MIZH view is not the list a frame resolves to
   bad <- c(
-    as.raw(0x52),
-    as.raw(0x28),
+    as.raw(test_constants[["MIZU_CODEC_MAGIC"]]),
+    as.raw(test_constants[["SC_FRAME"]]),
     as.raw(nchar(aname, "bytes")),
     charToRaw(aname)
   )
@@ -535,8 +555,11 @@ test_that("a data.frame with a view row.names scans it to the compact form", {
 })
 
 test_that("an unbound-value node reads back", {
-  # the single element's tag byte re-pointed at SC_UNBOUND (13)
-  b <- c(.Call(mizu:::mizu_codec_write_call, list(1L))[1:10], as.raw(13L))
+  # the single element's tag byte re-pointed at SC_UNBOUND
+  b <- c(
+    .Call(mizu:::mizu_codec_write_call, list(1L))[1:10],
+    as.raw(test_constants[["SC_UNBOUND"]])
+  )
   x <- .Call(mizu:::mizu_codec_read_call, b)
   expect_identical(length(x), 1L)
   expect_error(v <- x[[1L]], "Unbound")

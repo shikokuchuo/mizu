@@ -32,6 +32,9 @@ class VendorLibmizuTests(unittest.TestCase):
             "src/core.c": "int core(void) { return 0; }\n",
             "tests/interop/cases.txt": "case-one\n",
             "tests/interop/corpus.txt": "corpus-one\n",
+            "tests/interop/attribute-shapes.txt": "attribute-one\n",
+            "tests/interop/layout.txt": "layout-one\n",
+            "tests/interop/policy-parity.txt": "policy-one\n",
         }
         for name, contents in files.items():
             path = self.upstream / name
@@ -97,7 +100,7 @@ class VendorLibmizuTests(unittest.TestCase):
             with self.subTest(cwd=cwd):
                 result = self.verify(cwd)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("verified 7 vendored libmizu files", result.stdout)
+                self.assertIn("verified 10 vendored libmizu files", result.stdout)
 
     def test_verifier_rejects_missing_or_unsafe_base(self):
         result = self.vendor()
@@ -174,7 +177,13 @@ class VendorLibmizuTests(unittest.TestCase):
         result = self.vendor()
         self.assertEqual(result.returncode, 0, result.stderr)
         manifest = self.manifest()
-        for name in ("cases.txt", "corpus.txt"):
+        for name in (
+            "cases.txt",
+            "corpus.txt",
+            "attribute-shapes.txt",
+            "layout.txt",
+            "policy-parity.txt",
+        ):
             contents = (self.upstream / "tests/interop" / name).read_bytes()
             digest = hashlib.sha256(contents).hexdigest()
             self.assertIn(

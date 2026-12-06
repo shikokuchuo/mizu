@@ -4,6 +4,8 @@ skip_if_no_promises <- function() {
   testthat::skip_if_not_installed("promises")
 }
 
+burst_capacity <- function(n) as.integer(2^ceiling(log2(n)))
+
 # Drive the loop until cond() holds or the deadline passes; returns the
 # final cond() value so a timeout reads as FALSE/NULL, not an error.
 pump_until <- function(cond, timeout = 10) {

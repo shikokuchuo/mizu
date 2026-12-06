@@ -144,7 +144,7 @@ test_that("a difftime frame column crosses as MIZL on a foreign handle", {
     a = seq_len(300000) + 0,
     d = as.difftime(seq_len(300000) + 0.5, units = "secs")
   )
-  p <- foreign_pair(caps = 6L) # ATTRS + MIZL
+  p <- foreign_pair(caps = caps("ATTRS", "MIZL"))
   on.exit(channel_end(p))
   got <- ix_rt(p, df)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
@@ -416,7 +416,7 @@ test_that("the decline diagnoses the frame's own shape and keeps prior text", {
 })
 
 test_that("the labeled shapes round-trip on a labeled peer", {
-  p <- foreign_pair(caps = 130L) # ATTRS + LABELED
+  p <- foreign_pair(caps = caps("ATTRS", "LABELED"))
   on.exit(channel_end(p))
 
   dfr <- data.frame(x = 1:2)
@@ -443,7 +443,7 @@ test_that("the labeled shapes round-trip on a labeled peer", {
 })
 
 test_that("ordered factors round-trip on an ordered-capable peer", {
-  p <- foreign_pair(caps = 258L) # ATTRS + ORDERED
+  p <- foreign_pair(caps = caps("ATTRS", "ORDERED"))
   on.exit(channel_end(p))
 
   of <- ordered(c("b", "a", "b"), levels = c("a", "b"))
@@ -459,11 +459,11 @@ test_that("ordered factors round-trip on an ordered-capable peer", {
     data.frame(grp = ordered(c("a", "b"))),
     class = c("tbl_df", "tbl", "data.frame")
   )
-  p2 <- foreign_pair(caps = 386L) # ATTRS + LABELED + ORDERED
+  p2 <- foreign_pair(caps = caps("ATTRS", "LABELED", "ORDERED"))
   on.exit(channel_end(p2), add = TRUE)
   expect_identical(ix_rt(p2, ext), ext)
   # the gate declines past it, never a stripped plain factor
-  p3 <- foreign_pair(caps = 2L) # ATTRS only
+  p3 <- foreign_pair(caps = caps("ATTRS")) # ATTRS only
   on.exit(channel_end(p3), add = TRUE)
   expect_error(mizu_send(p3$host, of), class = "mizu_error_not_portable")
   e <- tryCatch(mizu_send(p3$host, of), error = function(e) e)
@@ -474,21 +474,21 @@ test_that("ordered factors round-trip on an ordered-capable peer", {
 test_that("ordered factors cross the zero-copy tiers gated on the bit", {
   # a large ordered factor: the MIZH root form
   of <- ordered(rep(c("a", "b"), 20000), levels = c("a", "b"))
-  p <- foreign_pair(caps = 258L) # ATTRS + ORDERED
+  p <- foreign_pair(caps = caps("ATTRS", "ORDERED"))
   got <- ix_rt(p, of)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(got[], of)
   channel_end(p)
   # a frame with an ordered column: the MIZL region form
   df <- data.frame(o = ordered(rep(c("x", "y"), 20000)), u = runif(40000))
-  p <- foreign_pair(caps = 263L) # MIZS + ATTRS + MIZL + ORDERED
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL", "ORDERED"))
   got <- ix_rt(p, df)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(as.data.frame(got[]), df)
   channel_end(p)
   # without the bit the frame's zc filter rejects: the 'I' copy tier's
   # caps gate is the decline
-  p <- foreign_pair(caps = 7L) # MIZS + ATTRS + MIZL
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   expect_error(mizu_send(p$host, df), class = "mizu_error_not_portable")
   channel_end(p)
 })
@@ -497,7 +497,7 @@ test_that("the depth cap declines", {
   p <- foreign_pair()
   on.exit(channel_end(p))
   x <- NULL
-  for (i in seq_len(65)) {
+  for (i in seq_len(test_constants[["MIZU_IX_DEPTH_MAX"]] + 1L)) {
     x <- list(x)
   }
   expect_error(mizu_send(p$host, x), class = "mizu_error_not_portable")
@@ -605,7 +605,7 @@ test_that("an unmarked native non-ASCII UTF-8 string round-trips", {
 test_that("foreign sends build the validity section; same-language writes {0, 0}", {
   # a factor with NAs: the MIZH root's section maps the NA positions
   f <- factor(rep(c("a", NA, "b"), 20000), levels = c("a", "b"))
-  p <- foreign_pair(caps = 2L) # MIZU_CAP_ATTRS
+  p <- foreign_pair(caps = caps("ATTRS"))
   got <- ix_rt(p, f)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   peek <- view_peek(got)
@@ -620,7 +620,7 @@ test_that("foreign sends build the validity section; same-language writes {0, 0}
 
   # a clean factor: known-NA-free, no section materialized
   cf <- factor(rep(c("a", "b"), 20000), levels = c("a", "b"))
-  p <- foreign_pair(caps = 2L)
+  p <- foreign_pair(caps = caps("ATTRS"))
   got <- ix_rt(p, cf)
   peek <- view_peek(got)
   expect_identical(
@@ -631,7 +631,7 @@ test_that("foreign sends build the validity section; same-language writes {0, 0}
 
   # a frame with an NA column and a clean column: the MIZL header's table
   df <- data.frame(a = rep(c(1.5, NA), 10000), b = runif(20000))
-  p <- foreign_pair(caps = 6L) # ATTRS + MIZL
+  p <- foreign_pair(caps = caps("ATTRS", "MIZL"))
   got <- ix_rt(p, df)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   peek <- view_peek(got)
@@ -646,7 +646,7 @@ test_that("foreign sends build the validity section; same-language writes {0, 0}
   channel_end(p)
 
   # a clean frame: the header's known-NA-free, no table
-  p <- foreign_pair(caps = 6L)
+  p <- foreign_pair(caps = caps("ATTRS", "MIZL"))
   got <- ix_rt(p, data.frame(b = runif(20000), c = runif(20000)))
   peek <- view_peek(got)
   expect_identical(
@@ -681,7 +681,7 @@ test_that("sign-flipped NAs build the foreign validity section (C1)", {
   x[c(2L, 4L)] <- NA
   x <- -x
   dim(x) <- c(10000L, 2L)
-  p <- foreign_pair(caps = 2L) # MIZU_CAP_ATTRS
+  p <- foreign_pair(caps = caps("ATTRS"))
   got <- ix_rt(p, x)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   peek <- view_peek(got)
@@ -699,7 +699,7 @@ test_that("sign-flipped NAs build the foreign validity section (C1)", {
   y <- -y
   y[4L] <- NA_real_
   dim(y) <- c(10000L, 2L)
-  p <- foreign_pair(caps = 2L)
+  p <- foreign_pair(caps = caps("ATTRS"))
   got <- ix_rt(p, y)
   peek <- view_peek(got)
   hdr <- readBin(peek(40, 16), "integer", 4, 4, endian = "little")
@@ -712,7 +712,7 @@ test_that("sign-flipped NAs build the foreign validity section (C1)", {
   z[c(2L, 4L)] <- NA_complex_
   z <- -z
   dim(z) <- c(5000L, 2L) # 160 KB
-  p <- foreign_pair(caps = 2L)
+  p <- foreign_pair(caps = caps("ATTRS"))
   got <- ix_rt(p, z)
   peek <- view_peek(got)
   hdr <- readBin(peek(40, 16), "integer", 4, 4, endian = "little")
@@ -724,7 +724,7 @@ test_that("sign-flipped NAs build the foreign validity section (C1)", {
 
 test_that("a seq-columned frame crosses as MIZL on a foreign handle, sender compact", {
   df <- data.frame(id = 1:200000, x = runif(200000))
-  p <- foreign_pair(caps = 7L) # MIZS + ATTRS + MIZL
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   got <- ix_rt(p, df)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(got[["id"]][], df[["id"]])
@@ -743,32 +743,32 @@ test_that("the foreign zero-copy filter gates the layouts by capability", {
   expect_false(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(got, big)
   channel_end(p)
-  p <- foreign_pair(caps = 2L) # MIZU_CAP_ATTRS
+  p <- foreign_pair(caps = caps("ATTRS"))
   got <- ix_rt(p, big)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(got[], big[])
   channel_end(p)
 
   m <- matrix(rnorm(10000), 100)
-  p <- foreign_pair(caps = 2L)
+  p <- foreign_pair(caps = caps("ATTRS"))
   got <- ix_rt(p, m)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(got[], m[])
   channel_end(p)
 
   df <- data.frame(x = rnorm(10000), y = rnorm(10000))
-  p <- foreign_pair(caps = 2L) # ATTRS, no MIZL: an attr copy
+  p <- foreign_pair(caps = caps("ATTRS")) # ATTRS, no MIZL: an attr copy
   got <- ix_rt(p, df)
   expect_false(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(got, df)
   channel_end(p)
-  p <- foreign_pair(caps = 6L) # ATTRS + MIZL: a region
+  p <- foreign_pair(caps = caps("ATTRS", "MIZL")) # ATTRS + MIZL: a region
   got <- ix_rt(p, df)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(as.data.frame(got[]), df)
   channel_end(p)
   dfs <- data.frame(x = rnorm(10000), s = rep("a", 10000))
-  p <- foreign_pair(caps = 6L) # ATTRS + MIZL, no MIZS: an attr copy
+  p <- foreign_pair(caps = caps("ATTRS", "MIZL")) # ATTRS + MIZL, no MIZS: an attr copy
   got <- ix_rt(p, dfs)
   expect_false(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(got, dfs)
@@ -780,7 +780,7 @@ test_that("the foreign zero-copy filter gates the layouts by capability", {
   expect_false(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(got, sv)
   channel_end(p)
-  p <- foreign_pair(caps = 1L) # MIZU_CAP_MIZS
+  p <- foreign_pair(caps = caps("MIZS"))
   got <- ix_rt(p, sv)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(got[], sv[])
@@ -789,14 +789,14 @@ test_that("the foreign zero-copy filter gates the layouts by capability", {
   # a latin1 string vector past the floor crosses as a translated 'I'
   # copy, never MIZS; a bytes-marked one raises at send
   lv <- iconv(rep("héllo", 20000), from = "UTF-8", to = "latin1")
-  p <- foreign_pair(caps = 1L)
+  p <- foreign_pair(caps = caps("MIZS"))
   got <- ix_rt(p, lv)
   expect_false(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(got, lv)
   channel_end(p)
   bv <- rep("héllo", 20000)
   Encoding(bv) <- "bytes"
-  p <- foreign_pair(caps = 1L)
+  p <- foreign_pair(caps = caps("MIZS"))
   expect_error(mizu_send(p$host, bv), class = "mizu_error_not_portable")
   channel_end(p)
 
@@ -807,19 +807,19 @@ test_that("the foreign zero-copy filter gates the layouts by capability", {
     x = runif(10000),
     s = iconv(rep("héllo", 10000), from = "UTF-8", to = "latin1")
   )
-  p <- foreign_pair(caps = 7L)
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   got <- ix_rt(p, ldf)
   expect_false(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(got, ldf)
   channel_end(p)
   bdf <- data.frame(x = runif(10000), s = rep("héllo", 10000))
   Encoding(bdf[["s"]]) <- "bytes"
-  p <- foreign_pair(caps = 7L)
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   expect_error(mizu_send(p$host, bdf), class = "mizu_error_not_portable")
   channel_end(p)
 
   nv <- setNames(rnorm(40000), paste0("n", seq_len(40000)))
-  p <- foreign_pair(caps = 7L)
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   expect_error(mizu_send(p$host, nv), class = "mizu_error_not_portable")
   channel_end(p)
 })
@@ -832,7 +832,7 @@ test_that("the presized size pass aligns with the eligibility walk", {
     b = seq_len(20000) + 0L,
     c = runif(20000)
   )
-  p <- foreign_pair(caps = 7L)
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   got <- ix_rt(p, df)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(as.data.frame(got[]), df)
@@ -842,7 +842,7 @@ test_that("the presized size pass aligns with the eligibility walk", {
   # — the recording never covered it and the size pass doesn't ask
   df_alt <- data.frame(s = sprintf("v%05d", seq_len(20000)))
   df_alt[["n"]] <- seq_len(20000) # stays a compact ALTREP column
-  p <- foreign_pair(caps = 7L)
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   got <- ix_rt(p, df_alt)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(as.data.frame(got[]), df_alt)
@@ -855,7 +855,7 @@ test_that("the presized size pass aligns with the eligibility walk", {
     c("p", "q", "r"),
     function(tag) sprintf("%s%05d", tag, seq_len(20000))
   )
-  p <- foreign_pair(caps = 7L)
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   got <- ix_rt(p, df_lc)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(got[["s"]][], df_lc[["s"]])
@@ -872,7 +872,7 @@ test_that("the presized size pass aligns with the eligibility walk", {
     b = seq_len(20000) + 0L
   )
   df_ref[["v"]] <- v
-  p <- foreign_pair(caps = 23L) # MIZS | ATTRS | MIZL | MIZL_REF
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL", "MIZL_REF"))
   got <- ix_rt(p, df_ref)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(got[["s"]][], df_ref[["s"]])
@@ -882,9 +882,12 @@ test_that("the presized size pass aligns with the eligibility walk", {
   channel_end(q)
 
   # past the recorder's capacity the plain size pass takes over
-  big <- lapply(seq_len(130), function(i) sprintf("l%d-%04d", i, seq_len(600)))
-  names(big) <- paste0("e", seq_len(130))
-  p <- foreign_pair(caps = 7L)
+  big <- lapply(
+    seq_len(test_constants[["MIZU_ZC_SUMS_MAX"]] + 2L),
+    function(i) sprintf("l%d-%04d", i, seq_len(600))
+  )
+  names(big) <- paste0("e", seq_along(big))
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   got <- ix_rt(p, big)
   expect_true(.Call(mizu:::mizu_zc_view_check, got))
   expect_identical(got[], big)
@@ -1125,14 +1128,17 @@ test_that("the writer declines non-portable frames and S4 objects", {
 test_that("chunked seq scans and ALTREP regions write through", {
   p <- foreign_pair()
   on.exit(channel_end(p))
-  d <- structure(as.double(1:600), class = "Date") # ALTREP, past the chunk
+  d_n <- test_constants[["MIZU_INTEROP_DATE_SCAN_CHUNK"]] + 2L
+  d <- structure(as.double(seq_len(d_n)), class = "Date")
   mizu_send(p$host, d)
   expect_identical(mizu_recv(p$peer, 5), d)
-  big <- data.frame(x = seq_len(9000L)) # non-1:n row.names, past the chunk
-  attr(big, "row.names") <- c(2L, seq_len(8999L))
+  big_n <- test_constants[["MIZU_INTEROP_SCAN_CHUNK"]] + 2L
+  big <- data.frame(x = seq_len(big_n))
+  attr(big, "row.names") <- c(2L, seq_len(big_n - 1L))
   mizu_send(p$host, big)
   expect_identical(mizu_recv(p$peer, 5), big)
-  x <- as.double(1:1e6) # compact real sequence: the GET_REGION write
+  x_n <- test_constants[["MIZU_INTEROP_ATOMIC_BUF_BYTES"]] %/% 8L + 2L
+  x <- as.double(seq_len(x_n))
   mizu_send(p$host, x)
   expect_identical(mizu_recv(p$peer, 5), x)
 })
@@ -1678,7 +1684,7 @@ test_that("the stream read dispatches, declines and fails informatively", {
 
 test_that("the foreign string gate declines latin1 and bytes marks", {
   skip_on_cran() # latin1 translation: locale-sensitive
-  p <- foreign_pair(caps = 1L) # MIZS
+  p <- foreign_pair(caps = caps("MIZS"))
   on.exit(channel_end(p))
   lx <- iconv(
     rep(c("héllo", "wörld"), length.out = 70000),
@@ -1722,7 +1728,7 @@ test_that("a POSIXlt column declines the frame, naming the column", {
 })
 
 test_that("a labeled dimnames list crosses as the attr form", {
-  p <- foreign_pair(caps = 130L) # ATTRS + LABELED
+  p <- foreign_pair(caps = caps("ATTRS", "LABELED"))
   on.exit(channel_end(p))
   m <- matrix(1:6, 2L, 3L)
   dimnames(m) <- structure(
@@ -1859,7 +1865,7 @@ test_that("the map descriptor writer validates its arguments", {
 })
 
 test_that("a zero-row frame's blob row.names normalize", {
-  p <- foreign_pair(caps = 6L) # ATTRS + MIZL
+  p <- foreign_pair(caps = caps("ATTRS", "MIZL"))
   on.exit(channel_end(p))
   z <- structure(
     list(x = numeric(0)),
@@ -2194,7 +2200,7 @@ test_that("an S4 frame column declines naming the column", {
 })
 
 test_that("a frame extra with a reserved name declines", {
-  p <- foreign_pair(caps = 131L)
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "LABELED"))
   on.exit(channel_end(p))
   df <- data.frame(x = 1:3)
   attr(df, "units") <- "secs"
@@ -2205,7 +2211,7 @@ test_that("a frame extra with a reserved name declines", {
 })
 
 test_that("an extended frame's attributed extras round-trip", {
-  p <- foreign_pair(caps = 131L)
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "LABELED"))
   on.exit(channel_end(p))
   df <- data.frame(x = 1:3)
   attr(df, "comment") <- c(note = "hello")
@@ -2242,7 +2248,13 @@ test_that("a foreign-identity task publishes the foreign result formats", {
   p <- pool_pair()
   on.exit(pool_end(p))
   spec <- list("base::stop", 0L, list("boom"), list())
-  t <- .Call(mizu:::mizu_pool_submit_spec, p$ctrl, spec, Inf, c(3L, 8L))
+  t <- .Call(
+    mizu:::mizu_pool_submit_spec,
+    p$ctrl,
+    spec,
+    Inf,
+    py_ident(caps("TASKREF"))
+  )
   pool_step(p)
   e <- tryCatch(mizu_collect(t, 5), error = function(e) e)
   expect_s3_class(e, "mizu_error_remote")
@@ -2251,7 +2263,7 @@ test_that("a foreign-identity task publishes the foreign result formats", {
     p$ctrl,
     list("base::paste", 0L, list("a", "b"), list(sep = "-")),
     Inf,
-    c(3L, 8L)
+    py_ident(caps("TASKREF"))
   )
   pool_step(p)
   expect_identical(mizu_collect(ok, 5), "a-b")
@@ -2260,7 +2272,7 @@ test_that("a foreign-identity task publishes the foreign result formats", {
     p$ctrl,
     list("if (", 1L, list(), list()),
     Inf,
-    c(3L, 8L)
+    py_ident(caps("TASKREF"))
   )
   pool_step(p)
   e2 <- tryCatch(mizu_collect(bad, 5), error = function(e) e)
@@ -2292,7 +2304,8 @@ test_that("a spec task argument re-sends a view by reference", {
   mizu_send(ch$host, x)
   v <- mizu_recv(ch$peer, 5)
   t <- mizu_submit_call(p$ctrl, mizu_call("base::sum", v))
-  expect_identical(rc_of(v), c(2L, 1L))
+  expect_identical(rc_of(v)[1L], 2L)
+  expect_all_true(refheld(v))
   pool_step(p)
   expect_identical(mizu_collect(t, 5), sum(x))
 })
@@ -2303,10 +2316,11 @@ test_that("a spec task falls back to a value write short of ref caps", {
   s <- rep(c("alpha", "beta"), length.out = 70000)
   mizu_send(ch$host, s)
   v <- mizu_recv(ch$peer, 5)
-  p <- pool_pair(ident = c(2L, 0L)) # an R pool advertising no capabilities
+  p <- pool_pair(ident = r_ident()) # an R pool advertising no capabilities
   on.exit(pool_end(p), add = TRUE)
   t <- mizu_submit_call(p$ctrl, mizu_call("base::paste0", v, collapse = "|"))
-  expect_identical(rc_of(v), c(2L, 0L))
+  expect_identical(rc_of(v)[1L], 2L)
+  expect_identical(refheld(v), FALSE)
   pool_step(p)
   expect_identical(
     mizu_collect(t, 5),
@@ -2384,8 +2398,9 @@ test_that("a materialized 1:n row names vector writes compactly (foreign)", {
     ),
     df
   )
-  big <- data.frame(x = runif(9000)) # past the 8192-element region chunk
-  attr(big, "row.names") <- seq_len(9000) + 0L
+  n <- test_constants[["MIZU_INTEROP_SCAN_CHUNK"]] + 2L
+  big <- data.frame(x = runif(n))
+  attr(big, "row.names") <- seq_len(n) + 0L
   expect_identical(
     .Call(
       mizu:::mizu_interop_read_call,
@@ -2445,7 +2460,7 @@ test_that("an integer64 matrix crosses a foreign channel with its dim", {
   skip_if_not_installed("bit64")
   m <- bit64::as.integer64(seq_len(8500))
   dim(m) <- c(50L, 170L)
-  p <- foreign_pair(caps = 2L)
+  p <- foreign_pair(caps = caps("ATTRS"))
   on.exit(channel_end(p))
   mizu_send(p$host, m)
   out <- mizu_recv(p$peer, 5)
@@ -2454,7 +2469,7 @@ test_that("an integer64 matrix crosses a foreign channel with its dim", {
 })
 
 test_that("a raw vector crosses a foreign channel as a MIZH leaf", {
-  p <- foreign_pair(caps = 2L)
+  p <- foreign_pair(caps = caps("ATTRS"))
   on.exit(channel_end(p))
   r <- as.raw(seq_len(300000) %% 256L)
   mizu_send(p$host, r)
@@ -2466,7 +2481,7 @@ test_that("a raw vector crosses a foreign channel as a MIZH leaf", {
 test_that("an int64 view whose blob diverged re-sends by value", {
   skip_if_not_installed("bit64")
   x <- bit64::as.integer64(seq_len(8500))
-  p <- foreign_pair(caps = 2L)
+  p <- foreign_pair(caps = caps("ATTRS"))
   on.exit(channel_end(p))
   mizu_send(p$host, x)
   v <- mizu_recv(p$peer, 5)
@@ -2496,7 +2511,7 @@ test_that("a foreign frame with many string columns sizes off the plain pass", {
     paste0("col", 1:130),
     function(nm) rep(paste0(nm, "_", 1:60), 1)
   ))
-  p <- foreign_pair(caps = 7L)
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   on.exit(channel_end(p))
   mizu_send(p$host, df)
   expect_identical(mizu_recv(p$peer, 5), df)
@@ -2504,14 +2519,14 @@ test_that("a foreign frame with many string columns sizes off the plain pass", {
 
 test_that("a lazy ALTREP leaf in a foreign tree copies through", {
   x <- list(runif(10000), as.double(1:10000))
-  p <- foreign_pair(caps = 7L)
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   on.exit(channel_end(p))
   mizu_send(p$host, x)
   expect_identical(mizu_recv(p$peer, 5)[], x)
 })
 
 test_that("a nested compact sequence crosses foreign by value", {
-  p <- foreign_pair(caps = 7L) # MIZS + ATTRS + MIZL
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   on.exit(channel_end(p))
   x <- list(s = 1:200000L, l = letters)
   mizu_send(p$host, x)

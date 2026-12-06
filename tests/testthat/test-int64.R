@@ -126,8 +126,10 @@ test_that("integer64 is structurally valid without bit64 loaded", {
 
 test_that("pool results carry classed integer64 over the raw spill tier", {
   skip_if_not_installed("bit64")
-  p <- pool_pair()
-  x <- bit64::as.integer64(seq_len(100L) * 4294967296) # 800 B > 512 B slot
+  slot <- 512L
+  p <- pool_pair(slot_size = slot)
+  x <- bit64::as.integer64(seq_len(slot %/% 8L) * 4294967296)
+  expect_gt(8L * length(x), slot - test_constants[["MIZU_RS_HDR_SIZE"]])
   t <- mizu_submit(p[["ctrl"]], identity(v), v = x)
   pool_step(p)
   expect_identical(mizu_collect(t, 5), x)

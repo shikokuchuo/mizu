@@ -412,8 +412,23 @@ test_that("batch submit attaches accepted handles to a mid-batch raise", {
 test_that("a reused result slot releases a kept zero-copy task payload", {
   p <- pool_pair(result_slots = 8L)
   on.exit(pool_end(p))
-  x <- runif(20000) # 160 KB: past the zc floor, stages SHM_VEC
+  x <- runif(zc_floor() %/% 8 + 1L)
   t <- mizu_submit(p[["ctrl"]], x, x = x)
+  rw <- .Call(
+    mizu:::mizu_region_open,
+    mizu_pool_info(p[["ctrl"]])[["name"]],
+    FALSE
+  )
+  base <- 128L + 256L + 8L * 128L + 256L + 256L
+  expect_identical(
+    payload_kind(
+      rw,
+      base +
+        test_constants[["MIZU_ENTRY_HDR_SIZE"]] -
+        test_constants[["MIZU_SLOT_HDR_SIZE"]]
+    ),
+    test_constants[["MIZU_KIND_SHM_VEC"]]
+  )
   pool_step(p)
   rm(t)
   gc()
@@ -498,7 +513,12 @@ test_that("a rawspill-framed task whose region vanished reads as lost", {
   base <- 128L + 256L + 8L * 128L + 256L + 256L
   u32 <- function(v) writeBin(v, raw(), size = 4L, endian = "little")
   nm <- charToRaw("/mizu_deadbeef_1234") # well-formed, does not exist
-  .Call(mizu:::mizu_poke, rw, base + 24L, as.raw(8L)) # kind RAWSPILL
+  .Call(
+    mizu:::mizu_poke,
+    rw,
+    base + 24L,
+    as.raw(test_constants[["MIZU_KIND_RAWSPILL"]])
+  )
   .Call(mizu:::mizu_poke, rw, base + 28L, u32(8L)) # one double
   .Call(
     mizu:::mizu_poke,
@@ -506,7 +526,12 @@ test_that("a rawspill-framed task whose region vanished reads as lost", {
     base + 32L,
     c(u32(as.integer(length(nm) * 256L + 14L)), raw(4L)) # aux: name len, REALSXP
   )
-  .Call(mizu:::mizu_poke, rw, base + 40L, nm)
+  .Call(
+    mizu:::mizu_poke,
+    rw,
+    base + test_constants[["MIZU_ENTRY_HDR_SIZE"]],
+    nm
+  )
   pool_step(p)
   expect_error(mizu_collect(t, 5), "task lost")
 })
@@ -646,9 +671,25 @@ test_that("a forked child's GC does not destroy the parent's pool (R-14)", {
 test_that("pool teardown releases outstanding submitter pins", {
   skip_on_cran() # finalizer-driven, polled against a wall-clock deadline
   p <- pool_pair()
-  t <- mizu_submit(p[["ctrl"]], runif(100000))
+  t <- mizu_submit(p[["ctrl"]], runif(n), n = zc_floor() %/% 8 + 1L)
   pool_step(p)
+  rw <- .Call(
+    mizu:::mizu_region_open,
+    mizu_pool_info(p[["ctrl"]])[["name"]],
+    FALSE
+  )
+  off <- 128L + 256L + 8L * 128L + 256L + 8L * (256L + 64L * 512L) + 64L * 512L
+  expect_identical(
+    payload_kind(
+      rw,
+      off +
+        test_constants[["MIZU_RS_HDR_SIZE"]] -
+        test_constants[["MIZU_SLOT_HDR_SIZE"]]
+    ),
+    test_constants[["MIZU_KIND_SHM_VEC"]]
+  )
   v <- mizu_collect(t, 5)
+  expect_true(is_view(v))
   flag <- new.env()
   flag$n <- 0L
   for (i in seq_len(3)) {
@@ -671,9 +712,25 @@ test_that("pool teardown releases outstanding submitter pins", {
 test_that("a collected result's worker-side pin releases to GC", {
   skip_on_cran() # finalizer-driven, polled against a wall-clock deadline
   p <- pool_pair()
-  tv <- mizu_submit(p[["ctrl"]], runif(100000))
+  tv <- mizu_submit(p[["ctrl"]], runif(n), n = zc_floor() %/% 8 + 1L)
   pool_step(p)
+  rw <- .Call(
+    mizu:::mizu_region_open,
+    mizu_pool_info(p[["ctrl"]])[["name"]],
+    FALSE
+  )
+  off <- 128L + 256L + 8L * 128L + 256L + 8L * (256L + 64L * 512L) + 64L * 512L
+  expect_identical(
+    payload_kind(
+      rw,
+      off +
+        test_constants[["MIZU_RS_HDR_SIZE"]] -
+        test_constants[["MIZU_SLOT_HDR_SIZE"]]
+    ),
+    test_constants[["MIZU_KIND_SHM_VEC"]]
+  )
   v <- mizu_collect(tv, 5)
+  expect_true(is_view(v))
   f <- tfile()
   on.exit(unlink(f), add = TRUE)
   t <- mizu_submit(
@@ -1142,14 +1199,34 @@ test_that("collect_any helps instead of parking in a nested wait", {
 })
 
 test_that("collect_all returns results in input order with names", {
-  p <- pool_pair()
-  x <- runif(100) # past the inline budget: the spill tier
+  slot <- 512L
+  p <- pool_pair(slot_size = slot)
+  x <- runif(zc_floor() %/% 64L)
+  expect_true(
+    8L * length(x) > slot - test_constants[["MIZU_ENTRY_HDR_SIZE"]] &&
+      8L * length(x) < zc_floor()
+  )
   tasks <- list(
+    spl = mizu_submit(p[["ctrl"]], x, x = x),
     nil = mizu_submit(p[["ctrl"]], NULL),
     str = mizu_submit(p[["ctrl"]], "one"),
     vec = mizu_submit(p[["ctrl"]], 1:10),
-    inl = mizu_submit(p[["ctrl"]], list(a = 1, b = "x")),
-    spl = mizu_submit(p[["ctrl"]], x, x = x)
+    inl = mizu_submit(p[["ctrl"]], list(a = 1, b = "x"))
+  )
+  rw <- .Call(
+    mizu:::mizu_region_open,
+    mizu_pool_info(p[["ctrl"]])[["name"]],
+    FALSE
+  )
+  base <- 128L + 256L + 8L * 128L + 256L + 256L
+  expect_identical(
+    payload_kind(
+      rw,
+      base +
+        test_constants[["MIZU_ENTRY_HDR_SIZE"]] -
+        test_constants[["MIZU_SLOT_HDR_SIZE"]]
+    ),
+    test_constants[["MIZU_KIND_SHM_RAW"]]
   )
   for (i in seq_along(tasks)) {
     pool_step(p)
@@ -1157,11 +1234,11 @@ test_that("collect_all returns results in input order with names", {
   expect_identical(
     mizu_collect_all(tasks, timeout = 5),
     list(
+      spl = x,
       nil = NULL,
       str = "one",
       vec = 1:10,
-      inl = list(a = 1, b = "x"),
-      spl = x
+      inl = list(a = 1, b = "x")
     )
   )
   pool_end(p)
@@ -1417,11 +1494,28 @@ test_that("a map runner submit validates its fields", {
 test_that("a spec task past the inline budget spills its stream", {
   p <- pool_pair()
   on.exit(pool_end(p))
-  x <- runif(13000) # past the zc floor: a recorded candidate
-  s <- strrep("x", 1000) # the remainder fits no inline write
+  x <- runif(zc_floor() %/% 8 + 1L)
+  s <- strrep("x", 1000)
   t <- mizu_submit_call(p$ctrl, mizu_call("base::list", x, s))
+  rw <- .Call(
+    mizu:::mizu_region_open,
+    mizu_pool_info(p[["ctrl"]])[["name"]],
+    FALSE
+  )
+  base <- 128L + 256L + 8L * 128L + 256L + 256L
+  expect_identical(
+    payload_kind(
+      rw,
+      base +
+        test_constants[["MIZU_ENTRY_HDR_SIZE"]] -
+        test_constants[["MIZU_SLOT_HDR_SIZE"]]
+    ),
+    test_constants[["MIZU_KIND_SHM_RAW"]]
+  )
   pool_step(p)
-  expect_identical(mizu_collect(t, 5), list(x, s))
+  out <- mizu_collect(t, 5)
+  expect_true(is_view(out[[1L]]))
+  expect_identical(out, list(x, s))
 })
 
 test_that("collect_all attaches the consumed prefix to a mid-batch read failure", {
@@ -1439,20 +1533,21 @@ test_that("collect_all attaches the consumed prefix to a mid-batch read failure"
   # result slots follow the header, worker/submitter tables, the injection
   # rings, and the worker deques (pool_pair's default geometry)
   off <- 128L + 256L + 8L * 128L + 256L + 8L * (256L + 64L * 512L) + 64L * 512L
-  # the slot's tagged state word (mizu_rs_hdr.state): the MIZU_RS_* state
-  # is its low nibble, the claimant and the incarnation ride above it
-  status_at <- function(k) {
-    word <- readBin(
-      .Call(mizu:::mizu_peek, rw, off + k * 512L, 4L),
-      "integer",
-      size = 4L,
-      endian = "little"
-    )
-    bitwAnd(word, 15L)
-  }
-  expect_identical(c(status_at(0L), status_at(1L)), c(3L, 3L)) # both OK
+  expect_identical(
+    vapply(
+      list(t1, t2),
+      function(t) .Call(mizu:::mizu_pool_task_state, t),
+      character(1L)
+    ),
+    c("ok", "ok")
+  )
   # t2's result payload reads as a language-private stream at collect
-  .Call(mizu:::mizu_poke, rw, off + 512L + 40L, charToRaw("P"))
+  .Call(
+    mizu:::mizu_poke,
+    rw,
+    off + 512L + test_constants[["MIZU_RS_HDR_SIZE"]],
+    charToRaw("P")
+  )
   cnd <- tryCatch(
     mizu_collect_all(list(t1, t2), timeout = 5),
     error = function(c) c
@@ -1546,14 +1641,24 @@ test_that("a malformed ref identifier in a result fails the read", {
   off <- 128L + 256L + 8L * 128L + 256L + 8L * (256L + 64L * 512L) + 64L * 512L
   # rewrite slot 0's payload as a 0x13 ref leaf with a malformed identifier
   b <- ix_hex_to_raw(ix_corpus()[["err-ref-value"]])
-  .Call(mizu:::mizu_poke, rw, off + 24L, raw(4L)) # kind INLINE
+  .Call(
+    mizu:::mizu_poke,
+    rw,
+    off + 24L,
+    writeBin(
+      test_constants[["MIZU_KIND_INLINE"]],
+      raw(),
+      size = 4L,
+      endian = "little"
+    )
+  )
   .Call(
     mizu:::mizu_poke,
     rw,
     off + 24L + 4L,
     writeBin(length(b), raw(), size = 4L, endian = "little")
   )
-  .Call(mizu:::mizu_poke, rw, off + 40L, b)
+  .Call(mizu:::mizu_poke, rw, off + test_constants[["MIZU_RS_HDR_SIZE"]], b)
   expect_error(mizu_collect(t, 5), "malformed interop ref identifier")
   pool_end(p)
 })
@@ -1665,12 +1770,16 @@ test_that("claim copies tolerate torn entry kind bytes", {
   with_corruption(
     rw,
     list(
-      list(base + 24L, as.raw(6L)), # NIL: the copy is the header only
+      # NIL: the copy is the header only
+      list(base + 24L, as.raw(test_constants[["MIZU_KIND_NIL"]])),
       # RAWSPILL: the framed name length rides aux >> 8
-      list(base + 512L + 24L, as.raw(8L)),
+      list(base + 512L + 24L, as.raw(test_constants[["MIZU_KIND_RAWSPILL"]])),
       list(base + 512L + 33L, as.raw(16L)),
       # an over-long RAWSPILL name and an unknown kind take the full slot
-      list(base + 2L * 512L + 24L, as.raw(8L)),
+      list(
+        base + 2L * 512L + 24L,
+        as.raw(test_constants[["MIZU_KIND_RAWSPILL"]])
+      ),
       list(base + 2L * 512L + 34L, as.raw(64L)),
       list(base + 3L * 512L + 24L, as.raw(238L))
     ),
