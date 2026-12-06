@@ -55,7 +55,10 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="development version" id="mizu-development-version">mizu (development version)<a class="anchor" aria-label="anchor" href="#mizu-development-version"></a></h2>
-<ul><li>Faster <code>[</code> subsetting of received atomic vector views.</li>
+<ul><li>
+<code><a href="../reference/mizu_current_pool.html">mizu_current_pool()</a></code> is restored on every task exit, including an erroring task, so later tasks no longer depend on garbage collection to recover it.</li>
+<li>Wait verbs now reject invalid timeout values consistently instead of allowing an <code>NA</code> timeout to park indefinitely.</li>
+<li>Faster <code>[</code> subsetting of received atomic vector views.</li>
 <li>
 <code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> now also accepts an atomic vector, exported as a single Arrow array; a matrix exports flat, in column-major order.</li>
 <li>

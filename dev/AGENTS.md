@@ -32,6 +32,7 @@ Rscript -e 'devtools::build_readme()' # regenerate README.md from README.Rmd —
 Rscript dev/vignettes/precompile.R    # regenerate vignettes/{name}.qmd from dev/vignettes/_{name}.qmd — edit the _-prefixed source, never vignettes/ directly
 bash tools/vendor-libmizu.sh            # re-vendor src/vendor/libmizu/ (the core)
 python3 tools/verify_vendor_libmizu.py  # verify every vendored source/fixture digest, any CWD
+python3 tools/check_makevars.py           # check Makevars header/object consistency
 MIZU_DEBUG=1 bash tools/test-hooks.sh    # vendor tests + clean-copy debug/hook suite + release proof
 ```
 
@@ -897,9 +898,9 @@ the template’s length (int64 joins no widening lattice), copy collect
 routes through `mizu_wire_alloc`, view collect inherits the class from
 the vec wrap, and `map_swap_x` compares the mapped wire type (int64 and
 double share typeof). `.seed` derives per-element L’Ecuyer-CMRG streams
-(the jump kernel is core-side `vendor/libmizu/rng_jump.c`, with
-RngStreams attribution — see LICENSE.note) and accepts `c(seed, offset)`
-to shift every element’s stream by `offset`; results are batching- and
+(the jump kernel is package-local `src/rng.c`, with RngStreams
+attribution — see LICENSE.note) and accepts `c(seed, offset)` to shift
+every element’s stream by `offset`; results are batching- and
 steal-order-invariant. f is srcref-stripped at stage time by the C-level
 `mizu_strip_srcref` (`src/map.c` — the package has no Imports), and
 result assembly runs in C. The map region’s protocol half — the 128-byte

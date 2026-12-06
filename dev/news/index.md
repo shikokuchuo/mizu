@@ -2,6 +2,11 @@
 
 ## mizu (development version)
 
+- [`mizu_current_pool()`](https://shikokuchuo.net/mizu/dev/reference/mizu_current_pool.md)
+  is restored on every task exit, including an erroring task, so later
+  tasks no longer depend on garbage collection to recover it.
+- Wait verbs now reject invalid timeout values consistently instead of
+  allowing an `NA` timeout to park indefinitely.
 - Faster `[` subsetting of received atomic vector views.
 - [`mizu_as_arrow()`](https://shikokuchuo.net/mizu/dev/reference/mizu_as_arrow.md)
   now also accepts an atomic vector, exported as a single Arrow array; a
