@@ -61,17 +61,22 @@ devtools::check()
 dirty-tree gates and the verifier’s modified / missing / unrecorded-file
 detection. `tools/verify_vendor_libmizu.py` checks every source, header
 and interop fixture against `VENDOR` from the repository root without
-regenerating it or needing a sibling checkout. `tools/test-hooks.sh`
-copies the tree, builds with `MIZU_DEBUG=1 MIZU_TEST_HOOKS=1` into a
-separate library, runs the full suite and the allocation controls, then
-explicitly undefines both for a release rebuild. It positively checks
-debug/hook symbols and rejects `mizu_test_*`,
-`mizu_pool_stop_test_hook`, `mizu_arrow_rows` and assertion helpers from
-release while requiring production `mizu_arrow_write`. The guarded seams
-cover notify unwind / endpoint failures and state, direct task decoding
-and allocation counts, empty paths, byte-reservation failure/overflow
-and writer short/longjmp, read-header mutation, nested outcome
-cancellation, and keeper-reserve failure.
+regenerating it or needing a sibling checkout. The fixture set is
+`cases.txt`, `corpus.txt`, the hand-authored per-binding read-gate table
+`attribute-shapes.txt`, the hand-authored literal `layout.txt`, and the
+independent binding-policy `policy-parity.txt`; all five ride the same
+content-sensitive dirty-tree provenance as the core.
+`tools/test-hooks.sh` copies the tree, builds with
+`MIZU_DEBUG=1 MIZU_TEST_HOOKS=1` into a separate library, runs the full
+suite and the allocation controls, then explicitly undefines both for a
+release rebuild. It positively checks debug/hook symbols and rejects
+`mizu_test_*`, `mizu_pool_stop_test_hook`, `mizu_arrow_rows` and
+assertion helpers from release while requiring production
+`mizu_arrow_write`. The guarded seams cover notify unwind / endpoint
+failures and state, direct task decoding and allocation counts, empty
+paths, byte-reservation failure/overflow and writer short/longjmp,
+read-header mutation, nested outcome cancellation, and keeper-reserve
+failure.
 [`mizu_pool_dump()`](https://shikokuchuo.net/mizu/dev/reference/mizu_pool_dump.md)’s
 per-task `waiter` word is the stale-announce oracle. Ordinary release
 installs define neither `MIZU_DEBUG` nor `MIZU_TEST_HOOKS`;
@@ -274,6 +279,22 @@ for C-provided columns); and the int64 gate for views is
 ALTREP). A dead producer unlinks the region name: that region’s acquire
 fails and only its own columns degrade to the copy path, values read off
 the surviving consumer mappings.
+
+The canonical constants seam is the internal zero-arg `.Call` entry
+`mizu_constants` (`src/init.c`): a named list of the core
+wire/binding-tier values used by R plus mizu-owned policy and
+private-layout values. `MIZU_R_IDENT` is the unnamed integer pair
+`c(language, capabilities)`. The wholly mizu-owned catalogue rows are
+the `SC_*` codec tags/limits, `NTFY_*` waiter modes, `ARROW_PROV_MAX`,
+the view/interop private limits, `MIZU_R_CAPS` / `MIZU_R_IDENT` /
+`MIZU_R_GC_BYTES`, and the `MIZU_NOTIFY_*` / `MIZU_MAP_*` scheduling
+policy. `R/constants.R` and `.onLoad` cache the list as `mizu_consts`
+and the production scalars once; the native routine binding stays
+intact, and production hot paths use the scalars, never fresh `.Call` or
+named-list lookups. `tests/testthat/helper.R` exposes `mizu_consts` to
+tests, with capability/identity, floor, and `refheld()` helpers;
+`test-constants.R` pins the complete catalogue against independent
+literal values, not values derived through the seam.
 
 The seam: the core moves opaque `(hdr, payload)` frames and never sees a
 SEXP. The binding registers callbacks per handle at create/attach/join
@@ -945,6 +966,25 @@ foreign-hinted `channel_pair` — the host stages interop), `rc_of()` (a
 view’s region refcount/flags), and `skip_if_no_reaper()` (the
 [`mizu_prune()`](https://shikokuchuo.net/mizu/dev/reference/mizu_prune.md)
 orphan-reaping tests need a PID 1 that reaps).
+
+`test-constants.R` always consumes `policy-parity.txt` for the notify
+and morsel policy and drives representative production map geometry
+through the in-process harness; no sibling checkout is needed.
+`test-interop-attributes.R` drives every `attribute-shapes.txt` row
+exactly once through `ix_read()` and its vendored corpus stream,
+compares accepted values against `ix_parse()` of the independently
+authored notation, expects rejected rows to raise, and pins the
+intentional mizu/pymizu verdict asymmetries separately.
+`test-interop-layout.R` consumes `layout.txt` through the
+interchange/layout writers and readers: frame-A is always run, the small
+MIZS/MIZH writer rows use the existing hook-guarded layout entries, and
+the remote-MIZL row uses the existing lazy resolver. Expected bytes come
+only from the literal fixture, never from `mizu_consts` or a production
+writer; keep the established golden corpus and distinct
+compatibility/negative capability profiles literal where their
+independence is the point. `helper-arrow.R`’s past-floor provenance
+receive and map-view fixtures assert real views, while the hand-back
+mismatch cases retain their negative provenance assertions.
 
 `helper-arrow.R` has the Arrow fixtures: `arrow_matrix()` (the
 mapped-type matrix past the region floor, with `want` the R-side
