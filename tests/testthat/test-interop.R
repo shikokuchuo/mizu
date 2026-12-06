@@ -1395,6 +1395,32 @@ test_that("the runner stream writes and rejects as a plain task", {
   expect_snapshot(runner("nm", 0, 1:2), error = TRUE)
 })
 
+test_that("worker runner decode preserves high u32 fields", {
+  skip_if_no_test_hooks()
+  runner <- function(ordinal, generation, seed = NULL) {
+    .Call(
+      mizu:::mizu_interop_runner_call,
+      "nm",
+      ordinal,
+      generation,
+      seed,
+      2L,
+      1
+    )
+  }
+  decode <- function(bytes) {
+    .Call(mizu:::mizu_test_interop_exec_runner, bytes)
+  }
+  expect_identical(
+    decode(runner(0x80000001, 0xfffffffe)),
+    list("nm", 0x80000001, 0xfffffffe, NULL)
+  )
+  expect_identical(
+    decode(runner(0xffffffff, 0x80000000, c(7, 3))),
+    list("nm", 0xffffffff, 0x80000000, c(7, 3))
+  )
+})
+
 test_that("interop writes enforce capacity without touching the tail", {
   skip_if_no_test_hooks()
   spec <- mizu_call("base::identity", list(a = 1L, b = "x"))

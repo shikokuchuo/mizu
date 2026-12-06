@@ -2205,7 +2205,7 @@ map_runner <- function(n, a, s = NULL, ctx = NULL) {
       # seeded batch leaves its per-element stream installed, so the beat
       # runs under the worker's own RNG — restored first, then re-captured
       # (the beat's draws advance it)
-      if (nx[[6L]]) {
+      if (nx[[5L]]) {
         if (!is.null(s)) {
           restore_rng()
           .Call(mizu_pool_help_once, pool)

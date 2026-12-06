@@ -1025,6 +1025,7 @@ int mizu_test_interop_trigger(int);
 void mizu_test_interop_short_rewrite(size_t *, int);
 SEXP mizu_test_interop_fault(SEXP);
 SEXP mizu_test_interop_hits(SEXP);
+SEXP mizu_test_interop_exec_runner(SEXP);
 SEXP mizu_test_interop_fill(SEXP, SEXP, SEXP);
 SEXP mizu_test_interop_geometry(SEXP, SEXP);
 SEXP mizu_test_interop_account(SEXP, SEXP);

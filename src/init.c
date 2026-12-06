@@ -216,6 +216,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"mizu_test_map_gather",        (DL_FUNC) &mizu_test_map_gather,             5},
   {"mizu_test_interop_fault",     (DL_FUNC) &mizu_test_interop_fault,         1},
   {"mizu_test_interop_hits",      (DL_FUNC) &mizu_test_interop_hits,          1},
+  {"mizu_test_interop_exec_runner", (DL_FUNC) &mizu_test_interop_exec_runner, 1},
   {"mizu_test_interop_fill",      (DL_FUNC) &mizu_test_interop_fill,          3},
   {"mizu_test_interop_geometry",  (DL_FUNC) &mizu_test_interop_geometry,      2},
   {"mizu_test_interop_account",   (DL_FUNC) &mizu_test_interop_account,       2},

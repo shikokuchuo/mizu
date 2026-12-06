@@ -384,6 +384,12 @@ static size_t test_interop_emit(int kind, SEXP object, unsigned char *dst,
   }
 }
 
+SEXP mizu_test_interop_exec_runner(SEXP bytes) {
+  if (TYPEOF(bytes) != RAWSXP) Rf_error("mizu test: expected a raw vector");
+  uint64_t ident;
+  return mizu_interop_exec_runner(RAW(bytes), (size_t) XLENGTH(bytes), &ident);
+}
+
 SEXP mizu_test_interop_fill(SEXP kind, SEXP object, SEXP capacity) {
   const int k = Rf_asInteger(kind);
   const size_t n = test_interop_emit(k, object, NULL, 0);

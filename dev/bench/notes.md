@@ -2617,3 +2617,25 @@ both sit within their paired spreads. No repeatable R slowdown.
 
 Status: both rows completed with every collected value verified; no regression
 requiring a Phase 3 change review.
+
+## 2026-12-06 — Compact morsel transition result (d4954e3 + working tree)
+
+A/B isolation, log only: `d4954e3` against the current uncommitted compact
+`mizu_map_next()` result. R 4.6.2, Apple clang 21 with the usual `-flto`, M4
+Pro; fresh isolated release installs with identical flags and no debug or test
+hooks. Each process warms up 10000 pinned one-morsel transitions, then measures
+one million. Twenty alternating AB/BA pairs, two driver warmups per arm. No
+best-known update.
+
+All table values are seconds per million calls; spread is IQR followed by MAD.
+
+| row | baseline median (spread) | candidate median (spread) | paired difference median (spread) | paired ratio median (spread) |
+|---|---:|---:|---:|---:|
+| `map-next` | 0.158500 (0.005250; 0.003500) | 0.121500 (0.004250; 0.002500) | -0.038000 (0.004000; 0.002500) | 0.760743 (0.018635; 0.011992) |
+
+The candidate was faster in all 20 pairs. Returning one numeric vector instead
+of a list plus five scalar vectors cuts result allocation from six objects to
+one per successful transition; the shared-memory transition is unchanged.
+
+Status: full release suite 6516 pass / 0 fail / 0 warn, with 43 expected skips;
+focused morsel protocol suite 85 pass.

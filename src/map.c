@@ -1126,9 +1126,9 @@ SEXP mizu_map_lost(SEXP xp, SEXP runs) {
    cached-header handle. NULL means stop: the lane was lost to the trim or a
    reset re-armed it (before any issue), the cancel word fired, the pool is
    stopping, the owner died, or the cursor is exhausted. Otherwise
-   list(m, k, lo, hi, NULL, help flag): m the 0-based first morsel of the
-   batch, k its morsel count after the final partial grant, [lo, hi] its
-   1-based element range.
+   c(m, k, lo, hi, help): m the 0-based first morsel of the batch, k its
+   morsel count after the final partial grant, [lo, hi] its 1-based element
+   range, help the doorbell flag as 0 or 1.
 
    sig is the opaque address trio from mizu_pool_signals (NULL skips the
    loads — the in-process protocol tests). pin bypasses the sizing policy
@@ -1157,13 +1157,13 @@ SEXP mizu_map_next(SEXP xp, SEXP r_sexp, SEXP gen_sexp, SEXP sig,
   uint64_t lo, hi;
   mizu_morsel_span_of(&mh->h, m, k, &lo, &hi);
   lo++;   /* 0-based half-open to 1-based inclusive */
-  SEXP out = PROTECT(Rf_allocVector(VECSXP, 6));
-  SET_VECTOR_ELT(out, 0, Rf_ScalarReal((double) m));
-  SET_VECTOR_ELT(out, 1, Rf_ScalarReal((double) k));
-  SET_VECTOR_ELT(out, 2, Rf_ScalarReal((double) lo));
-  SET_VECTOR_ELT(out, 3, Rf_ScalarReal((double) hi));
-  SET_VECTOR_ELT(out, 5, Rf_ScalarLogical(help));
-  UNPROTECT(1);
+  SEXP out = Rf_allocVector(REALSXP, 5);
+  double *v = REAL(out);
+  v[0] = (double) m;
+  v[1] = (double) k;
+  v[2] = (double) lo;
+  v[3] = (double) hi;
+  v[4] = help;
   return out;
 }
 
