@@ -464,14 +464,15 @@ SEXP mizu_map_xslice(SEXP x, SEXP lo_sexp, SEXP hi_sexp) {
     UNPROTECT(1);
     return out;
   }
-  /* VECSXP / EXPRSXP — the pre-switch gate admits nothing else */
-  default: {
+  case VECSXP: case EXPRSXP: {
     SEXP out = PROTECT(Rf_allocVector(xt, len));
     for (R_xlen_t i = 0; i < len; i++)
       SET_VECTOR_ELT(out, i, VECTOR_ELT(x, l0 + i));
     UNPROTECT(1);
     return out;
   }
+  default:
+    Rf_error("mizu: unsupported stream slice type");
   }
 }
 

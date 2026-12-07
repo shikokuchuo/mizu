@@ -1712,6 +1712,7 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
                    MIZU_HEADER_SIZE - MIZU_ZC_REFCOUNT_OFF);
   uint32_t flags = Rf_isS4(x) ? MIZU_VIEW_FLAG_S4 : 0u;
   mizu_view_put(base, capacity, MIZU_VIEW_FLAGS_OFF, &flags, 4);
+  Rbyte *remote_claims = NULL;
 
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP elt = VECTOR_ELT(x, i);
@@ -1736,6 +1737,11 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
         entry.attrs_size = (int32_t) rattrs;
         entry.length = rlength;
         entry.data_size = (int64_t) len;
+        if (foreign) {
+          if (remote_claims == NULL)
+            remote_claims = (Rbyte *) R_alloc(n, 1);
+          remote_claims[i] = (Rbyte) rna_free;
+        }
         if (mizu_view_emit_hook != NULL) mizu_view_emit_hook(elt);
         is_remote = 1;
       } else {
@@ -1855,16 +1861,9 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
              sizeof(mizu_view_elem));
       int32_t tag = entry.sexptype & ~MIZU_VIEW_ELEM_S4;
       if (tag == MIZU_VIEW_TAG_REF) {
-        int64_t rlength = 0, rattrs = 0;
-        int rna_free = 0;
-        int64_t claim = MIZU_VALID_ABSENT;
-        SEXP ref_elt = VECTOR_ELT(x, i);
-        SEXP id = PROTECT(mizu_view_shm_name(ref_elt));
-        if (id != R_NilValue &&
-            mizu_view_ref_descriptor(ref_elt, id, &rlength, &rattrs,
-                                     &rna_free) == 0 && rna_free)
-          claim = MIZU_VALID_NA_FREE;
-        UNPROTECT(1);
+        MIZU_ASSERT(remote_claims != NULL);
+        const int64_t claim = remote_claims[i] ?
+          MIZU_VALID_NA_FREE : MIZU_VALID_ABSENT;
         tab[2 * i] = MIZU_VALID_ABSENT;
         tab[2 * i + 1] = claim;
         if (claim != MIZU_VALID_NA_FREE) any_remote_unknown = 1;
@@ -2975,7 +2974,8 @@ static void mizu_view_root_descriptor(const unsigned char *base,
     memcpy(attrs, base + MIZU_MIZH_ATTRS_OFF, 8);
     memcpy(&voff, base + MIZU_HDR_VALID_OFF, 8);
     memcpy(&vcount, base + MIZU_HDR_VALID_COUNT, 8);
-    *na_free = voff == MIZU_VALID_ABSENT && vcount == MIZU_VALID_NA_FREE;
+    const int64_t valid[2] = {voff, vcount};
+    *na_free = mizu_valid_kind(valid) == MIZU_VALIDITY_NA_FREE;
   } else if (magic == MIZU_MAGIC_STR) {
     int32_t attrs32;
     memcpy(&attrs32, base + MIZU_MIZS_ATTRS_OFF, 4);
@@ -3035,9 +3035,8 @@ static void mizu_view_path_descriptor(unsigned char *base, int64_t region_size,
   int32_t tag = ent.sexptype & ~(int32_t) MIZU_MIZL_S4;
   *length = ent.length;
   *attrs = ent.attrs_size;
-  *na_free = ent.valid[0] == MIZU_VALID_ABSENT &&
-    ent.valid[1] == MIZU_VALID_NA_FREE &&
-    (mizu_type_elt_size(tag) != 0 || tag == MIZU_VIEW_TAG_REF);
+  *na_free = mizu_valid_kind(ent.valid) == MIZU_VALIDITY_NA_FREE &&
+    (mizu_ext_atomic_tag_ok(tag) || tag == MIZU_VIEW_TAG_REF);
 }
 
 /* A REF-able view's referenced-leaf descriptor for the remote-leaf write:

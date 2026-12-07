@@ -301,11 +301,11 @@ test_that("mizu_is_sentinel tests provenance, not class", {
 
 test_that("a finite-timeout empty recv expires both parked and mid-spin", {
   p <- channel_pair()
-  # parked: the wait outlives the 16 us spin budget, so the bounded sleep
-  # runs out — the post-park deadline exit
-  expect_s3_class(mizu_recv(p[["host"]], timeout = 0.05), "mizu_timeout")
+  spin <- test_constants[["MIZU_SPIN_BUDGET_NS"]] / 1e9
+  # parked: the wait outlives the spin budget, so the bounded sleep runs out
+  expect_s3_class(mizu_recv(p[["host"]], timeout = spin * 1000), "mizu_timeout")
   # mid-spin: a deadline inside the spin budget expires before any park
-  expect_s3_class(mizu_recv(p[["host"]], timeout = 1e-6), "mizu_timeout")
+  expect_s3_class(mizu_recv(p[["host"]], timeout = spin / 16), "mizu_timeout")
   channel_end(p)
 })
 
@@ -374,7 +374,7 @@ test_that("an overlong liveness directory is rejected before create", {
     },
     add = TRUE
   )
-  Sys.setenv(MIZU_LIVENESS_DIR = strrep("x", 1000))
+  Sys.setenv(MIZU_LIVENESS_DIR = livedir_too_long())
   expect_error(
     .Call(mizu:::mizu_channel_create, quote(NULL), 64L, 256L, 4096, FALSE),
     "liveness directory path too long"
@@ -443,7 +443,7 @@ test_that("create fails when the liveness directory is unusable", {
     },
     add = TRUE
   )
-  Sys.setenv(MIZU_LIVENESS_DIR = paste(rep("a", 950L), collapse = ""))
+  Sys.setenv(MIZU_LIVENESS_DIR = livedir_too_long())
   expect_error(
     .Call(mizu:::mizu_channel_create, quote(NULL), 64L, 256L, 4096, FALSE),
     "liveness directory path too long"

@@ -955,20 +955,21 @@ test_that("zc churn falls back past the lent budget and clears once lent regions
   skip_on_cran()
   skip_if_no_churn()
   p <- pool_pair()
-  x <- runif(1e6) # 8 MB: 34 held results cross the 256 MB lent budget
+  x <- runif(1e6)
+  hold_n <- churn_hold_n(x)
   # x + 0 stages a fresh worker-side region per result (an identity result
   # REFs the argument's region and never exercises the worker's own
   # ledger); the held collects pin them: past the budget the worker
   # degrades to SHM_RAW's deterministic reuse
-  held <- vector("list", 40L)
+  held <- vector("list", hold_n)
   for (i in seq_along(held)) {
     t <- mizu_submit(p[["ctrl"]], x + 0, x = x)
     pool_step(p)
     held[[i]] <- mizu_collect(t, 5)
   }
   expect_true(is_view(held[[1L]]))
-  expect_false(is_view(held[[40L]]))
-  expect_identical(held[[40L]], x)
+  expect_false(is_view(held[[hold_n]]))
+  expect_identical(held[[hold_n]], x)
   rm(held)
   invisible(gc())
   for (i in seq_len(3L)) {
@@ -1204,15 +1205,16 @@ test_that("channel zc churn falls back to the copy tiers past the lent budget an
   skip_on_cran()
   skip_if_no_churn()
   p <- channel_pair(arena_size = 0)
-  x <- runif(1e6) # 8 MB: 34 held views cross the 256 MB lent budget
-  held <- vector("list", 40L)
+  x <- runif(1e6)
+  hold_n <- churn_hold_n(x)
+  held <- vector("list", hold_n)
   for (i in seq_along(held)) {
     mizu_send(p[["host"]], x)
     held[[i]] <- mizu_recv(p[["peer"]], 5)
   }
   expect_true(is_view(held[[1L]]))
-  expect_false(is_view(held[[40L]])) # past the budget: a materialized copy
-  expect_identical(held[[40L]], x)
+  expect_false(is_view(held[[hold_n]])) # past the budget: a materialized copy
+  expect_identical(held[[hold_n]], x)
   rm(held)
   invisible(gc())
   mizu_send(p[["host"]], x) # the reap's sweep reclaims; staging returns to SHM_VEC
@@ -3090,7 +3092,7 @@ test_that("a foreign real sequence leaf writes off the region accessors", {
   expect_identical(v[[2]], x[[2]])
 })
 
-test_that("a remote leaf records its claim in the frame's validity table", {
+test_that("remote leaves record their own claims in the frame's validity table", {
   p <- foreign_pair(caps = 0L)
   on.exit(channel_end(p))
   mizu_send(p$host, runif(40000)) # a flat MIZH region: the claim is unknown
@@ -3099,20 +3101,39 @@ test_that("a remote leaf records its claim in the frame's validity table", {
   p2 <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL", "MIZL_REF"))
   on.exit(channel_end(p2), add = TRUE)
   n <- 40000L
+  mizu_send(p2$host, data.frame(w = seq_len(n) + 0))
+  known <- mizu_recv(p2$peer, 5)
+  w <- known[["w"]]
+  expect_true(is_view(w))
   df <- data.frame(
     a = seq_len(n) + 0,
     s = rep(c("alpha", "beta"), length.out = n),
     r = as.raw(seq_len(n) %% 256L)
   )
+  df$a[1L] <- NA_real_
   df$v <- v
+  df$w <- w
   mizu_send(p2$host, df)
   out <- mizu_recv(p2$peer, 5)
   expect_true(is_view(out[["v"]]))
+  expect_true(is_view(out[["w"]]))
   expect_identical(
     .Call(mizu:::mizu_zc_view_name, out[["v"]]),
     .Call(mizu:::mizu_zc_view_name, v)
   )
+  expect_identical(
+    .Call(mizu:::mizu_zc_view_name, out[["w"]]),
+    .Call(mizu:::mizu_zc_view_name, w)
+  )
+  peek <- view_peek(out)
+  tab <- i64v(peek(40L, 8L))
+  expect_identical(peek(tab + 3L * 16L, 16L), raw(16L))
+  expect_identical(
+    peek(tab + 4L * 16L, 16L),
+    c(raw(8L), as.raw(rep(0xff, 8L)))
+  )
   expect_identical(out[["v"]][], v[])
+  expect_identical(out[["w"]][], w[])
   expect_identical(out[["a"]], df[["a"]])
   expect_identical(out[["s"]], df[["s"]])
   expect_identical(out[["r"]], df[["r"]])

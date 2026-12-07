@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="ae37d0e0e4c259b7757f29c5dce9b69157b7631e"  # libmizu: Close out invariant work (#29)
+PIN="3a4ce542c28af3da2a11b200bae95cb5e80339c0"  # libmizu: Tighten MIZL validity tag validation (#31)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

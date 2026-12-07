@@ -2754,3 +2754,67 @@ Status: full release suite zero failures or warnings with 46 expected skips;
 7294 debug/hook passes with zero failures or warnings and seven expected skips.
 Allocation controls remain 0.000 per constant decode and 11.000 per closure
 decode; release objects and vendor integrity checks are clean.
+
+## 2026-12-07 — Reuse remote-leaf validity claims (8cc7975 + working tree)
+
+A/B isolation, log only: `8cc7975` against the final working tree. R 4.6.2,
+Apple clang 21 with the usual `-flto`, M4 Pro; freshly installed identical
+release arms with no debug or test hooks. Twenty alternating AB/BA pairs for
+the bare-root and same-language rows, thirty for the path row, with two driver
+warmups per arm and ten further round-trip warmups per measurement. Each
+measurement round-trips 5000 data frames with 32 remote view columns and one
+local 40000-element double column. No best-known update.
+
+The bare-root row re-sends a same-language MIZH view; the path row re-sends a
+known-NA-free foreign MIZL column. The same-language control uses the bare-root
+view without the foreign validity pass. Values are seconds per 5000 round
+trips; spreads are IQR followed by MAD.
+
+| row | baseline median (IQR; MAD) | candidate median (IQR; MAD) | paired difference median (IQR; MAD) | paired ratio median (IQR; MAD) | slower pairs |
+|---|---:|---:|---:|---:|---:|
+| `remote-root` | 0.2995 (0.014; 0.006) | 0.2875 (0.0235; 0.011) | -0.007 (0.0165; 0.0085) | 0.976231 (0.0585596; 0.0288552) | 7/20 |
+| `remote-path` | 0.295 (0.01775; 0.008) | 0.287 (0.0205; 0.0095) | -0.012 (0.01225; 0.007) | 0.959369 (0.0394028; 0.0208808) | 4/30 |
+| `same-language control` | 0.2295 (0.00825; 0.0045) | 0.2345 (0.018; 0.0075) | +0.0035 (0.01775; 0.011) | 1.01523 (0.0803624; 0.0463476) | 15/20 |
+
+Reusing the first descriptor's NA-free claim removes a second identifier
+allocation, parse and path walk per remote leaf. The bare-root and path rows
+favor the candidate by 2.4% and 4.1% by paired median; the same-language paired
+difference sits well inside its IQR. The claim cache uses one `R_alloc` byte
+per element in each list with a direct remote leaf, and consumer-side
+validation is unchanged.
+
+Status: full release suite 6929 pass / 0 fail / 0 warn, with 46 expected
+skips; 7302 debug/hook passes with zero failures or warnings and seven expected
+skips. Allocation controls remain 0.000 per constant decode and 11.000 per
+closure decode; release objects, upstream unit/ext/ABI checks and vendor
+integrity checks are clean.
+
+## 2026-12-07 — Inline MIZL leaf validity tag checks (libmizu 3a4ce54)
+
+A/B isolation, log only: the remote-claim working tree at libmizu `c5d8a1e`
+against the identical tree at `3a4ce54`. R 4.6.2, Apple clang 21 with the usual
+`-flto`, M4 Pro; freshly installed identical release arms with no debug or test
+hooks. Twenty alternating AB/BA pairs for the bare-root and same-language rows,
+thirty for the path row, with two driver warmups per arm and ten further
+round-trip warmups per measurement. Each measurement round-trips 5000 data
+frames with 32 remote view columns and one local 40000-element double column.
+No best-known update.
+
+The bare-root row re-sends a same-language MIZH view; the path row re-sends a
+known-NA-free foreign MIZL column. The same-language control uses the bare-root
+view without the foreign validity pass. Values are seconds per 5000 round
+trips; spreads are IQR followed by MAD.
+
+| row | baseline median (IQR; MAD) | candidate median (IQR; MAD) | paired difference median (IQR; MAD) | paired ratio median (IQR; MAD) | slower pairs |
+|---|---:|---:|---:|---:|---:|
+| `remote-root` | 0.249 (0.00425; 0.002) | 0.248 (0.003; 0.0015) | -0.001 (0.0055; 0.003) | 0.995976 (0.0218479; 0.0119702) | 7/20 |
+| `remote-path` | 0.2735 (0.0165; 0.006) | 0.271 (0.01425; 0.006) | -0.0035 (0.0095; 0.0045) | 0.98741 (0.0339521; 0.0163439) | 8/30 |
+| `same-language control` | 0.2025 (0.01075; 0.0055) | 0.2005 (0.0085; 0.0045) | -0.005 (0.01175; 0.0045) | 0.975 (0.0559451; 0.0208264) | 6/20 |
+
+The path row favors the candidate by 1.3% at the paired median, but the
+same-language control moves 2.5% in the same direction and every paired
+difference sits within its IQR. This run does not isolate a measurable speedup.
+
+Status: focused zero-copy and interop-layout release tests 912 pass / 0 fail /
+0 warn, with 21 expected skips; both release arms installed cleanly and all 30
+vendored files verify.

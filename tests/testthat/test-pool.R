@@ -419,7 +419,7 @@ test_that("a reused result slot releases a kept zero-copy task payload", {
     mizu_pool_info(p[["ctrl"]])[["name"]],
     FALSE
   )
-  base <- 128L + 256L + 8L * 128L + 256L + 256L
+  base <- pool_entry_off(p)
   expect_identical(
     payload_kind(
       rw,
@@ -447,7 +447,7 @@ test_that("a corrupt ring entry is skipped without a claim", {
     TRUE
   )
   # ring 0 entry 0 (pool_pair geometry): the rs_index word
-  base <- 128L + 256L + 8L * 128L + 256L + 256L
+  base <- pool_entry_off(p)
   .Call(
     mizu:::mizu_poke,
     rw,
@@ -510,7 +510,7 @@ test_that("a rawspill-framed task whose region vanished reads as lost", {
   # ring 0 entry 0 reframed as RAWSPILL: the claim's byte resolve skips the
   # kind (vector data, not a stream), so the gone verdict lands past the
   # claim, in the exec's generic read
-  base <- 128L + 256L + 8L * 128L + 256L + 256L
+  base <- pool_entry_off(p)
   u32 <- function(v) writeBin(v, raw(), size = 4L, endian = "little")
   nm <- charToRaw("/mizu_deadbeef_1234") # well-formed, does not exist
   .Call(
@@ -677,7 +677,7 @@ test_that("pool teardown releases outstanding submitter pins", {
     mizu_pool_info(p[["ctrl"]])[["name"]],
     FALSE
   )
-  off <- 128L + 256L + 8L * 128L + 256L + 8L * (256L + 64L * 512L) + 64L * 512L
+  off <- pool_rs_off(p)
   expect_identical(
     payload_kind(
       rw,
@@ -718,7 +718,7 @@ test_that("a collected result's worker-side pin releases to GC", {
     mizu_pool_info(p[["ctrl"]])[["name"]],
     FALSE
   )
-  off <- 128L + 256L + 8L * 128L + 256L + 8L * (256L + 64L * 512L) + 64L * 512L
+  off <- pool_rs_off(p)
   expect_identical(
     payload_kind(
       rw,
@@ -1224,7 +1224,7 @@ test_that("collect_all returns results in input order with names", {
     mizu_pool_info(p[["ctrl"]])[["name"]],
     FALSE
   )
-  base <- 128L + 256L + 8L * 128L + 256L + 256L
+  base <- pool_entry_off(p)
   expect_identical(
     payload_kind(
       rw,
@@ -1508,7 +1508,7 @@ test_that("a spec task past the inline budget spills its stream", {
     mizu_pool_info(p[["ctrl"]])[["name"]],
     FALSE
   )
-  base <- 128L + 256L + 8L * 128L + 256L + 256L
+  base <- pool_entry_off(p)
   expect_identical(
     payload_kind(
       rw,
@@ -1538,7 +1538,7 @@ test_that("collect_all attaches the consumed prefix to a mid-batch read failure"
   )
   # result slots follow the header, worker/submitter tables, the injection
   # rings, and the worker deques (pool_pair's default geometry)
-  off <- 128L + 256L + 8L * 128L + 256L + 8L * (256L + 64L * 512L) + 64L * 512L
+  off <- pool_rs_off(p)
   expect_identical(
     vapply(
       list(t1, t2),
@@ -1551,7 +1551,7 @@ test_that("collect_all attaches the consumed prefix to a mid-batch read failure"
   .Call(
     mizu:::mizu_poke,
     rw,
-    off + 512L + test_constants[["MIZU_RS_HDR_SIZE"]],
+    pool_rs_off(p, 1L) + test_constants[["MIZU_RS_HDR_SIZE"]],
     charToRaw("P")
   )
   cnd <- tryCatch(
@@ -1565,8 +1565,8 @@ test_that("collect_all attaches the consumed prefix to a mid-batch read failure"
 })
 
 test_that("corrupt rawspill result slots reject at collect", {
-  off <- 128L + 256L + 8L * 128L + 256L + 8L * (256L + 64L * 512L) + 64L * 512L
   p <- pool_pair()
+  off <- pool_rs_off(p)
   t <- mizu_submit(p[["ctrl"]], as.raw(rep(1L, 10000)))
   pool_step(p)
   rw <- .Call(
@@ -1644,7 +1644,7 @@ test_that("a malformed ref identifier in a result fails the read", {
     mizu_pool_info(p$ctrl)[["name"]],
     TRUE
   )
-  off <- 128L + 256L + 8L * 128L + 256L + 8L * (256L + 64L * 512L) + 64L * 512L
+  off <- pool_rs_off(p)
   # rewrite slot 0's payload as a 0x13 ref leaf with a malformed identifier
   b <- ix_hex_to_raw(ix_corpus()[["err-ref-value"]])
   .Call(
@@ -1707,7 +1707,7 @@ test_that("create rejects an oversized geometry and a bad liveness directory", {
     },
     add = TRUE
   )
-  Sys.setenv(MIZU_LIVENESS_DIR = paste(rep("a", 950L), collapse = ""))
+  Sys.setenv(MIZU_LIVENESS_DIR = livedir_too_long())
   expect_error(
     .Call(mizu:::mizu_pool_create, 1L, 8L, 64L, 64L, 64L, 512L),
     "liveness directory path too long"
@@ -1769,7 +1769,7 @@ test_that("claim copies tolerate torn entry kind bytes", {
     mizu_pool_info(p[["ctrl"]])[["name"]],
     TRUE
   )
-  base <- 128L + 256L + 8L * 128L + 256L + 256L
+  base <- pool_entry_off(p)
   for (i in 0:3) {
     mizu_submit(p[["ctrl"]], i)
   }
@@ -1779,15 +1779,18 @@ test_that("claim copies tolerate torn entry kind bytes", {
       # NIL: the copy is the header only
       list(base + 24L, as.raw(test_constants[["MIZU_KIND_NIL"]])),
       # RAWSPILL: the framed name length rides aux >> 8
-      list(base + 512L + 24L, as.raw(test_constants[["MIZU_KIND_RAWSPILL"]])),
-      list(base + 512L + 33L, as.raw(16L)),
-      # an over-long RAWSPILL name and an unknown kind take the full slot
       list(
-        base + 2L * 512L + 24L,
+        pool_entry_off(p, entry = 1L) + 24L,
         as.raw(test_constants[["MIZU_KIND_RAWSPILL"]])
       ),
-      list(base + 2L * 512L + 34L, as.raw(64L)),
-      list(base + 3L * 512L + 24L, as.raw(238L))
+      list(pool_entry_off(p, entry = 1L) + 33L, as.raw(16L)),
+      # an over-long RAWSPILL name and an unknown kind take the full slot
+      list(
+        pool_entry_off(p, entry = 2L) + 24L,
+        as.raw(test_constants[["MIZU_KIND_RAWSPILL"]])
+      ),
+      list(pool_entry_off(p, entry = 2L) + 34L, as.raw(64L)),
+      list(pool_entry_off(p, entry = 3L) + 24L, as.raw(238L))
     ),
     expect_identical(pool_pull(p, 4L), 4L)
   )
@@ -1815,7 +1818,7 @@ test_that("a lost task reports its state before collect", {
     mizu_pool_info(p[["ctrl"]])[["name"]],
     TRUE
   )
-  base <- 128L + 256L + 8L * 128L + 256L + 256L
+  base <- pool_entry_off(p)
   id <- .Call(mizu:::mizu_peek, rw, base + 40L, 40L)
   hex0 <- base + 40L + which(id == charToRaw("_"))[1L] + 1L
   b <- .Call(mizu:::mizu_peek, rw, hex0, 1L)

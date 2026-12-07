@@ -365,7 +365,7 @@ typedef struct mizu_ix_decline_s {
    shapes; MIZU_IXQ_ENCODABLE an encodable attribute set outside the
    whitelist (the layout blob's R-peer answer — the inline writer,
    foreign-only, requires a whitelisted shape). */
-enum {
+typedef enum mizu_ixq {
   MIZU_IXQ_NONE = 0,
   MIZU_IXQ_FACTOR,
   MIZU_IXQ_FRAME,
@@ -379,13 +379,13 @@ enum {
   MIZU_IXQ_FRAME_EXT, /* the extended frame: class suffix + extras */
   MIZU_IXQ_ORDERED   /* a factor classed exactly c("ordered", "factor")
                         (MIZU_CAP_ORDERED) */
-};
+} mizu_ixq;
 
 /* The capability bits a verdict needs: MIZU_CAP_ATTRS for the baseline
    shapes, plus MIZU_CAP_LABELED for the three labeled ones and
    MIZU_CAP_ORDERED for the ordered factor (zc.c's foreign filters key on
    it so a gated shape never stages to a peer that cannot read it). */
-uint32_t ix_q_caps(int q);
+uint32_t ix_q_caps(mizu_ixq q);
 
 size_t mizu_interop_write(unsigned char *dst, size_t limit, SEXP x,
                           mizu_ix_decline *rec, uint32_t caps);
@@ -414,7 +414,7 @@ size_t mizu_interop_write_err(unsigned char *dst, uint32_t inline_max,
                               SEXP cond);
 size_t mizu_interop_write_err_scoped(unsigned char *dst,
                                      uint32_t inline_max, SEXP cond);
-int mizu_interop_attrs_qualify(SEXP x);
+mizu_ixq mizu_interop_attrs_qualify(SEXP x);
 /* The per-stage attr-qualification verdict cache (interop.c): a cached
    verdict is consulted only under a live armed generation whose scope
    anchors the qualified trees — the stage hooks arm per invocation

@@ -122,8 +122,8 @@ test_that("an unusable liveness directory fails both constructors cleanly", {
     .Call(mizu:::mizu_pool_create, 1L, 8L, 64L, 64L, 64L, 256L),
     "cannot create liveness file"
   )
-  # past the 900-byte wire budget both refuse before creating anything
-  Sys.setenv(MIZU_LIVENESS_DIR = paste0("/", strrep("d", 920)))
+  # past the wire budget both refuse before creating anything
+  Sys.setenv(MIZU_LIVENESS_DIR = livedir_too_long())
   expect_error(
     .Call(mizu:::mizu_channel_create, quote(NULL), 64L, 256L, 0, FALSE),
     "liveness directory path too long"

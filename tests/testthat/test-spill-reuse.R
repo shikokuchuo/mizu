@@ -151,8 +151,9 @@ test_that("consumer mapping caches skip the open once names repeat", {
 
 test_that("surrender past the free list's byte cap evicts the oldest", {
   skip_on_cran() # ~96 MB of regions: past a small /dev/shm
+  cap <- test_constants[["MIZU_SPILL_FL_BYTES"]]
   p <- pool_pair()
-  v <- big_obj(3e6) # a ~24 MB stream lands in the 32 MB size class
+  v <- big_obj(cap %/% 24L) # one third of the cap: the half-cap size class
   # the submits find an empty list, so three distinct regions exist at once
   t1 <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
   t2 <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
@@ -163,42 +164,47 @@ test_that("surrender past the free list's byte cap evicts the oldest", {
   expect_identical(mizu_collect(t1, 5), sum(v[[1]]))
   expect_identical(mizu_collect(t2, 5), sum(v[[1]]))
   expect_identical(mizu_collect(t3, 5), sum(v[[1]]))
-  # t3's surrender would put the list past its 64 MB cap: t1's region —
-  # equal size, older stamp — was evicted to make room
+  # t3's surrender crosses the byte cap: t1's older equal-size region evicts
   local <- mizu_pool_dump(p[["ctrl"]])[["local"]]
   expect_identical(local[["fl_entries"]], 2L)
-  expect_lte(local[["fl_bytes"]], 64 * 2^20)
+  expect_lte(local[["fl_bytes"]], cap)
   pool_end(p)
 })
 
 test_that("a surrender past the free list's slot cap is destroyed in place", {
-  p <- pool_pair()
-  # fill all 32 slots: four regions per 4 KB..512 KB pow2 class, ascending
-  # so no later submit pops an earlier surrender; the four of a class must
-  # be outstanding together to slip past the result-slot share
-  for (c in 2^(12:19)) {
+  slots <- test_constants[["MIZU_SPILL_FL_MAX"]]
+  classes <- test_constants[["MIZU_SPILL_FL_FLOOR"]] * 2^(0:7)
+  reps <- min(
+    test_constants[["MIZU_SPILL_FL_CLASS"]],
+    slots %/% length(classes)
+  )
+  p <- pool_pair(result_slots = 8L * reps)
+  # ascending classes keep later submits from popping an earlier surrender
+  for (c in classes) {
     v <- big_obj(as.integer(c * 0.7 / 8))
-    ta <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
-    tb <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
-    tc <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
-    td <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
-    pool_step(p)
-    pool_step(p)
-    pool_step(p)
-    pool_step(p)
-    mizu_collect(ta, 5)
-    mizu_collect(tb, 5)
-    mizu_collect(tc, 5)
-    mizu_collect(td, 5)
+    tasks <- lapply(seq_len(reps), function(i) {
+      mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
+    })
+    for (i in seq_len(reps)) {
+      pool_step(p)
+    }
+    for (t in tasks) {
+      mizu_collect(t, 5)
+    }
   }
-  expect_identical(mizu_pool_dump(p[["ctrl"]])[["local"]][["fl_entries"]], 32L)
-  # a 1 MB-class surrender then fits nowhere: no class-mate, no empty slot,
-  # the byte cap nowhere near — destroyed in place, the count unmoved
-  v <- big_obj(as.integer(2^20 * 0.7 / 8))
+  expect_identical(
+    mizu_pool_dump(p[["ctrl"]])[["local"]][["fl_entries"]],
+    slots
+  )
+  # the next size class has no class-mate or empty slot: destroy in place
+  v <- big_obj(as.integer(2 * max(classes) * 0.7 / 8))
   t <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
   pool_step(p)
   mizu_collect(t, 5)
-  expect_identical(mizu_pool_dump(p[["ctrl"]])[["local"]][["fl_entries"]], 32L)
+  expect_identical(
+    mizu_pool_dump(p[["ctrl"]])[["local"]][["fl_entries"]],
+    slots
+  )
   pool_end(p)
 })
 
@@ -226,8 +232,9 @@ test_that("a region past the mapping-cache capacity forces eviction", {
 
 test_that("eviction between equal-size regions takes the older stamp", {
   skip_on_cran() # ~80 MB of regions: past a small /dev/shm
+  cap <- test_constants[["MIZU_SPILL_FL_BYTES"]]
   p <- pool_pair()
-  v <- big_obj(1.5e6) # ~12 MB stream: the 16 MB size class, four fit the cap
+  v <- big_obj(cap %/% 48L) # one sixth of the cap: the quarter-cap class
   t1 <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
   t2 <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
   t3 <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
@@ -243,10 +250,9 @@ test_that("eviction between equal-size regions takes the older stamp", {
   expect_identical(mizu_collect(t3, 5), sum(v[[1]]))
   expect_identical(mizu_collect(t4, 5), sum(v[[1]]))
   expect_identical(mizu_collect(t5, 5), sum(v[[1]]))
-  # t5's surrender puts the list past its 64 MB cap: one of the four
-  # equal-size residents is evicted on the stamp tie-break
+  # t5's surrender crosses the cap: an equal-size resident evicts by stamp
   local <- mizu_pool_dump(p[["ctrl"]])[["local"]]
   expect_identical(local[["fl_entries"]], 4L)
-  expect_lte(local[["fl_bytes"]], 64 * 2^20)
+  expect_lte(local[["fl_bytes"]], cap)
   pool_end(p)
 })
