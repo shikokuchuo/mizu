@@ -169,8 +169,7 @@ static void mizu_zc_rel_destroy(mizu_zc_rel *rel) {
     mizu_shm *loan = rel->loans[i];
     if (rel->pid == mizu_self_pid())
       mizu_zc_unref(loan);
-    mizu_shm_close_stack(loan, 0);
-    free(loan);
+    mizu_shm_close(loan, 0);
   }
   free(rel->loans);
   free(rel);
@@ -1113,8 +1112,7 @@ static void mizu_zc_mizl_loan(const char *id, int len, void *ctx) {
   memcpy(&magic, loan->addr, sizeof magic);
   if (magic != MIZU_MAGIC_VEC && magic != MIZU_MAGIC_STR &&
       magic != MIZU_MAGIC_LIST) {
-    mizu_shm_close_stack(loan, 0);
-    free(loan);
+    mizu_shm_close(loan, 0);
     return;
   }
   mizu_zc_ref(loan);
@@ -1124,8 +1122,7 @@ static void mizu_zc_mizl_loan(const char *id, int len, void *ctx) {
     mizu_shm **l = realloc(rel->loans, (size_t) cap * sizeof(mizu_shm *));
     if (l == NULL) {         /* skip the loan: the lazy read stays correct */
       mizu_zc_unref(loan);
-      mizu_shm_close_stack(loan, 0);
-      free(loan);
+      mizu_shm_close(loan, 0);
       return;
     }
     rel->loans = l;

@@ -85,7 +85,6 @@ SEXP mizu_test_rk_fail(SEXP on) {
 void mizu_test_alloc_count_reset(void) {
   alloc_count = 0;
 #ifdef MIZU_DEBUG
-  MIZU_ASSERT(mizu_self_pid() > 0);
   MIZU_R_ASSERT(mizu_self_pid() > 0);
 #endif
 }
@@ -344,10 +343,10 @@ SEXP mizu_test_view_create(SEXP x, SEXP mode) {
 
 SEXP mizu_test_view_region_alive(void) {
   if (test_view_name[0] == '\0') return Rf_ScalarLogical(FALSE);
-  mizu_shm *shm = mizu_shm_open_heap(test_view_name);
-  if (shm == NULL) return Rf_ScalarLogical(FALSE);
-  mizu_shm_close_stack(shm, 0);
-  free(shm);
+  mizu_shm *shm;
+  if (mizu_shm_open(&shm, test_view_name) != MIZU_OK)
+    return Rf_ScalarLogical(FALSE);
+  mizu_shm_close(shm, 0);
   return Rf_ScalarLogical(TRUE);
 }
 

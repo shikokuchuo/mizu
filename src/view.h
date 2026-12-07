@@ -6,7 +6,7 @@
 #include <R_ext/Altrep.h>
 #include <string.h>
 
-#include "vendor/libmizu/internal.h"
+#include "vendor/libmizu/mizu_ext.h"
 
 // Identifier grammar constants ------------------------------------------------
 
@@ -146,18 +146,6 @@ static inline int mizu_view_altrep_readable(SEXP x) {
   return pi != NULL && pi == px;
 }
 
-/* Apply a region header's S4 flag to a freshly wrapped view — after
-   attributes land, so a read never consults a class definition
-   (Rf_asS4 with complete = 0 sets the bit in place on a fresh object).
-   Call on a validated region (>= MIZU_HEADER_SIZE bytes); embedders
-   wrapping MIZH / MIZS roots through the raw constructors call this
-   last. */
-static inline SEXP mizu_view_apply_s4(SEXP x, const unsigned char *base) {
-  uint32_t flags;
-  memcpy(&flags, base + MIZU_VIEW_FLAGS_OFF, 4);
-  return (flags & MIZU_VIEW_FLAG_S4) ? Rf_asS4(x, TRUE, 0) : x;
-}
-
 /* The core owns the [32-35] format-word check: a set bit the reader does
    not know rejects the region as corrupt or newer. */
 static inline int mizu_view_flags_known(const unsigned char *base) {
@@ -220,17 +208,8 @@ SEXP mizu_view_restore_attrs(SEXP result, unsigned char *buf, size_t size);
    blob when present (the restore PROTECTs — the result may be a
    substituted value), the S4 flag applied last in both branches. Returns
    the possibly-converted view. */
-static inline SEXP mizu_view_restore_tail(SEXP view, unsigned char *blob,
-                                          size_t attrs_size,
-                                          const unsigned char *base) {
-  if (attrs_size > 0) {
-    view = PROTECT(mizu_view_restore_attrs(view, blob, attrs_size));
-    view = mizu_view_apply_s4(view, base);
-    UNPROTECT(1);
-    return view;
-  }
-  return mizu_view_apply_s4(view, base);
-}
+SEXP mizu_view_restore_tail(SEXP view, unsigned char *blob, size_t attrs_size,
+                            const unsigned char *base);
 
 /* Layout oracle and writer for embedder-managed regions: the size pass
    walks the tree and returns 0 for anything the layout writer must not
