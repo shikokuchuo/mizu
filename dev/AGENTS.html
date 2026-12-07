@@ -139,6 +139,7 @@
 <p>Conventions:</p>
 <ul><li>Tests for <code>R/{name}.R</code> go in <code>tests/testthat/test-{name}.R</code>.</li>
 <li>All new code should have an accompanying test.</li>
+<li>For every new wire-format, ordering, lifetime, or memory-safety invariant, add a test, assertion, or other executable check.</li>
 <li>If there are existing tests, place new tests next to similar existing tests.</li>
 <li>Strive to keep your tests minimal with few comments.</li>
 <li>Never put code in a <code>test-{name}.R</code> file outside of a <code>test_that()</code> block. Instead, use <code>tests/testthat/helper.R</code> or <code>tests/testthat/helper-{name}.R</code>.</li>

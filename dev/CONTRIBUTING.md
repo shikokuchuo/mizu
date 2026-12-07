@@ -30,6 +30,8 @@ Conventions:
 - Commit messages are a single-line subject, no body.
 - New behavior needs a test. Tests for `R/{name}.R` live in
   `tests/testthat/test-{name}.R`, next to similar existing tests.
+- For every new wire-format, ordering, lifetime, or memory-safety
+  invariant, add a test, assertion, or other executable check.
 - Never edit `src/vendor/libmizu/` by hand. Changes go upstream to
   [libmizu](https://github.com/shikokuchuo/libmizu) and land here via
   `tools/vendor-libmizu.sh`.

@@ -69,6 +69,7 @@
 <p>Conventions:</p>
 <ul><li>Commit messages are a single-line subject, no body.</li>
 <li>New behavior needs a test. Tests for <code>R/{name}.R</code> live in <code>tests/testthat/test-{name}.R</code>, next to similar existing tests.</li>
+<li>For every new wire-format, ordering, lifetime, or memory-safety invariant, add a test, assertion, or other executable check.</li>
 <li>Never edit <code>src/vendor/libmizu/</code> by hand. Changes go upstream to <a href="https://github.com/shikokuchuo/libmizu" class="external-link">libmizu</a> and land here via <code>tools/vendor-libmizu.sh</code>.</li>
 <li>Edit <code>README.Rmd</code>, not <code>README.md</code>, and regenerate with <code>devtools::build_readme()</code>.</li>
 <li>Vignette sources are <code>dev/vignettes/_{name}.qmd</code>. Regenerate with <code>Rscript dev/vignettes/precompile.R</code>.</li>
