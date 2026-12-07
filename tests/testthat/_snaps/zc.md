@@ -86,6 +86,22 @@
       Error:
       ! mizu: invalid MIZL remote leaf — corrupt or newer region
 
+# remote-leaf extraction revalidates the MIZL header and entry
+
+    Code
+      invisible(fx[["yb"]][[1L]])
+    Condition
+      Error:
+      ! mizu: invalid MIZL remote leaf — corrupt or newer region
+
+---
+
+    Code
+      invisible(fx[["yb"]][[1L]])
+    Condition
+      Error:
+      ! mizu: invalid MIZL remote leaf — corrupt or newer region
+
 # remote-leaf identifier parse failures are corrupt-or-newer
 
     Code

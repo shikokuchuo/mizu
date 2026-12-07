@@ -1422,6 +1422,8 @@ test_that("pool stop rejects an armed map promise and cancels its watchdog", {
   expect_true(pump_until(function() settled(o)))
   expect_s3_class(o$error, "mizu_error_stopped")
   expect_true(m[["done"]])
+  expect_identical(m[["settled"]], TRUE)
+  expect_identical(mizu_cancel(m), FALSE)
   # the cancelled watchdog never fires: quiet a beat past its cadence
   t0 <- Sys.time()
   while (
