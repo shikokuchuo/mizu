@@ -79,8 +79,7 @@ arrow_open_rc mizu_arrow_try_open_r(SEXP xp, uint32_t caps, size_t *fsize);
 /* The by-value form of a pulled candidate: arrow_to_value on a non-struct
    stream; a struct the core cannot frame moves its held schema and batches
    into fresh nanoarrow extptrs and re-streams through
-   arrow_batches_to_value — R calls, fresh, UNPROTECTED. At most once per
-   pull, the core handle closed. */
+   arrow_batches_to_value — R calls, fresh, UNPROTECTED. */
 SEXP mizu_arrow_value(SEXP xp);
 /* One complete 'I' stream off an open struct candidate, as a fresh RAWSXP
    returned UNPROTECTED. The core handle and pulled batches are released. */

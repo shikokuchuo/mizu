@@ -130,6 +130,9 @@ typedef struct {
   ArrowArray *batches;        /* owned pulled batches */
   size_t nbatches;
   int nonstruct;              /* the schema probe declined a struct */
+#ifdef MIZU_DEBUG
+  int consumed;
+#endif
   const ArrowArray **bp;      /* the pointer array the core reads (at open) */
   mizu_slot_hdr hdr;
   unsigned char name[MIZU_NAME_MAX];
@@ -295,8 +298,14 @@ static SEXP arrow_materialize(SEXP x) {
 }
 
 SEXP mizu_arrow_value(SEXP xp) {
-  nano_gate();
   mizu_arrow_held *hd = (mizu_arrow_held *) R_ExternalPtrAddr(xp);
+  MIZU_R_ASSERT(hd != NULL);
+  MIZU_R_ASSERT(!hd->consumed);
+  MIZU_R_ASSERT(hd->a == NULL);
+#ifdef MIZU_DEBUG
+  hd->consumed = 1;
+#endif
+  nano_gate();
   if (hd->nonstruct)
     return arrow_call1(mizu_priv(MIZU_PRIV_FN_ARROW_TO_VALUE),
                        R_ExternalPtrProtected(xp));
@@ -550,6 +559,7 @@ static int arrow_str_enc_ok(const unsigned char *block, int64_t n,
 typedef struct {
   R_xlen_t i;              /* the column index in x */
   mizu_shm *region;        /* resolved at the acquire; NULL = declined */
+  struct ArrowArray *array;
   char name[MIZU_NAME_MAX];
   arrow_export_kind kind;  /* a failed acquire zeroes it, or turns a double
                               into the copy kind */
@@ -970,23 +980,31 @@ static int holder_own(mizu_arrow_holder *hd, void *p) {
 
 /* The sentinel-derived validity of a fixed-width column with no tail
    bitmap: an owned bitmap (0xFF-prefilled — the unused high bits read
-   valid) when any element is NA, NULL when none is. 0 on allocation
-   failure. */
+   valid) when any element is NA, NULL when none is. The prefill covers the
+   known-valid prefix, so the build resumes after the first NA at its bit
+   offset. 0 on allocation failure. */
 static int holder_sentinel_valid(mizu_arrow_holder *hd, int32_t tag,
                                  const void *data, int64_t length,
                                  const void **valid, int64_t *nulls) {
-  const size_t nbytes = ((size_t) length + 7) / 8;
-  uint8_t *bmp = (uint8_t *) malloc(nbytes != 0 ? nbytes : 1);
-  if (bmp == NULL) return 0;
-  memset(bmp, 0xFF, nbytes);
-  const int64_t nn =
-    (int64_t) mizu_na_build(tag, bmp, data, (uint64_t) length, 0);
-  *nulls = nn;
-  if (nn == 0) {
-    free(bmp);
+  const uint64_t n = (uint64_t) length;
+  uint64_t first = 0;
+  while (first < n && !mizu_ext_na_at(tag, data, first)) first++;
+  if (first == n) {
     *valid = NULL;
+    *nulls = 0;
     return 1;
   }
+  const size_t nbytes = ((size_t) length + 7) / 8;
+  uint8_t *bmp = (uint8_t *) malloc(nbytes);
+  if (bmp == NULL) return 0;
+  memset(bmp, 0xFF, nbytes);
+  bmp[first >> 3] &= (uint8_t) ~(1u << (first & 7));
+  const size_t elt = mizu_type_elt_size(tag);
+  const void *suffix =
+    (const unsigned char *) data + (first + 1) * elt;
+  *nulls = 1 + (int64_t) mizu_na_build(
+    tag, bmp, suffix, n - first - 1, first + 1
+  );
   *valid = bmp;
   return holder_own(hd, bmp);
 }
@@ -1021,6 +1039,151 @@ static void mizu_arrow_array_release(struct ArrowArray *a) {
   mizu_arrow_holder_free(hd);
 }
 
+typedef enum arrow_export_status {
+  ARROW_EXPORT_OK = 0,
+  ARROW_EXPORT_CORRUPT,
+  ARROW_EXPORT_NOMEM
+} arrow_export_status;
+
+static arrow_export_status arrow_export_fill(mizu_arrow_holder *hd,
+                                             arrow_col_plan *plans, int nb,
+                                             int *kinds, int need_regions) {
+  if (need_regions) {
+    hd->regions = (mizu_shm **) calloc((size_t) nb, sizeof(mizu_shm *));
+    hd->nocount = (uint8_t *) calloc((size_t) nb, 1);
+  }
+  hd->bufs = (const void **) calloc((size_t) nb * 3, sizeof(void *));
+  if (hd->bufs == NULL ||
+      (need_regions && (hd->regions == NULL || hd->nocount == NULL)))
+    return ARROW_EXPORT_NOMEM;
+
+  int eligible = 0;
+  size_t live = 0;
+  for (int j = 0; j < nb; j++) {
+    if (plans[j].kind == ARROW_COPY || plans[j].kind == ARROW_COPY_REAL)
+      continue;
+    mizu_shm *reg = holder_acquire(hd, plans[j].name, plans[j].nocount);
+    if (reg != NULL) {
+      plans[j].region = reg;
+      if (plans[j].ref_leaf >= 0) eligible = 1;
+      continue;
+    }
+    for (int k = j; k < nb; k++)
+      if (plans[k].kind != ARROW_COPY && plans[k].kind != ARROW_COPY_REAL &&
+          strcmp(plans[k].name, plans[j].name) == 0) {
+        plans[k].kind =
+          plans[k].kind == ARROW_BORROW_REAL && plans[k].src != NULL
+            ? ARROW_COPY_REAL
+            : 0;
+        plans[k].ref_leaf = -1;
+        kinds[plans[k].i] = plans[k].kind;
+      }
+  }
+
+  for (int j = 0; j < nb; j++) {
+    arrow_col_plan *pl = &plans[j];
+    if (pl->kind == ARROW_COPY) continue;
+    live++;
+    if (pl->array == NULL) return ARROW_EXPORT_CORRUPT;
+    if (pl->kind == ARROW_COPY_REAL) {
+      const size_t nbytes = (size_t) pl->length * sizeof(double);
+      void *vals = malloc(nbytes != 0 ? nbytes : 1);
+      if (vals == NULL || !holder_own(hd, vals)) return ARROW_EXPORT_NOMEM;
+      if (nbytes != 0) memcpy(vals, pl->src, nbytes);
+      pl->src = vals;
+      if (!holder_sentinel_valid(hd, MIZU_TYPE_REAL, vals, pl->length,
+                                 &pl->valid, &pl->nulls))
+        return ARROW_EXPORT_NOMEM;
+      continue;
+    }
+    const unsigned char *base =
+      (const unsigned char *) mizu_shm_addr(pl->region);
+    if (pl->kind == ARROW_BORROW_STR) {
+      const unsigned char *block = base + pl->data_off;
+      const mizu_mizs_geom g = mizu_mizs_geometry(pl->length);
+      const uint8_t *validity = block + g.validity;
+      int64_t ones = 0;
+      const int64_t nfull = pl->length / 8;
+      for (int64_t k = 0; k < nfull; k++)
+        ones += __builtin_popcount(validity[k]);
+      if ((pl->length & 7) != 0)
+        ones += __builtin_popcount(
+          validity[nfull] & (0xFFu >> (8 - (pl->length & 7)))
+        );
+      const int64_t nn = pl->length - ones;
+      pl->valid = nn != 0 ? (const void *) validity : NULL;
+      pl->nulls = nn;
+      continue;
+    }
+    if (pl->voff != 0) {
+      pl->valid = base + pl->voff;
+      pl->nulls = pl->vcount;
+    } else if (pl->kind == ARROW_BORROW_RAW) {
+      pl->valid = NULL;
+      pl->nulls = 0;
+    } else if (pl->clean != NULL && *pl->clean) {
+      pl->valid = NULL;
+      pl->nulls = 0;
+    } else if (pl->vcount == 0) {
+      if (!holder_sentinel_valid(hd, arrow_kind_tag(pl->kind),
+                                 base + pl->data_off, pl->length,
+                                 &pl->valid, &pl->nulls))
+        return ARROW_EXPORT_NOMEM;
+      if (pl->clean != NULL && pl->nulls == 0) *pl->clean = 1;
+    } else {
+      pl->valid = NULL;
+      pl->nulls = 0;
+    }
+  }
+
+  /* No array can escape before the fill completes and this call returns. */
+  atomic_store_explicit(&hd->refs, live, memory_order_relaxed);
+  for (int j = 0; j < nb; j++) {
+    arrow_col_plan *pl = &plans[j];
+    if (pl->kind == ARROW_COPY) continue;
+    struct ArrowArray *a = pl->array;
+    const void **bufs = hd->bufs + 3 * j;
+    a->length = pl->length;
+    a->null_count = pl->nulls;
+    a->offset = 0;
+    a->n_buffers = pl->kind == ARROW_BORROW_STR ? 3 : 2;
+    a->n_children = 0;
+    bufs[0] = pl->valid;
+    if (pl->kind == ARROW_COPY_REAL) {
+      bufs[1] = pl->src;
+    } else {
+      const unsigned char *base =
+        (const unsigned char *) mizu_shm_addr(pl->region);
+      if (pl->kind == ARROW_BORROW_STR) {
+        const mizu_mizs_geom g = mizu_mizs_geometry(pl->length);
+        const unsigned char *block = base + pl->data_off;
+        bufs[1] = block + g.offsets;
+        bufs[2] = block + g.data;
+      } else {
+        bufs[1] = base + pl->data_off;
+      }
+    }
+    a->buffers = bufs;
+    a->children = NULL;
+    a->dictionary = NULL;
+    a->private_data = hd;
+    a->release = mizu_arrow_array_release;
+  }
+  if (eligible &&
+      (hd->prov = (arrow_prov_col *)
+         calloc((size_t) nb, sizeof(arrow_prov_col))) != NULL) {
+    for (int j = 0; j < nb; j++) {
+      hd->prov[j].kind = plans[j].kind;
+      hd->prov[j].ref_leaf =
+        plans[j].kind != ARROW_COPY ? plans[j].ref_leaf : -1;
+      hd->prov[j].length = plans[j].length;
+      hd->prov[j].region = plans[j].region;
+    }
+    arrow_prov_register(hd);
+  }
+  return ARROW_EXPORT_OK;
+}
+
 /* Every region-backed column locates uniformly through its own view
    identifier — a local frame leaf and a remote leaf alike ({validity,
    data} for fixed width: the tail bitmap when the region carries one,
@@ -1039,6 +1202,7 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
   arrow_col_plan *plans =
     (arrow_col_plan *) R_alloc(n != 0 ? n : 1, sizeof(arrow_col_plan));
   int nb = 0;
+  int need_regions = 0;
 
   /* Phase 1 — the decision (the only phase that allocates SEXPs or asks
      a column for its data pointer — an ALTREP may allocate or raise
@@ -1111,6 +1275,9 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
     pl->i = i;
     pl->region = NULL;
     pl->kind = kind;
+    pl->array =
+      (struct ArrowArray *) R_ExternalPtrAddr(VECTOR_ELT(arrays, i));
+    if (kind != ARROW_COPY_REAL) need_regions = 1;
     INTEGER(kinds)[i] = kind;
     nb++;
   }
@@ -1119,172 +1286,18 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
     return kinds;
   }
 
-  /* Phase 2 — the acquire (no R API from here to the return, the error
-     exits aside): one counted loan per distinct region (none for a map
-     region); a failed open declines only that region's plans (the views
-     still read off their own mappings) — a double to the copy kind, the
-     rest to nanoarrow. */
   mizu_arrow_holder *hd = (mizu_arrow_holder *) calloc(1, sizeof *hd);
-  if (hd == NULL)
-    Rf_error("mizu: allocation failure");
-  hd->regions = (mizu_shm **) calloc((size_t) nb, sizeof(mizu_shm *));
-  hd->nocount = (uint8_t *) calloc((size_t) nb, 1);
-  hd->bufs = (const void **) calloc((size_t) nb * 3, sizeof(void *));
-  if (hd->regions == NULL || hd->nocount == NULL || hd->bufs == NULL) {
-    free(hd->regions);
-    free(hd->nocount);
-    free(hd->bufs);
-    free(hd);
-    Rf_error("mizu: allocation failure");
-  }
+  if (hd == NULL) Rf_error("mizu: allocation failure");
   atomic_init(&hd->refs, 0);
   hd->pid = mizu_self_pid();
   hd->ncols = nb;
-  int eligible = 0;
-  for (int j = 0; j < nb; j++) {
-    if (plans[j].kind == ARROW_COPY || plans[j].kind == ARROW_COPY_REAL)
-      continue;
-    mizu_shm *reg = holder_acquire(hd, plans[j].name, plans[j].nocount);
-    if (reg != NULL) {
-      plans[j].region = reg;
-      if (plans[j].ref_leaf >= 0) eligible = 1;
-      continue;
-    }
-    for (int k = j; k < nb; k++)
-      if (plans[k].kind != ARROW_COPY && plans[k].kind != ARROW_COPY_REAL &&
-          strcmp(plans[k].name, plans[j].name) == 0) {
-        plans[k].kind =
-          plans[k].kind == ARROW_BORROW_REAL && plans[k].src != NULL
-            ? ARROW_COPY_REAL
-            : 0;
-        plans[k].ref_leaf = -1;
-        INTEGER(kinds)[plans[k].i] = plans[k].kind;
-      }
+  const arrow_export_status st =
+    arrow_export_fill(hd, plans, nb, INTEGER(kinds), need_regions);
+  if (st != ARROW_EXPORT_OK) {
+    mizu_arrow_holder_free(hd);
+    Rf_error(st == ARROW_EXPORT_CORRUPT ? "mizu: corrupt arrow export call"
+                                       : "mizu: allocation failure");
   }
-
-  /* Phase 3a — the pre-fill (the sole fallible step): resolve every live
-     plan's validity pointer and null count off its region mapping,
-     building the sentinel-derived owned bitmaps and the copy kind's
-     values, so the fill below cannot fail. */
-  for (int j = 0; j < nb; j++) {
-    arrow_col_plan *pl = &plans[j];
-    if (pl->kind == ARROW_COPY) continue;
-    if (R_ExternalPtrAddr(VECTOR_ELT(arrays, pl->i)) == NULL) {
-      mizu_arrow_holder_free(hd);
-      Rf_error("mizu: corrupt arrow export call");
-    }
-    if (pl->kind == ARROW_COPY_REAL) {
-      const size_t nbytes = (size_t) pl->length * sizeof(double);
-      void *vals = malloc(nbytes != 0 ? nbytes : 1);
-      if (vals == NULL || !holder_own(hd, vals)) {
-        mizu_arrow_holder_free(hd);
-        Rf_error("mizu: allocation failure");
-      }
-      if (nbytes != 0) memcpy(vals, pl->src, nbytes);
-      pl->src = vals;
-      if (!holder_sentinel_valid(hd, MIZU_TYPE_REAL, vals, pl->length,
-                                 &pl->valid, &pl->nulls)) {
-        mizu_arrow_holder_free(hd);
-        Rf_error("mizu: allocation failure");
-      }
-      continue;
-    }
-    const unsigned char *base =
-      (const unsigned char *) mizu_shm_addr(pl->region);
-    if (pl->kind == ARROW_BORROW_STR) {
-      const unsigned char *block = base + pl->data_off;
-      const mizu_mizs_geom g = mizu_mizs_geometry(pl->length);
-      const uint8_t *validity = block + g.validity;
-      /* the null count is a popcount over the validity bytes, the tail
-         byte masked so the unused-high-bits convention never enters */
-      int64_t ones = 0;
-      const int64_t nfull = pl->length / 8;
-      for (int64_t k = 0; k < nfull; k++)
-        ones += __builtin_popcount(validity[k]);
-      if ((pl->length & 7) != 0)
-        ones += __builtin_popcount(
-          validity[nfull] & (0xFFu >> (8 - (pl->length & 7)))
-        );
-      const int64_t nn = pl->length - ones;
-      pl->valid = nn != 0 ? (const void *) validity : NULL;
-      pl->nulls = nn;
-      continue;
-    }
-    if (pl->voff != 0) {                /* the tail bitmap, verbatim */
-      pl->valid = base + pl->voff;
-      pl->nulls = pl->vcount;
-    } else if (pl->kind == ARROW_BORROW_RAW) {   /* raw has no sentinel */
-      pl->valid = NULL;
-      pl->nulls = 0;
-    } else if (pl->clean != NULL && *pl->clean) {
-      pl->valid = NULL;                 /* a map area scanned clean before */
-      pl->nulls = 0;
-    } else if (pl->vcount == 0) {       /* absent: sentinel-derived */
-      if (!holder_sentinel_valid(hd, arrow_kind_tag(pl->kind),
-                                 base + pl->data_off, pl->length,
-                                 &pl->valid, &pl->nulls)) {
-        mizu_arrow_holder_free(hd);
-        Rf_error("mizu: allocation failure");
-      }
-      if (pl->clean != NULL && pl->nulls == 0) *pl->clean = 1;
-    } else {                            /* {0,-1}: known-NA-free */
-      pl->valid = NULL;
-      pl->nulls = 0;
-    }
-  }
-
-  /* Phase 3b — the infallible fill: the ArrowArray fields, 3 buffers for
-     strings, 2 otherwise. */
-  for (int j = 0; j < nb; j++) {
-    arrow_col_plan *pl = &plans[j];
-    if (pl->kind == ARROW_COPY) continue;
-    struct ArrowArray *a =
-      (struct ArrowArray *) R_ExternalPtrAddr(VECTOR_ELT(arrays, pl->i));
-    const void **bufs = hd->bufs + 3 * j;
-    a->length = pl->length;
-    a->null_count = pl->nulls;
-    a->offset = 0;
-    a->n_buffers = pl->kind == ARROW_BORROW_STR ? 3 : 2;
-    a->n_children = 0;
-    bufs[0] = pl->valid;
-    if (pl->kind == ARROW_COPY_REAL) {
-      bufs[1] = pl->src;
-    } else {
-      const unsigned char *base =
-        (const unsigned char *) mizu_shm_addr(pl->region);
-      if (pl->kind == ARROW_BORROW_STR) {
-        const mizu_mizs_geom g = mizu_mizs_geometry(pl->length);
-        const unsigned char *block = base + pl->data_off;
-        bufs[1] = block + g.offsets;
-        bufs[2] = block + g.data;
-      } else {
-        bufs[1] = base + pl->data_off;
-      }
-    }
-    a->buffers = bufs;
-    a->children = NULL;
-    a->dictionary = NULL;
-    a->private_data = hd;
-    a->release = mizu_arrow_array_release;
-    atomic_fetch_add_explicit(&hd->refs, 1, memory_order_relaxed);
-  }
-  /* the provenance record, beside the pointers just filled: best-effort
-     (an allocation failure or a full registry only loses the match), and
-     registered before any array can leave this call */
-  if (eligible &&
-      (hd->prov = (arrow_prov_col *)
-         calloc((size_t) nb, sizeof(arrow_prov_col))) != NULL) {
-    for (int j = 0; j < nb; j++) {
-      hd->prov[j].kind = plans[j].kind;
-      hd->prov[j].ref_leaf =
-        plans[j].kind != ARROW_COPY ? plans[j].ref_leaf : -1;
-      hd->prov[j].length = plans[j].length;
-      hd->prov[j].region = plans[j].region;
-    }
-    arrow_prov_register(hd);
-  }
-  /* every plan declined: no array references the holder, so no release
-     callback ever frees it — free it here */
   if (atomic_load_explicit(&hd->refs, memory_order_acquire) == 0)
     mizu_arrow_holder_free(hd);
   UNPROTECT(1);

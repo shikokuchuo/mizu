@@ -99,12 +99,15 @@ SEXP mizu_region_open(SEXP name, SEXP rw) {
     Rf_error("mizu: expected a region name");
   const char *nm = CHAR(STRING_ELT(name, 0));
 
+  const int writable = Rf_asLogical(rw) == TRUE;
   mizu_shm *shm;
-  mizu_status st = Rf_asLogical(rw) == TRUE ?
+  mizu_status st = writable ?
     mizu_shm_open_rw(&shm, nm, 1) : mizu_shm_open(&shm, nm);
   if (st != MIZU_OK)
     mizu_stop_shm(NA_REAL, "mizu: cannot open region '%s'", nm);
-  return mizu_shm_wrap_consumer(shm);
+  SEXP out = mizu_shm_wrap_consumer(shm);
+  if (writable) R_SetExternalPtrProtected(out, mizu_shm_tag);
+  return out;
 }
 
 SEXP mizu_region_name(SEXP xp) {
@@ -116,8 +119,7 @@ SEXP mizu_region_size(SEXP xp) {
   return Rf_ScalarReal((double) mizu_region(xp)->size);
 }
 
-/* Raw byte access for tests (e.g. corrupting a preamble). Writing through a
-   read-only consumer mapping faults — poke only host / rw handles. */
+/* Raw byte access for tests (e.g. corrupting a preamble). */
 SEXP mizu_peek(SEXP xp, SEXP offset, SEXP n) {
   mizu_shm *shm = mizu_region(xp);
   double off = Rf_asReal(offset), len = Rf_asReal(n);
@@ -130,6 +132,8 @@ SEXP mizu_peek(SEXP xp, SEXP offset, SEXP n) {
 
 SEXP mizu_poke(SEXP xp, SEXP offset, SEXP bytes) {
   mizu_shm *shm = mizu_region(xp);
+  if (R_ExternalPtrProtected(xp) == R_NilValue)
+    Rf_error("mizu: cannot poke a read-only region");
   if (TYPEOF(bytes) != RAWSXP) Rf_error("mizu: expected a raw vector");
   double off = Rf_asReal(offset);
   size_t len = (size_t) XLENGTH(bytes);

@@ -297,6 +297,37 @@ test_that("the map batch entry zeroes the element-index cell", {
     "invalid map batch range"
   )
   expect_identical(eic, 0)
+
+  st <- .Call(
+    mizu:::mizu_map_stage,
+    list(identity, list()),
+    NULL,
+    NULL,
+    4,
+    NULL,
+    1
+  )
+  h <- st[[2L]]
+  .Call(mizu:::mizu_map_close, h)
+  eic <- c(7)
+  expect_error(
+    .Call(
+      mizu:::mizu_map_batch,
+      h,
+      identity,
+      NULL,
+      1:4,
+      0,
+      1,
+      1,
+      0,
+      NULL,
+      eic,
+      new.env()
+    ),
+    "map handle is closed"
+  )
+  expect_identical(eic, 0)
 })
 
 test_that("the map batch entry validates its arguments", {
