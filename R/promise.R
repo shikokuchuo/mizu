@@ -533,6 +533,7 @@ notify_pool_flush_stopped <- function(pool) {
     cancel_timer(w)
     if (identical(w[["kind"]], "map")) {
       w[["map"]][["done"]] <- TRUE
+      w[["map"]][["settled"]] <- TRUE
     }
     w[["reject"]](cond)
   }

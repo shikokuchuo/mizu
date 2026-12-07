@@ -1045,9 +1045,7 @@ SEXP mizu_view_str_wrap(const unsigned char *region_base, R_xlen_t n,
 // Element extraction helper (shared by list Elt and open_path) ----------------
 
 static SEXP mizu_view_unwrap_remote(unsigned char *base, int64_t region_size,
-                                    int32_t index, int s4,
-                                    int64_t data_offset, int64_t data_size,
-                                    int64_t length, int32_t attrs_size);
+                                    int32_t index);
 
 static SEXP mizu_view_unwrap_element(unsigned char *base, int64_t region_size,
                                 int32_t index, SEXP keeper) {
@@ -1085,9 +1083,7 @@ static SEXP mizu_view_unwrap_element(unsigned char *base, int64_t region_size,
     ));
     ((mizu_view_str *) R_ExternalPtrAddr(R_altrep_data1(result)))->index = index;
   } else if (sexptype == MIZU_VIEW_TAG_REF) {
-    result = PROTECT(mizu_view_unwrap_remote(
-      base, region_size, index, s4, data_offset, data_size, length, attrs_size
-    ));
+    result = PROTECT(mizu_view_unwrap_remote(base, region_size, index));
   } else if (sexptype != 0) {
     /* The claimed element data must fit within the directory entry's data
        region (minus trailing attributes) */
@@ -3070,45 +3066,17 @@ static int mizu_view_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
    Every decline is the corrupt-or-newer shape — behind the capability
    gate, meeting one unadvertised is exactly that. */
 static SEXP mizu_view_unwrap_remote(unsigned char *base, int64_t region_size,
-                                    int32_t index, int s4,
-                                    int64_t data_offset, int64_t data_size,
-                                    int64_t length, int32_t attrs_size) {
+                                    int32_t index) {
 
-  /* The core's tag-33 entry branch (mizu_ext_mizl_ent), restated: the S4
-     bit clear, the identifier span 1-255 bytes, the length non-negative. */
-  if (s4 || length < 0 || data_size < 1 ||
-      data_size > MIZU_VIEW_REF_SPAN_MAX)
+  mizu_mizl_entry entry;
+  if (mizu_mizl_elem(base, (size_t) region_size, index, &entry) != 0 ||
+      entry.sexptype != MIZU_VIEW_TAG_REF)
     Rf_error("mizu: invalid MIZL remote leaf — corrupt or newer region");
-
-  /* The entry's own NA claim: the header pair, or its validity-table row.
-     A bitmap offset is region-local and cannot describe a remote column —
-     the row is the {0,0} / {0,-1} claim alone. */
-  int64_t voff, vcount;
-  memcpy(&voff, base + MIZU_HDR_VALID_OFF, 8);
-  memcpy(&vcount, base + MIZU_HDR_VALID_COUNT, 8);
-  int64_t claim = MIZU_VALID_ABSENT;
-  if (voff == MIZU_VALID_ABSENT) {
-    if (vcount != MIZU_VALID_ABSENT && vcount != MIZU_VALID_NA_FREE)
-      Rf_error("mizu: invalid MIZL remote leaf — corrupt or newer region");
-    claim = vcount;
-  } else {
-    int32_t n;
-    memcpy(&n, base + MIZU_MIZL_COUNT_OFF, 4);
-    if ((voff & 63) != 0 ||
-        mizu_view_oob(voff, 16 * (int64_t) n, region_size))
-      Rf_error("mizu: invalid MIZL remote leaf — corrupt or newer region");
-    int64_t loff, lcount;
-    memcpy(&loff, base + voff + 16 * (size_t) index, 8);
-    memcpy(&lcount, base + voff + 16 * (size_t) index + 8, 8);
-    if (loff != MIZU_VALID_ABSENT ||
-        (lcount != MIZU_VALID_ABSENT && lcount != MIZU_VALID_NA_FREE))
-      Rf_error("mizu: invalid MIZL remote leaf — corrupt or newer region");
-    claim = lcount;
-  }
+  int64_t claim = entry.valid[1];
 
   char id[MIZU_VIEW_REF_SPAN_MAX + 1];
-  memcpy(id, base + data_offset, (size_t) data_size);
-  id[data_size] = '\0';
+  memcpy(id, base + entry.data_offset, (size_t) entry.data_size);
+  id[entry.data_size] = '\0';
 
   char shm_name[MIZU_NAME_MAX];
   int32_t path[MIZU_VIEW_MAX_PATH];
@@ -3137,7 +3105,7 @@ static SEXP mizu_view_unwrap_remote(unsigned char *base, int64_t region_size,
     mizu_view_path_descriptor((unsigned char *) shm->addr, (int64_t) shm->size,
                               path, path_len, &rlength, &rattrs, &rna_free);
 
-  if (rlength != length || rattrs != (int64_t) attrs_size ||
+  if (rlength != entry.length || rattrs != (int64_t) entry.attrs_size ||
       (claim == -1 && !rna_free))
     Rf_error("mizu: invalid MIZL remote leaf — claims do not match the referenced region");
 

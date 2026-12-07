@@ -1538,6 +1538,32 @@ test_that("remote-leaf header NA-claim rejections are corrupt-or-newer", {
   channel_end(fx[["p"]])
 })
 
+test_that("remote-leaf extraction revalidates the MIZL header and entry", {
+  x <- runif(50000)
+
+  fx <- remote_leaf_pair(x)
+  poke_remote(fx, len = length(x))
+  .Call(
+    mizu:::mizu_poke,
+    fx[["rw"]],
+    32,
+    writeBin(2L, raw(), size = 4L, endian = "little")
+  )
+  expect_snapshot(invisible(fx[["yb"]][[1L]]), error = TRUE)
+  channel_end(fx[["p"]])
+
+  fx <- remote_leaf_pair(x)
+  poke_remote(fx, len = 0L)
+  .Call(
+    mizu:::mizu_poke,
+    fx[["rw"]],
+    88,
+    writeBin(c(-1L, -1L), raw(), size = 4L, endian = "little")
+  )
+  expect_snapshot(invisible(fx[["yb"]][[1L]]), error = TRUE)
+  channel_end(fx[["p"]])
+})
+
 test_that("remote-leaf identifier parse failures are corrupt-or-newer", {
   x <- runif(50000)
   aname <- function(fx) .Call(mizu:::mizu_zc_view_name, fx[["ya"]])
