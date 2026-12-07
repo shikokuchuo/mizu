@@ -149,9 +149,9 @@ ref):
   carries — nothing references either’s symbols), zero substitutions
   (`tools/vendor-libmizu.sh`; the namespaces coincide by design). The
   package’s own TUs compile against `mizu_ext.h` — never `internal.h`,
-  which only the vendored core TUs and the view layer include (the view
-  layer manages embedder-owned regions through the heap-form region
-  API).
+  which only the vendored core TUs, `view.c`, and `init.c`’s explicitly
+  opted-in private-constants table include (`view.c` manages
+  embedder-owned regions through the heap-form region API).
 
 The flow reverses for the view layer: `src/view.h`, `src/view.c`,
 `src/serialize.c` (the ALTREP consumer classes, the MIZH/MIZS/MIZL
