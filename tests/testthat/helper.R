@@ -74,6 +74,12 @@ zc_floor <- function() test_constants[["MIZU_ZC_FLOOR"]]
 
 zc_floor_raw <- function() test_constants[["MIZU_ZC_FLOOR_RAW"]]
 
+churn_hold_n <- function(x) {
+  # Churn latches on a free-list miss past the budget, not on the budget
+  # crossing itself; retain the seven-allocation drain margin.
+  test_constants[["MIZU_ZC_LENT_BUDGET"]] %/% (8L * length(x)) + 7L
+}
+
 gc_bytes <- function() test_constants[["MIZU_R_GC_BYTES"]]
 
 livedir_too_long <- function() {

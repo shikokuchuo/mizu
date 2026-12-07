@@ -956,7 +956,7 @@ test_that("zc churn falls back past the lent budget and clears once lent regions
   skip_if_no_churn()
   p <- pool_pair()
   x <- runif(1e6)
-  hold_n <- test_constants[["MIZU_ZC_LENT_BUDGET"]] %/% (8L * length(x)) + 1L
+  hold_n <- churn_hold_n(x)
   # x + 0 stages a fresh worker-side region per result (an identity result
   # REFs the argument's region and never exercises the worker's own
   # ledger); the held collects pin them: past the budget the worker
@@ -1206,7 +1206,7 @@ test_that("channel zc churn falls back to the copy tiers past the lent budget an
   skip_if_no_churn()
   p <- channel_pair(arena_size = 0)
   x <- runif(1e6)
-  hold_n <- test_constants[["MIZU_ZC_LENT_BUDGET"]] %/% (8L * length(x)) + 1L
+  hold_n <- churn_hold_n(x)
   held <- vector("list", hold_n)
   for (i in seq_along(held)) {
     mizu_send(p[["host"]], x)
