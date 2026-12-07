@@ -1051,6 +1051,13 @@ static SEXP mizu_view_unwrap_element(unsigned char *base, int64_t region_size,
                                 int32_t index, SEXP keeper) {
 
   unsigned char *dir = base + MIZU_MIZL_ENTRY_OFF(index);
+  int32_t tag;
+  memcpy(&tag, dir + MIZU_MIZL_SEXPTYPE_OFF, sizeof(tag));
+  if ((tag & ~MIZU_VIEW_ELEM_S4) == MIZU_VIEW_TAG_REF)
+    return mizu_view_unwrap_remote(base, region_size, index);
+  /* The remote branch below still covers a peer changing the tag between
+     this dispatch and the full entry read. */
+
   mizu_view_elem entry;
   memcpy(&entry, dir, sizeof(mizu_view_elem));
   int64_t data_offset = entry.data_offset, data_size = entry.data_size;

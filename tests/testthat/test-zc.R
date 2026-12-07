@@ -1553,12 +1553,12 @@ test_that("remote-leaf extraction revalidates the MIZL header and entry", {
   channel_end(fx[["p"]])
 
   fx <- remote_leaf_pair(x)
-  poke_remote(fx, len = 0L)
+  poke_remote(fx, len = length(x))
   .Call(
     mizu:::mizu_poke,
     fx[["rw"]],
-    88,
-    writeBin(c(-1L, -1L), raw(), size = 4L, endian = "little")
+    4,
+    writeBin(0L, raw(), size = 4L, endian = "little")
   )
   expect_snapshot(invisible(fx[["yb"]][[1L]]), error = TRUE)
   channel_end(fx[["p"]])
