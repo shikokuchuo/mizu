@@ -3092,7 +3092,7 @@ test_that("a foreign real sequence leaf writes off the region accessors", {
   expect_identical(v[[2]], x[[2]])
 })
 
-test_that("a remote leaf records its claim in the frame's validity table", {
+test_that("remote leaves record their own claims in the frame's validity table", {
   p <- foreign_pair(caps = 0L)
   on.exit(channel_end(p))
   mizu_send(p$host, runif(40000)) # a flat MIZH region: the claim is unknown
@@ -3101,20 +3101,39 @@ test_that("a remote leaf records its claim in the frame's validity table", {
   p2 <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL", "MIZL_REF"))
   on.exit(channel_end(p2), add = TRUE)
   n <- 40000L
+  mizu_send(p2$host, data.frame(w = seq_len(n) + 0))
+  known <- mizu_recv(p2$peer, 5)
+  w <- known[["w"]]
+  expect_true(is_view(w))
   df <- data.frame(
     a = seq_len(n) + 0,
     s = rep(c("alpha", "beta"), length.out = n),
     r = as.raw(seq_len(n) %% 256L)
   )
+  df$a[1L] <- NA_real_
   df$v <- v
+  df$w <- w
   mizu_send(p2$host, df)
   out <- mizu_recv(p2$peer, 5)
   expect_true(is_view(out[["v"]]))
+  expect_true(is_view(out[["w"]]))
   expect_identical(
     .Call(mizu:::mizu_zc_view_name, out[["v"]]),
     .Call(mizu:::mizu_zc_view_name, v)
   )
+  expect_identical(
+    .Call(mizu:::mizu_zc_view_name, out[["w"]]),
+    .Call(mizu:::mizu_zc_view_name, w)
+  )
+  peek <- view_peek(out)
+  tab <- i64v(peek(40L, 8L))
+  expect_identical(peek(tab + 3L * 16L, 16L), raw(16L))
+  expect_identical(
+    peek(tab + 4L * 16L, 16L),
+    c(raw(8L), as.raw(rep(0xff, 8L)))
+  )
   expect_identical(out[["v"]][], v[])
+  expect_identical(out[["w"]][], w[])
   expect_identical(out[["a"]], df[["a"]])
   expect_identical(out[["s"]], df[["s"]])
   expect_identical(out[["r"]], df[["r"]])

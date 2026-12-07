@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="c5d8a1ef3f860262d22d0b192e3192678b2b7438"  # libmizu: Add validity pair classifier (#30)
+PIN="3a4ce542c28af3da2a11b200bae95cb5e80339c0"  # libmizu: Tighten MIZL validity tag validation (#31)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
