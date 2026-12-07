@@ -33,6 +33,8 @@ test_that("read-only and writable attaches map the same pages", {
   expect_identical(.Call(mizu:::mizu_peek, ro, 1000, 8), as.raw(1:8))
   .Call(mizu:::mizu_poke, rw, 2000, as.raw(0xff))
   expect_identical(.Call(mizu:::mizu_peek, xp, 2000, 1), as.raw(0xff))
+  expect_error(.Call(mizu:::mizu_poke, ro, 0, as.raw(1)), "read-only")
+  expect_identical(.Call(mizu:::mizu_peek, xp, 0, 1), as.raw(0))
 })
 
 test_that("peek and poke are bounds-checked", {

@@ -2686,3 +2686,35 @@ Status: full release suite 6917 pass / 0 fail / 0 warn, with 46 expected skips;
 debug/hook suite 7290 pass / 0 fail / 0 warn, with 7 expected skips. Allocation
 controls, clean release objects, and upstream unit, integration, amalgamation,
 ABI and vendor tooling checks green.
+
+## 2026-12-07 — Phase 6 Arrow holder cleanup (7a042e1 + working tree)
+
+A/B isolation, log only: `7a042e1` against the final Phase 6 working tree. R
+4.6.2, Apple clang 21 with the usual `-flto`, M4 Pro; freshly installed
+identical release arms with no debug or test hooks. Thirty alternating AB/BA
+pairs per row, three driver warmups per arm. Each process performs three warmup
+exports, then times 1000 `mizu_as_arrow()` exports. No best-known update.
+
+The copy row exports a plain 50000-row double data frame. The local row exports
+an echoed three-column Arrow frame over shared-memory views. The remote row
+exports a peer-built three-column frame whose unchanged columns reference the
+source region and whose computed column occupies the new frame region. The
+local and remote input assertions confirm real zero-copy views.
+
+All values are microseconds per export; spreads are IQR followed by MAD.
+
+| row | baseline median (IQR; MAD) | candidate median (IQR; MAD) | paired difference median (IQR; MAD) | paired ratio median (IQR; MAD) | slower pairs |
+|---|---:|---:|---:|---:|---:|
+| `copy` | 117.0 (5.00; 3.00) | 115.5 (4.00; 1.50) | -0.5 (5.50; 2.50) | 0.995690 (0.0462369; 0.0218556) | 11/30 |
+| `local` | 108.0 (2.00; 1.00) | 108.0 (6.75; 2.00) | +1.0 (5.75; 3.00) | 1.00879 (0.0536591; 0.0273074) | 16/30 |
+| `remote` | 82.0 (2.00; 1.00) | 83.0 (2.75; 1.00) | +1.0 (2.00; 1.00) | 1.01171 (0.0243902; 0.0126843) | 16/30 |
+
+No repeatable slowdown remains. Local and remote each have 16/30 slower pairs
+and a +1 us median paired difference inside its IQR; the copy direction favors
+the candidate. No correctness or safety cost needs an explicit performance
+exception.
+
+Status: 6920 release and 7293 debug/hook passes with zero failures or warnings
+(46 and seven expected skips); 6964 ASan/UBSan debug/hook passes with 73
+expected skips. Allocation controls, clean release objects, cross-language
+legs, R CMD check and the zero-finding rchk gate are green.

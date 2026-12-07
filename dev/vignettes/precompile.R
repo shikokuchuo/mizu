@@ -1,6 +1,11 @@
 # Vignettes are pre-compiled: they spawn child processes and run benchmarks.
-# Run from the package root, with the package installed:
 #   Rscript dev/vignettes/precompile.R [name ...]   # no args renders all
+
+stopifnot(file.exists("DESCRIPTION"))
+stopifnot(
+  packageVersion("mizu") ==
+    package_version(read.dcf("DESCRIPTION", fields = "Version")[1L])
+)
 
 # Renders a dev/vignettes/_{name}.qmd to static markdown and reassembles it as
 # vignettes/{name}.qmd: the source YAML front matter, then the rendered body

@@ -2100,11 +2100,13 @@ test_that("a cleared array extptr fails the export pre-fill", {
   on.exit(channel_end(p))
   mizu_send(p$host, runif(40000))
   v <- mizu_recv(p$peer, 5)
+  base <- rc_of(v)[1L]
   dud <- unserialize(serialize(nanoarrow::nanoarrow_allocate_array(), NULL))
   expect_error(
     .Call(mizu:::mizu_arrow_export, data.frame(x = v), list(dud), FALSE),
     "corrupt arrow export call"
   )
+  expect_identical(rc_of(v)[1L], base)
 })
 
 test_that("the export borrows fixed-width views across the NA forms", {

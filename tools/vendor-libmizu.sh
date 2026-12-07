@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="e4fccef6c175878d70b5157c05aa6606c772c247"  # libmizu: Add live-worker count to pool map caps (#28)
+PIN="ae37d0e0e4c259b7757f29c5dce9b69157b7631e"  # libmizu: Close out invariant work (#29)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

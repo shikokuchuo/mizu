@@ -69,6 +69,10 @@ static int map_is_int64_classed(SEXP x) {
     STRING_ELT(cls, 0) == STRING_ELT(mizu_view_int64_class, 0);
 }
 
+static inline const void *map_ro_ptr(SEXP x) {
+  return ALTREP(x) ? DATAPTR_OR_NULL(x) : mizu_vec_ptr(x);
+}
+
 static const char *map_type_name(int type) {
   switch (type) {
   case LGLSXP:  return "logical";
@@ -102,6 +106,9 @@ typedef struct mizu_map_h_s {
   struct mizu_map_h_s *prev, *next;
   void *owner;
   SEXP self;
+#ifdef MIZU_DEBUG
+  uint32_t in_use;
+#endif
   /* The Arrow export's memo: 1 once a sentinel scan of the view-collected
      output area found no NA. The area is immutable from the view collect
      on (the state is consumed, a re-run restages), so a repeat export
@@ -113,11 +120,13 @@ static mizu_map_h *map_tracked;
 
 static void map_h_untrack(mizu_map_h *mh) {
   if (mh->owner == NULL) return;
+  MIZU_R_ASSERT(R_ExternalPtrAddr(mh->self) == mh);
   if (mh->prev != NULL) mh->prev->next = mh->next;
   else map_tracked = mh->next;
   if (mh->next != NULL) mh->next->prev = mh->prev;
   mh->prev = mh->next = NULL;
   mh->owner = NULL;
+  mh->self = NULL;
 }
 
 static void map_h_finalizer(SEXP xp) {
@@ -148,6 +157,32 @@ static mizu_map_h *map_h_get(SEXP xp) {
   if (mh == NULL) Rf_error("mizu: map handle is closed");
   return mh;
 }
+
+#ifdef MIZU_DEBUG
+typedef struct map_use_call {
+  SEXP (*fn)(void *);
+  void *data;
+} map_use_call;
+
+static SEXP map_use_run(void *data) {
+  map_use_call *call = (map_use_call *) data;
+  return call->fn(call->data);
+}
+
+static void map_use_clean(void *data, Rboolean jump) {
+  (void) jump;
+  mizu_map_h *mh = (mizu_map_h *) data;
+  MIZU_R_ASSERT(mh->in_use > 0);
+  mh->in_use--;
+}
+
+static SEXP map_use_protect(mizu_map_h *mh, SEXP (*fn)(void *), void *data) {
+  MIZU_R_ASSERT(mh->in_use < UINT32_MAX);
+  mh->in_use++;
+  map_use_call call = { fn, data };
+  return R_UnwindProtect(map_use_run, &call, map_use_clean, mh, NULL);
+}
+#endif
 
 static uint32_t map_ordinal(mizu_map_h *mh, SEXP r_sexp) {
   int r = Rf_asInteger(r_sexp);
@@ -399,7 +434,7 @@ SEXP mizu_map_xslice(SEXP x, SEXP lo_sexp, SEXP hi_sexp) {
     const int i64 = xt == REALSXP && mizu_view_is_int64_any(x);
     const int wt = i64 ? MIZU_TYPE_INT64 : (int) xt;
     const size_t elt = mizu_view_sizeof_elt(wt);
-    const void *src = ALTREP(x) ? DATAPTR_OR_NULL(x) : mizu_vec_ptr(x);
+    const void *src = map_ro_ptr(x);
     /* a no-data ALTREP outside the compact sequences is a foreign class:
        materialize through its own DATAPTR method */
     if (src == NULL && xt != INTSXP && xt != REALSXP) src = DATAPTR_RO(x);
@@ -500,16 +535,10 @@ SEXP mizu_map_write(SEXP xp, SEXP e_sexp, SEXP value) {
    or the template length for one flattened character vector per batch.
    Returns the batch's value list or character vector, or NULL on the direct
    template path. */
-SEXP mizu_map_batch(SEXP xp, SEXP f, SEXP dots, SEXP x, SEXP base_sexp,
-                   SEXP lo_sexp, SEXP hi_sexp, SEXP char_m_sexp, SEXP sr,
-                   SEXP ei_sexp, SEXP rho) {
-  /* first, so every error below leaves the cell at zero: the runner
-     reuses one cell across batches and reads it in its error handler */
-  if (TYPEOF(ei_sexp) != REALSXP || XLENGTH(ei_sexp) != 1)
-    Rf_error("mizu: invalid element-index cell");
+static SEXP map_batch_impl(mizu_map_h *mh, SEXP f, SEXP dots, SEXP x,
+                           SEXP base_sexp, SEXP lo_sexp, SEXP hi_sexp,
+                           SEXP char_m_sexp, SEXP sr, SEXP ei_sexp, SEXP rho) {
   double *ei = REAL(ei_sexp);
-  *ei = 0;
-  mizu_map_h *mh = xp == R_NilValue ? NULL : map_h_get(xp);
   int tmpl = mh != NULL && mh->h.out_type != 0;
   const int raw_x = mh != NULL && x == R_NilValue &&
     mh->h.x_kind == MIZU_MORSEL_X_RAW;
@@ -598,7 +627,7 @@ SEXP mizu_map_batch(SEXP xp, SEXP f, SEXP dots, SEXP x, SEXP base_sexp,
   if (raw_x) {
     xd = (unsigned char *) mh->shm->addr + mh->h.x_off;
   } else if (mizu_view_sizeof_elt(xt) != 0) {
-    xd = ALTREP(x) ? DATAPTR_OR_NULL(x) : mizu_vec_ptr(x);
+    xd = map_ro_ptr(x);
   }
   for (R_xlen_t i = 0; i < len; i++) {
     if ((i & 63) == 0) R_CheckUserInterrupt();
@@ -663,6 +692,41 @@ SEXP mizu_map_batch(SEXP xp, SEXP f, SEXP dots, SEXP x, SEXP base_sexp,
   }
   UNPROTECT(np);
   return out;
+}
+
+#ifdef MIZU_DEBUG
+typedef struct map_batch_call {
+  mizu_map_h *mh;
+  SEXP f, dots, x, base_sexp, lo_sexp, hi_sexp, char_m_sexp, sr, ei_sexp, rho;
+} map_batch_call;
+
+static SEXP map_batch_run(void *data) {
+  map_batch_call *call = (map_batch_call *) data;
+  return map_batch_impl(call->mh, call->f, call->dots, call->x,
+                        call->base_sexp, call->lo_sexp, call->hi_sexp,
+                        call->char_m_sexp, call->sr, call->ei_sexp, call->rho);
+}
+#endif
+
+SEXP mizu_map_batch(SEXP xp, SEXP f, SEXP dots, SEXP x, SEXP base_sexp,
+                    SEXP lo_sexp, SEXP hi_sexp, SEXP char_m_sexp, SEXP sr,
+                    SEXP ei_sexp, SEXP rho) {
+  /* first, so every error below leaves the cell at zero: the runner
+     reuses one cell across batches and reads it in its error handler */
+  if (TYPEOF(ei_sexp) != REALSXP || XLENGTH(ei_sexp) != 1)
+    Rf_error("mizu: invalid element-index cell");
+  double *ei = REAL(ei_sexp);
+  *ei = 0;
+  mizu_map_h *mh = xp == R_NilValue ? NULL : map_h_get(xp);
+#ifdef MIZU_DEBUG
+  if (mh != NULL) {
+    map_batch_call call = { mh, f, dots, x, base_sexp, lo_sexp, hi_sexp,
+                            char_m_sexp, sr, ei_sexp, rho };
+    return map_use_protect(mh, map_batch_run, &call);
+  }
+#endif
+  return map_batch_impl(mh, f, dots, x, base_sexp, lo_sexp, hi_sexp,
+                        char_m_sexp, sr, ei_sexp, rho);
 }
 
 /* The output area's gather storage type: an int64 area reads as unclassed
@@ -1135,9 +1199,8 @@ SEXP mizu_map_lost(SEXP xp, SEXP runs) {
    loads — the in-process protocol tests). pin bypasses the sizing policy
    with a fixed k; now overrides the mizu_now() read — both test entries,
    NULL in production. */
-SEXP mizu_map_next(SEXP xp, SEXP r_sexp, SEXP gen_sexp, SEXP sig,
-                  SEXP pin_sexp, SEXP now_sexp) {
-  mizu_map_h *mh = map_h_get(xp);
+static SEXP map_next_impl(mizu_map_h *mh, SEXP r_sexp, SEXP gen_sexp,
+                          SEXP sig, SEXP pin_sexp, SEXP now_sexp) {
   uint32_t r = map_ordinal(mh, r_sexp);
   uint32_t gen = (uint32_t) Rf_asReal(gen_sexp);
   mizu_pool_sig *s = sig == R_NilValue ? NULL : mizu_pool_sig_get(sig);
@@ -1166,6 +1229,30 @@ SEXP mizu_map_next(SEXP xp, SEXP r_sexp, SEXP gen_sexp, SEXP sig,
   v[3] = (double) hi;
   v[4] = help;
   return out;
+}
+
+#ifdef MIZU_DEBUG
+typedef struct map_next_call {
+  mizu_map_h *mh;
+  SEXP r_sexp, gen_sexp, sig, pin_sexp, now_sexp;
+} map_next_call;
+
+static SEXP map_next_run(void *data) {
+  map_next_call *call = (map_next_call *) data;
+  return map_next_impl(call->mh, call->r_sexp, call->gen_sexp, call->sig,
+                       call->pin_sexp, call->now_sexp);
+}
+#endif
+
+SEXP mizu_map_next(SEXP xp, SEXP r_sexp, SEXP gen_sexp, SEXP sig,
+                   SEXP pin_sexp, SEXP now_sexp) {
+  mizu_map_h *mh = map_h_get(xp);
+#ifdef MIZU_DEBUG
+  map_next_call call = { mh, r_sexp, gen_sexp, sig, pin_sexp, now_sexp };
+  return map_use_protect(mh, map_next_run, &call);
+#else
+  return map_next_impl(mh, r_sexp, gen_sexp, sig, pin_sexp, now_sexp);
+#endif
 }
 
 /* The exhausted-runner trim's CAS, folding its own trigger: a no-op
@@ -1226,6 +1313,8 @@ SEXP mizu_map_cancel_set(SEXP xp) {
 
 /* The close proper, shared by the explicit verb and the idle sweep. */
 static void map_h_close(SEXP xp, mizu_map_h *mh) {
+  MIZU_R_ASSERT(mh->in_use == 0);
+  MIZU_R_ASSERT(mh->owner == NULL || mh->self == xp);
   map_h_untrack(mh);
   SEXP wrap = R_ExternalPtrProtected(xp);
   if (wrap != R_NilValue && TYPEOF(wrap) == EXTPTRSXP) {
