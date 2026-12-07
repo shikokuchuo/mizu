@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="3a4ce542c28af3da2a11b200bae95cb5e80339c0"  # libmizu: Tighten MIZL validity tag validation (#31)
+PIN="e7757f89e2f369ec2b4300c2bf35965fb061c0f0"  # libmizu: Add MIZH validity setter carve anchors
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

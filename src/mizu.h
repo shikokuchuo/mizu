@@ -3,8 +3,8 @@
    vendor/libmizu/mizu.h (the authority); the binding-author surface (the seam,
    the stager services, the promoted parker/liveness/preamble internals) in
    vendor/libmizu/mizu_ext.h — never vendor/libmizu/internal.h directly,
-   which only the vendored core TUs and the view layer include (the view
-   layer manages embedder-owned regions through the heap-form region API).
+   which only the vendored core TUs, view.c and init.c's explicitly opted-in
+   private-constants table include.
    The view layer itself — the ALTREP consumer classes, the MIZH/MIZS/MIZL
    layout writer, and the exact-size serialize streams — is first-class
    here: view.h, view.c, serialize.c (mizu is its upstream; mori vendors it
@@ -1173,6 +1173,10 @@ SEXP mizu_test_rk_fail(SEXP);
 SEXP mizu_test_read_mutation(SEXP);
 void mizu_test_read_kind_mutation(const mizu_slot_hdr *);
 void mizu_test_read_len_mutation(const mizu_slot_hdr *);
+#endif
+
+#if defined(MIZU_INTERNAL_H) && !defined(MIZU_R_CORE_CONSTANTS)
+#error "mizu binding sources must not include libmizu internal.h"
 #endif
 
 #endif /* MIZU_H */

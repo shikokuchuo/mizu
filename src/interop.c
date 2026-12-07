@@ -2213,7 +2213,7 @@ size_t mizu_interop_write_runner(unsigned char *dst, size_t limit,
     IXW_PUT(&w, mizu_ix_put_vec, MIZU_TYPE_INT64, pair, 2);
   }
   const size_t n = ix_armed_exit(ixw_finish(&w));
-  MIZU_ASSERT(n == 0 || n == mizu_interop_runner_size(name, seed));
+  MIZU_R_ASSERT(n == 0 || n == mizu_interop_runner_size(name, seed));
   return n;
 }
 

@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <R_ext/Utils.h>
 #include "view.h"
+#include "vendor/libmizu/internal.h"
 
 /* ANY_ATTRIB() joined the C API in R 4.5.0; equivalent fallback for
    earlier R, where ATTRIB() was still the sanctioned spelling. */
@@ -233,6 +234,107 @@ static inline int mizu_view_oob(int64_t offset, int64_t size, int64_t region_siz
   return offset < 0 || size < 0 || offset > region_size - size;
 }
 
+static int mizu_view_mizl_header_read(unsigned char *base, int64_t region_size,
+                                      int32_t *n, int64_t *attrs_offset,
+                                      int64_t *attrs_size) {
+  if (region_size < MIZU_HEADER_SIZE) return -1;
+  uint32_t magic;
+  int32_t count;
+  int64_t offset, size;
+  memcpy(&magic, base, 4);
+  memcpy(&count, base + MIZU_MIZL_COUNT_OFF, 4);
+  memcpy(&offset, base + MIZU_MIZL_ATTRS_OFF, 8);
+  memcpy(&size, base + MIZU_MIZL_ATTRS_SIZE_OFF, 8);
+  if (magic != MIZU_MAGIC_LIST || count < 0 ||
+      count > (region_size - MIZU_HEADER_SIZE) / MIZU_MIZL_ENTRY_SIZE ||
+      mizu_view_oob(offset, size, region_size) ||
+      !mizu_view_flags_known(base))
+    return -1;
+  *n = count;
+  *attrs_offset = offset;
+  *attrs_size = size;
+  return 0;
+}
+
+static int mizu_view_attrs_blob(unsigned char *base, int64_t region_size,
+                                const int32_t *path, int path_len,
+                                unsigned char **blob, int64_t *blob_size,
+                                int *s4) {
+  if (path_len < 0 || region_size < MIZU_HEADER_SIZE) return -1;
+  if (path_len > 0) {
+    const unsigned char *leaf;
+    mizu_mizl_entry ent;
+    if (mizu_view_path_entry(base, region_size, path, path_len, &leaf,
+                             &ent) != 0)
+      return -1;
+    const int32_t tag = ent.sexptype & ~(int32_t) MIZU_VIEW_ELEM_S4;
+    if (tag == MIZU_TYPE_VEC) {
+      if (ent.data_offset < 0 || ent.data_size < MIZU_HEADER_SIZE) return -1;
+      return mizu_view_attrs_blob(
+        (unsigned char *) leaf + ent.data_offset, ent.data_size, NULL, 0,
+        blob, blob_size, s4
+      );
+    }
+    if (tag == 0 || tag == MIZU_VIEW_TAG_REF || ent.attrs_size < 0 ||
+        ent.attrs_size > ent.data_size)
+      return -1;
+    *blob = (unsigned char *) leaf + ent.data_offset + ent.data_size -
+      ent.attrs_size;
+    *blob_size = ent.attrs_size;
+    if (s4 != NULL)
+      *s4 = (ent.sexptype & (int32_t) MIZU_VIEW_ELEM_S4) != 0;
+    return 0;
+  }
+
+  uint32_t magic, flags;
+  memcpy(&magic, base, 4);
+  memcpy(&flags, base + MIZU_VIEW_FLAGS_OFF, 4);
+  if (s4 != NULL) *s4 = (flags & MIZU_VIEW_FLAG_S4) != 0;
+  if (magic == MIZU_MAGIC_VEC) {
+    int32_t sexptype;
+    int64_t length, attrs_size;
+    memcpy(&sexptype, base + MIZU_MIZH_TYPE_OFF, 4);
+    memcpy(&length, base + MIZU_MIZH_COUNT_OFF, 8);
+    memcpy(&attrs_size, base + MIZU_MIZH_ATTRS_OFF, 8);
+    const int64_t elt = (int64_t) mizu_view_sizeof_elt(sexptype);
+    if (length < 0 || attrs_size < 0 ||
+        (elt != 0 && length > (region_size - MIZU_HEADER_SIZE) / elt) ||
+        attrs_size > region_size - MIZU_HEADER_SIZE - length * elt ||
+        !mizu_view_flags_known(base))
+      return -1;
+    if (elt == 0) return 1; /* the root wrapper owns the unsupported-type error */
+    *blob = base + MIZU_HEADER_SIZE + length * elt;
+    *blob_size = attrs_size;
+    return 0;
+  }
+  if (magic == MIZU_MAGIC_STR) {
+    int32_t attrs32;
+    int64_t n, str_size;
+    memcpy(&attrs32, base + MIZU_MIZS_ATTRS_OFF, 4);
+    memcpy(&n, base + MIZU_MIZS_COUNT_OFF, 8);
+    memcpy(&str_size, base + MIZU_MIZS_STR_SIZE_OFF, 8);
+    if (n < 0 || str_size < 0 || attrs32 < 0 ||
+        str_size > region_size - MIZU_HEADER_SIZE ||
+        attrs32 > region_size - MIZU_HEADER_SIZE - str_size ||
+        !mizu_view_flags_known(base))
+      return -1;
+    *blob = base + MIZU_HEADER_SIZE + str_size;
+    *blob_size = attrs32;
+    return 0;
+  }
+  if (magic == MIZU_MAGIC_LIST) {
+    int32_t n;
+    int64_t attrs_offset, attrs_size;
+    if (mizu_view_mizl_header_read(base, region_size, &n, &attrs_offset,
+                                   &attrs_size) != 0)
+      return -1;
+    *blob = base + attrs_offset;
+    *blob_size = attrs_size;
+    return 0;
+  }
+  return -1;
+}
+
 // Attribute helpers for API compliance ----------------------------------------
 
 /* Named list on R >= 4.6.0, pairlist otherwise. R_NilValue if none.
@@ -325,6 +427,23 @@ SEXP mizu_view_restore_attrs(SEXP result, unsigned char *buf, size_t size) {
   mizu_view_set_attrs_from(result, attrs);
   UNPROTECT(1);
   return result;
+}
+
+static SEXP mizu_view_apply_s4(SEXP x, const unsigned char *base) {
+  uint32_t flags;
+  memcpy(&flags, base + MIZU_VIEW_FLAGS_OFF, 4);
+  return (flags & MIZU_VIEW_FLAG_S4) ? Rf_asS4(x, TRUE, 0) : x;
+}
+
+SEXP mizu_view_restore_tail(SEXP view, unsigned char *blob, size_t attrs_size,
+                            const unsigned char *base) {
+  if (attrs_size > 0) {
+    view = PROTECT(mizu_view_restore_attrs(view, blob, attrs_size));
+    view = mizu_view_apply_s4(view, base);
+    UNPROTECT(1);
+    return view;
+  }
+  return mizu_view_apply_s4(view, base);
 }
 
 // Identifier formatter, chain walker, and parser -----------------------------
@@ -1114,9 +1233,13 @@ static SEXP mizu_view_unwrap_element(unsigned char *base, int64_t region_size,
      attributes (the S4 tail needs no guard — s4 rejects on a remote leaf) */
   if (attrs_size > 0 && sexptype != 0 && sexptype != VECSXP &&
       sexptype != MIZU_VIEW_TAG_REF) {
-    size_t attrs_off = (size_t)(data_offset + data_size - attrs_size);
+    unsigned char *blob;
+    int64_t blob_size;
+    if (mizu_view_attrs_blob(base, region_size, &index, 1, &blob, &blob_size,
+                             NULL) != 0 || blob_size != attrs_size)
+      Rf_error("mizu: invalid element data");
     SEXP restored = PROTECT(mizu_view_restore_attrs(
-      result, base + attrs_off, (size_t) attrs_size
+      result, blob, (size_t) attrs_size
     ));
     if (s4) restored = Rf_asS4(restored, TRUE, 0);
     UNPROTECT(2);
@@ -1171,23 +1294,10 @@ static SEXP mizu_view_make_extptr(unsigned char *base, int64_t region_size,
                                   int64_t *out_attrs_offset,
                                   int64_t *out_attrs_size) {
 
-  if (region_size < MIZU_HEADER_SIZE)
-    Rf_error("mizu: invalid nested list region");
-
-  uint32_t magic;
-  memcpy(&magic, base, 4);
-  if (magic != MIZU_MAGIC_LIST)
-    Rf_error("mizu: invalid nested list region");
-
   int32_t n;
   int64_t attrs_offset, attrs_size;
-  memcpy(&n, base + MIZU_MIZL_COUNT_OFF, 4);
-  memcpy(&attrs_offset, base + MIZU_MIZL_ATTRS_OFF, 8);
-  memcpy(&attrs_size, base + MIZU_MIZL_ATTRS_SIZE_OFF, 8);
-
-  if (n < 0 || n > (region_size - MIZU_HEADER_SIZE) / MIZU_MIZL_ENTRY_SIZE ||
-      mizu_view_oob(attrs_offset, attrs_size, region_size) ||
-      !mizu_view_flags_known(base))
+  if (mizu_view_mizl_header_read(base, region_size, &n, &attrs_offset,
+                                 &attrs_size) != 0)
     Rf_error("mizu: invalid nested list region");
 
   mizu_view_list *v = malloc(sizeof(mizu_view_list));
@@ -2416,32 +2526,28 @@ static SEXP mizu_view_open_vector(SEXP shm_ptr) {
 
   mizu_shm *shm = (mizu_shm *) R_ExternalPtrAddr(shm_ptr);
   unsigned char *base = (unsigned char *) shm->addr;
+  int64_t region_size = (int64_t) shm->size;
+  unsigned char *blob;
+  int64_t attrs_size;
+  const int locate_rc = mizu_view_attrs_blob(
+    base, region_size, NULL, 0, &blob, &attrs_size, NULL
+  );
+  if (locate_rc < 0)
+    Rf_error("mizu: invalid or corrupted shared memory region");
   int32_t sexptype;
-  int64_t length, attrs_size;
+  int64_t length;
   memcpy(&sexptype, base + MIZU_MIZH_TYPE_OFF, 4);
   memcpy(&length, base + MIZU_MIZH_COUNT_OFF, 8);
-  memcpy(&attrs_size, base + MIZU_MIZH_ATTRS_OFF, 8);
-
-  /* Validate the header against the mapped size before any data access:
-     the data block and trailing attributes must fit within the region.
-     Short-circuit order keeps the length * elt_size product overflow-free. */
-  int64_t region_size = (int64_t) shm->size;
-  size_t elt_size = mizu_view_sizeof_elt(sexptype);
-  if (region_size < MIZU_HEADER_SIZE || length < 0 || attrs_size < 0 ||
-      (elt_size != 0 &&
-       length > (region_size - MIZU_HEADER_SIZE) / (int64_t) elt_size) ||
-      attrs_size > region_size - MIZU_HEADER_SIZE - length * (int64_t) elt_size ||
-      !mizu_view_flags_known(base))
-    Rf_error("mizu: invalid or corrupted shared memory region");
+  if (locate_rc > 0)
+    return mizu_view_vec_wrap(
+      base + MIZU_HEADER_SIZE, (R_xlen_t) length, sexptype, shm_ptr, NULL, NULL
+    );
 
   SEXP result = PROTECT(mizu_view_vec_wrap(
     base + MIZU_HEADER_SIZE, (R_xlen_t) length, sexptype, shm_ptr, NULL, NULL
   ));
 
-  result = mizu_view_restore_tail(
-    result,
-    base + MIZU_HEADER_SIZE + (size_t) length * mizu_view_sizeof_elt(sexptype),
-    (size_t) attrs_size, base);
+  result = mizu_view_restore_tail(result, blob, (size_t) attrs_size, base);
 
   UNPROTECT(1);
   return result;
@@ -2451,27 +2557,21 @@ static SEXP mizu_view_open_string(SEXP shm_ptr) {
 
   mizu_shm *shm = (mizu_shm *) R_ExternalPtrAddr(shm_ptr);
   unsigned char *base = (unsigned char *) shm->addr;
-  int32_t attrs_size;
+  int64_t region_size = (int64_t) shm->size;
+  unsigned char *blob;
+  int64_t attrs_size;
+  if (mizu_view_attrs_blob(base, region_size, NULL, 0, &blob, &attrs_size,
+                           NULL) != 0)
+    Rf_error("mizu: invalid or corrupted shared memory region");
   int64_t n, str_data_size;
-  memcpy(&attrs_size, base + MIZU_MIZS_ATTRS_OFF, 4);
   memcpy(&n, base + MIZU_MIZS_COUNT_OFF, 8);
   memcpy(&str_data_size, base + MIZU_MIZS_STR_SIZE_OFF, 8);
-
-  int64_t region_size = (int64_t) shm->size;
-  if (region_size < MIZU_HEADER_SIZE || n < 0 || str_data_size < 0 ||
-      attrs_size < 0 ||
-      str_data_size > region_size - MIZU_HEADER_SIZE ||
-      attrs_size > region_size - MIZU_HEADER_SIZE - str_data_size ||
-      !mizu_view_flags_known(base))
-    Rf_error("mizu: invalid or corrupted shared memory region");
 
   SEXP result = PROTECT(mizu_view_str_wrap(
     base + MIZU_HEADER_SIZE, (R_xlen_t) n, str_data_size, shm_ptr, NULL, NULL
   ));
 
-  result = mizu_view_restore_tail(
-    result, base + MIZU_HEADER_SIZE + (size_t) str_data_size,
-    (size_t) attrs_size, base);
+  result = mizu_view_restore_tail(result, blob, (size_t) attrs_size, base);
 
   UNPROTECT(1);
   return result;
@@ -2620,77 +2720,12 @@ int mizu_view_attrs_match(SEXP x, SEXP id) {
   const int64_t region_size = (int64_t) shm->size;
   if (region_size < MIZU_HEADER_SIZE) return 1;
 
-  const unsigned char *blob = NULL;
-  int64_t blob_size = 0;
-  int s4 = 0;
-  if (path_len == 0) {
-    uint32_t magic, flags;
-    memcpy(&magic, base, 4);
-    memcpy(&flags, base + MIZU_VIEW_FLAGS_OFF, 4);
-    s4 = (flags & MIZU_VIEW_FLAG_S4) != 0;
-    if (magic == MIZU_MAGIC_VEC) {
-      int32_t sexptype;
-      int64_t length, attrs_size;
-      memcpy(&sexptype, base + MIZU_MIZH_TYPE_OFF, 4);
-      memcpy(&length, base + MIZU_MIZH_COUNT_OFF, 8);
-      memcpy(&attrs_size, base + MIZU_MIZH_ATTRS_OFF, 8);
-      const int64_t elt = (int64_t) mizu_view_sizeof_elt(sexptype);
-      if (elt == 0 || length < 0 ||
-          length > (region_size - MIZU_HEADER_SIZE) / elt)
-        return 1;
-      const int64_t off = MIZU_HEADER_SIZE + length * elt;
-      if (mizu_view_oob(off, attrs_size, region_size)) return 1;
-      blob = base + off;
-      blob_size = attrs_size;
-    } else if (magic == MIZU_MAGIC_STR) {
-      int32_t attrs32;
-      int64_t str_size;
-      memcpy(&attrs32, base + MIZU_MIZS_ATTRS_OFF, 4);
-      memcpy(&str_size, base + MIZU_MIZS_STR_SIZE_OFF, 8);
-      const int64_t off = MIZU_HEADER_SIZE + str_size;
-      if (mizu_view_oob(off, (int64_t) attrs32, region_size)) return 1;
-      blob = base + off;
-      blob_size = attrs32;
-    } else if (magic == MIZU_MAGIC_LIST) {
-      int64_t attrs_offset, attrs_size;
-      memcpy(&attrs_offset, base + MIZU_MIZL_ATTRS_OFF, 8);
-      memcpy(&attrs_size, base + MIZU_MIZL_ATTRS_SIZE_OFF, 8);
-      if (mizu_view_oob(attrs_offset, attrs_size, region_size)) return 1;
-      blob = base + attrs_offset;
-      blob_size = attrs_size;
-    } else {
-      return 1;
-    }
-  } else {
-    const unsigned char *leaf;
-    mizu_mizl_entry ent;
-    if (mizu_view_path_entry(base, region_size, path, path_len, &leaf,
-                             &ent) != 0)
-      return 1;
-    s4 = (ent.sexptype & (int32_t) MIZU_VIEW_ELEM_S4) != 0;
-    const int32_t tag = ent.sexptype & ~(int32_t) MIZU_VIEW_ELEM_S4;
-    if (tag == MIZU_TYPE_VEC) {
-      /* a nested list's attrs live inside its child MIZL's header */
-      if (ent.data_offset < 0 || ent.data_size < MIZU_HEADER_SIZE)
-        return 1;
-      const unsigned char *child = leaf + ent.data_offset;
-      uint32_t cmagic;
-      memcpy(&cmagic, child, 4);
-      if (cmagic != MIZU_MAGIC_LIST) return 1;
-      int64_t attrs_offset, attrs_size;
-      memcpy(&attrs_offset, child + MIZU_MIZL_ATTRS_OFF, 8);
-      memcpy(&attrs_size, child + MIZU_MIZL_ATTRS_SIZE_OFF, 8);
-      if (mizu_view_oob(attrs_offset, attrs_size, ent.data_size)) return 1;
-      blob = child + attrs_offset;
-      blob_size = attrs_size;
-    } else if (tag == 0 || tag == MIZU_VIEW_TAG_REF) {
-      return 1;   /* a serialized leaf or a remote hop: never this id */
-    } else {
-      if (ent.attrs_size < 0 || ent.attrs_size > ent.data_size) return 1;
-      blob = leaf + ent.data_offset + ent.data_size - ent.attrs_size;
-      blob_size = ent.attrs_size;
-    }
-  }
+  unsigned char *blob;
+  int64_t blob_size;
+  int s4;
+  if (mizu_view_attrs_blob((unsigned char *) base, region_size, path, path_len,
+                           &blob, &blob_size, &s4) != 0)
+    return 1;
   if ((Rf_isS4(x) != 0) != s4) return 0;
   /* an empty blob: only an unadorned view, or a class-only int64 (its
      class riding the wire tag), round-trips */
@@ -3145,20 +3180,10 @@ void mizu_view_mizl_remote_walk(unsigned char *base, int64_t region_size,
   st[top++] = (struct walk_frame) { base, region_size };
   while (top > 0) {
     struct walk_frame f = st[--top];
-    if (f.size < MIZU_HEADER_SIZE)
-      MIZU_WALK_FAIL("mizu: invalid nested list region");
-    uint32_t magic;
-    memcpy(&magic, f.base, 4);
-    if (magic != MIZU_MAGIC_LIST)
-      MIZU_WALK_FAIL("mizu: invalid nested list region");
     int32_t n;
     int64_t attrs_offset, attrs_size;
-    memcpy(&n, f.base + MIZU_MIZL_COUNT_OFF, 4);
-    memcpy(&attrs_offset, f.base + MIZU_MIZL_ATTRS_OFF, 8);
-    memcpy(&attrs_size, f.base + MIZU_MIZL_ATTRS_SIZE_OFF, 8);
-    if (n < 0 || n > (f.size - MIZU_HEADER_SIZE) / MIZU_MIZL_ENTRY_SIZE ||
-        mizu_view_oob(attrs_offset, attrs_size, f.size) ||
-        !mizu_view_flags_known(f.base))
+    if (mizu_view_mizl_header_read(f.base, f.size, &n, &attrs_offset,
+                                   &attrs_size) != 0)
       MIZU_WALK_FAIL("mizu: invalid nested list region");
     for (int32_t i = 0; i < n; i++) {
       mizu_view_elem entry;

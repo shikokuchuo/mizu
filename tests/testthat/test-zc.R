@@ -399,6 +399,21 @@ test_that("a REF re-wrap validates the region's layout header", {
   channel_end(p)
 })
 
+test_that("an unsupported remote root vector type keeps its wrap error", {
+  x <- runif(50000)
+  fx <- remote_leaf_pair(x, wrap = FALSE)
+  on.exit(channel_end(fx[["p"]]))
+  poke_remote(fx, len = length(x))
+  rw <- .Call(mizu:::mizu_region_open, fx[["id"]], TRUE)
+  .Call(
+    mizu:::mizu_poke,
+    rw,
+    4L,
+    writeBin(99L, raw(), size = 4L, endian = "little")
+  )
+  expect_error(fx[["yb"]][[1L]], "unsupported ALTREP type", fixed = TRUE)
+})
+
 test_that("a REF re-wrap validates the string layout header", {
   hush_error_print()
   p <- channel_pair(arena_size = 0)

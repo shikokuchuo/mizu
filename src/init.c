@@ -1,4 +1,6 @@
 #include <R_ext/Rdynload.h>
+#define MIZU_R_CORE_CONSTANTS 1
+#include "vendor/libmizu/internal.h"
 #include "mizu.h"
 #include "arrow.h"
 
