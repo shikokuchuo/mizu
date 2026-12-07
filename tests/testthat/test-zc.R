@@ -955,20 +955,21 @@ test_that("zc churn falls back past the lent budget and clears once lent regions
   skip_on_cran()
   skip_if_no_churn()
   p <- pool_pair()
-  x <- runif(1e6) # 8 MB: 34 held results cross the 256 MB lent budget
+  x <- runif(1e6)
+  hold_n <- test_constants[["MIZU_ZC_LENT_BUDGET"]] %/% (8L * length(x)) + 1L
   # x + 0 stages a fresh worker-side region per result (an identity result
   # REFs the argument's region and never exercises the worker's own
   # ledger); the held collects pin them: past the budget the worker
   # degrades to SHM_RAW's deterministic reuse
-  held <- vector("list", 40L)
+  held <- vector("list", hold_n)
   for (i in seq_along(held)) {
     t <- mizu_submit(p[["ctrl"]], x + 0, x = x)
     pool_step(p)
     held[[i]] <- mizu_collect(t, 5)
   }
   expect_true(is_view(held[[1L]]))
-  expect_false(is_view(held[[40L]]))
-  expect_identical(held[[40L]], x)
+  expect_false(is_view(held[[hold_n]]))
+  expect_identical(held[[hold_n]], x)
   rm(held)
   invisible(gc())
   for (i in seq_len(3L)) {
@@ -1204,15 +1205,16 @@ test_that("channel zc churn falls back to the copy tiers past the lent budget an
   skip_on_cran()
   skip_if_no_churn()
   p <- channel_pair(arena_size = 0)
-  x <- runif(1e6) # 8 MB: 34 held views cross the 256 MB lent budget
-  held <- vector("list", 40L)
+  x <- runif(1e6)
+  hold_n <- test_constants[["MIZU_ZC_LENT_BUDGET"]] %/% (8L * length(x)) + 1L
+  held <- vector("list", hold_n)
   for (i in seq_along(held)) {
     mizu_send(p[["host"]], x)
     held[[i]] <- mizu_recv(p[["peer"]], 5)
   }
   expect_true(is_view(held[[1L]]))
-  expect_false(is_view(held[[40L]])) # past the budget: a materialized copy
-  expect_identical(held[[40L]], x)
+  expect_false(is_view(held[[hold_n]])) # past the budget: a materialized copy
+  expect_identical(held[[hold_n]], x)
   rm(held)
   invisible(gc())
   mizu_send(p[["host"]], x) # the reap's sweep reclaims; staging returns to SHM_VEC

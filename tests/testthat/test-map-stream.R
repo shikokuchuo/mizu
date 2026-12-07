@@ -260,6 +260,10 @@ test_that("mizu_map_xslice slices every supported shape, names dropped", {
   sl <- .Call(mizu:::mizu_map_xslice, lx, 1, 2)
   expect_identical(sl, unname(lx[1:2]))
   expect_true(identical(sl[[1L]], lx[[1L]]))
+  ex <- expression(a = 1:3, b = "x", c = NULL)
+  se <- .Call(mizu:::mizu_map_xslice, ex, 1, 2)
+  expect_identical(se, unname(ex[1:2]))
+  expect_true(identical(se[[1L]], ex[[1L]]))
   # compact ALTREP sequences slice per element, never materializing
   expect_identical(.Call(mizu:::mizu_map_xslice, 1:10^9, 5, 8), 5:8)
   expect_identical(

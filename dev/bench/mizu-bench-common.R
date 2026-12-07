@@ -50,6 +50,11 @@ pipeline <- function(fire, reap, n) {
   }
 }
 
+result_slot_share <- function(p) {
+  info <- mizu_pool_info(p)
+  info[["result_slots"]] %/% info[["max_submitters"]]
+}
+
 # args reaches mizu_pool, for the rows that size slots to the payload
 with_pool <- function(workers, f, args = list()) {
   p <- do.call(mizu_pool, c(list(workers, max_submitters = 2L), args))
@@ -139,6 +144,7 @@ bench_sequential <- function() {
 
 bench_pipelined <- function(n = 10000L, k = 10L) {
   with_channel(echo_expr, function(ch) {
+    stopifnot(n <= mizu_channel_info(ch)[["capacity"]])
     warmup(function() {
       mizu_send(ch, 1L)
       mizu_recv(ch, 30)
@@ -209,6 +215,7 @@ bench_pipelined <- function(n = 10000L, k = 10L) {
   with_pool(
     1L,
     function(p) {
+      stopifnot(n <= result_slot_share(p))
       fire <- function() mizu_submit(p, 1L)
       reap <- function(t) mizu_collect(t, timeout = 30)
       warmup(function() reap(fire()))
@@ -221,6 +228,7 @@ bench_pipelined <- function(n = 10000L, k = 10L) {
   with_pool(
     1L,
     function(p) {
+      stopifnot(n <= result_slot_share(p))
       exprs <- as.list(rep(1L, n))
       warmup(function() {
         invisible(mizu_collect_all(
@@ -273,6 +281,7 @@ bench_fanout <- function(n = 2000L) {
   })
 
   with_pool(4L, function(p) {
+    stopifnot(n <= result_slot_share(p))
     fire <- function() mizu_submit(p, sum(runif(2e3)))
     reap <- function(t) mizu_collect(t, timeout = 30)
     pipeline(fire, reap, n)

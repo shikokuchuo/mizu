@@ -76,6 +76,10 @@ zc_floor_raw <- function() test_constants[["MIZU_ZC_FLOOR_RAW"]]
 
 gc_bytes <- function() test_constants[["MIZU_R_GC_BYTES"]]
 
+livedir_too_long <- function() {
+  paste0("/", strrep("d", test_constants[["MIZU_LIVEDIR_MAX"]]))
+}
+
 payload_kind <- function(rw, offset) {
   readBin(
     .Call(mizu:::mizu_peek, rw, offset, 4L),
@@ -598,7 +602,12 @@ pool_pair <- function(
     .Call(mizu:::mizu_pool_set_eval, wk)
     wk
   })
-  list(ctrl = ctrl, wk = wks[[1L]], wks = wks)
+  list(
+    ctrl = ctrl,
+    wk = wks[[1L]],
+    wks = wks,
+    per_worker_cap = per_worker_cap
+  )
 }
 
 # One worker-loop iteration: 1 = executed a task, 0 = none, -1 = shutdown.
@@ -632,6 +641,46 @@ pool_end <- function(p) {
     .Call(mizu:::mizu_pool_leave, wk)
   }
   .Call(mizu:::mizu_pool_destroy, p[["ctrl"]])
+}
+
+pool_align128 <- function(off) {
+  (off + 127L) %/% 128L * 128L
+}
+
+pool_ring_bytes <- function(st) {
+  test_constants[["MIZU_INJ_META_SIZE"]] +
+    st[["injection_cap"]] * st[["slot_size"]]
+}
+
+pool_rings_off <- function(p) {
+  st <- mizu_pool_info(p[["ctrl"]])
+  off <- pool_align128(test_constants[["MIZU_POOL_HDR_SIZE"]])
+  off <- pool_align128(
+    off + st[["max_workers"]] * test_constants[["MIZU_WK_SLOT_SIZE"]]
+  )
+  off <- pool_align128(
+    off + st[["max_submitters"]] * test_constants[["MIZU_SUB_SLOT_SIZE"]]
+  )
+  pool_align128(off + test_constants[["MIZU_TIER_SIZE"]])
+}
+
+pool_entry_off <- function(p, ring = 0L, entry = 0L) {
+  st <- mizu_pool_info(p[["ctrl"]])
+  pool_rings_off(p) +
+    ring * pool_ring_bytes(st) +
+    test_constants[["MIZU_INJ_META_SIZE"]] +
+    entry * st[["slot_size"]]
+}
+
+pool_rs_off <- function(p, k = 0L) {
+  st <- mizu_pool_info(p[["ctrl"]])
+  off <- pool_align128(
+    pool_rings_off(p) + st[["max_submitters"]] * pool_ring_bytes(st)
+  )
+  off <- pool_align128(
+    off + st[["max_workers"]] * p[["per_worker_cap"]] * st[["slot_size"]]
+  )
+  off + k * st[["slot_size"]]
 }
 
 # Byte-level access to the region behind a root view, for layout tests:

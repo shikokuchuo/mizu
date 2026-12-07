@@ -461,7 +461,7 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
          factor, dim, Date, POSIXct, difftime (the 'I' leaf blob
          carries them), and the labeled shapes when the peer's mask
          carries MIZU_CAP_LABELED — the verdict's own caps word decides */
-      const int q = mizu_interop_attrs_qualify(x);
+      const mizu_ixq q = mizu_interop_attrs_qualify(x);
       const uint32_t need = ix_q_caps(q);
       if (need == 0 || (caps & need) != need) { *reject = 1; return 0; }
     }
@@ -545,7 +545,7 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
     /* an attributed MIZH root: the whitelisted shapes, the verdict's
        own caps word the gate (ATTRS for the baseline, + LABELED for the
        labeled shapes) */
-    const int q = mizu_interop_attrs_qualify(x);
+    const mizu_ixq q = mizu_interop_attrs_qualify(x);
     const uint32_t need = ix_q_caps(q);
     if (need == 0 || (caps & need) != need) return 0;
     return mizu_zc_eligible(x, inline_max, out_total, 1, plan);
@@ -587,7 +587,7 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
      MIZS for a string leaf and ATTRS for the names blob or a factor
      leaf — a peer short of any one bit gets the whole value as an attr
      copy */
-  const int q = mizu_interop_attrs_qualify(x);
+  const mizu_ixq q = mizu_interop_attrs_qualify(x);
   if (q == MIZU_IXQ_FRAME || q == MIZU_IXQ_FRAME_EXT) {
     uint32_t need = MIZU_CAP_ATTRS | MIZU_CAP_MIZL |
       (q == MIZU_IXQ_FRAME_EXT ? MIZU_CAP_LABELED : 0);

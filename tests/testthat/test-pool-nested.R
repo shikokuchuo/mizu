@@ -370,11 +370,12 @@ test_that("help mode flattens a hostile condition at the in-band publish", {
 })
 
 test_that("nested collect helps through recursion past the depth limit", {
-  skip_on_cran() # 40 nested help-collect levels on one C stack
+  skip_on_cran() # deep nested help-collect levels on one C stack
+  depth <- test_constants[["MIZU_HELP_DEPTH_LIMIT"]]
   p <- pool_pair(max_submitters = 2L, result_slots = 128L)
   # each level nested-submits the next and collects it: help depth climbs
-  # past HELP_DEPTH_LIMIT (32), where only ownerless work — here the own
-  # deque bottom holding the child — remains eligible
+  # past the limit, where only ownerless work — here the own deque bottom
+  # holding the child — remains eligible
   countdown <- function(m, f, p) {
     if (m <= 0L) {
       return(0L)
@@ -386,11 +387,11 @@ test_that("nested collect helps through recursion past the depth limit", {
   t <- mizu_submit(
     p[["ctrl"]],
     f(m, f, mizu_current_pool()),
-    m = 40L,
+    m = depth + 8L,
     f = countdown
   )
   expect_identical(pool_step(p), 1L)
-  expect_identical(mizu_collect(t, timeout = 5), 40L)
+  expect_identical(mizu_collect(t, timeout = 5), depth + 8L)
   pool_end(p)
 })
 

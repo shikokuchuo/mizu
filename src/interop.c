@@ -258,13 +258,14 @@ static int ix_encodable(SEXP x, unsigned depth) {
 #endif
 }
 
-uint32_t ix_q_caps(int q) {
+uint32_t ix_q_caps(mizu_ixq q) {
   switch (q) {
   case MIZU_IXQ_FACTOR:
   case MIZU_IXQ_DIM:
   case MIZU_IXQ_DATE:
   case MIZU_IXQ_POSIXCT:
   case MIZU_IXQ_DIFFTIME:
+  case MIZU_IXQ_FRAME:
     return MIZU_CAP_ATTRS;
   case MIZU_IXQ_NAMES:
   case MIZU_IXQ_DIMNAMES:
@@ -272,8 +273,10 @@ uint32_t ix_q_caps(int q) {
     return MIZU_CAP_ATTRS | MIZU_CAP_LABELED;
   case MIZU_IXQ_ORDERED:
     return MIZU_CAP_ATTRS | MIZU_CAP_ORDERED;
-  default:   /* NONE / ENCODABLE / FRAME (the frame branch adds MIZL) */
-    return q == MIZU_IXQ_FRAME ? MIZU_CAP_ATTRS : 0;
+  case MIZU_IXQ_NONE:
+  case MIZU_IXQ_ENCODABLE:
+  default:
+    return 0;
   }
 }
 
@@ -335,9 +338,9 @@ static int ix_dimnames_ok(SEXP dn, SEXP dim) {
    class, levels unique, non-NA, UTF-8-writable. An ordered factor: the
    same rules with class exactly c("ordered", "factor") — the verdict the
    MIZU_CAP_ORDERED tier gates. */
-static int ix_qualify_factor(SEXP x) {
+static mizu_ixq ix_qualify_factor(SEXP x) {
   SEXP levels = PROTECT(Rf_getAttrib(x, R_LevelsSymbol));
-  int q = 0;
+  mizu_ixq q = MIZU_IXQ_NONE;
   if (TYPEOF(x) == INTSXP && ix_attr_count(x) == 2 &&
       TYPEOF(levels) == STRSXP && mizu_interop_names_ok(levels)) {
     if (ix_class_is(x, ix_factor_class)) {
@@ -506,7 +509,7 @@ static int ix_frame_col_ok(SEXP col) {
     if (mizu_view_is_int64_any(col)) {
       if (ix_attr_count(col) != 1) return 0;
     } else {
-      const int q = mizu_interop_attrs_qualify(col);
+      const mizu_ixq q = mizu_interop_attrs_qualify(col);
       if (q != MIZU_IXQ_FACTOR && q != MIZU_IXQ_ORDERED &&
           q != MIZU_IXQ_DATE && q != MIZU_IXQ_POSIXCT &&
           q != MIZU_IXQ_DIFFTIME)
@@ -670,9 +673,9 @@ static int ix_qualify_frame_ext(SEXP x) {
    encodable. The six baseline verdicts keep their order (the frame
    column gates and the zero-copy filters enumerate them); the three
    labeled shapes try after their plain counterparts. */
-static int ix_qualify_full(SEXP x) {
+static mizu_ixq ix_qualify_full(SEXP x) {
   if (Rf_isS4(x) || !ANY_ATTRIB(x)) return MIZU_IXQ_NONE;
-  const int fq = ix_qualify_factor(x);
+  const mizu_ixq fq = ix_qualify_factor(x);
   if (fq) return fq;
   if (ix_qualify_frame(x)) return MIZU_IXQ_FRAME;
   if (ix_qualify_dim(x)) return MIZU_IXQ_DIM;
@@ -703,7 +706,7 @@ _Static_assert(IX_QC_CAP > 0 && (IX_QC_CAP & (IX_QC_CAP - 1)) == 0 &&
 static struct {
   SEXP node;
   uint64_t gen;
-  int q;
+  mizu_ixq q;
 } ix_qc[IX_QC_CAP];
 static uint64_t ix_qc_gen;        /* 0: disarmed */
 static uint64_t ix_qc_mint;
@@ -737,7 +740,7 @@ static size_t ix_armed_exit(size_t n) {
   return n;
 }
 
-static int ix_qualify_cached(SEXP x) {
+static mizu_ixq ix_qualify_cached(SEXP x) {
   uint32_t m = 0;
   if (ix_qc_gen != 0) {
     m = (uint32_t) ((uintptr_t) x >> 4) & (IX_QC_CAP - 1u);
@@ -748,7 +751,7 @@ static int ix_qualify_cached(SEXP x) {
       m = (m + 1u) & (IX_QC_CAP - 1u);
     }
   }
-  const int q = ix_qualify_full(x);
+  const mizu_ixq q = ix_qualify_full(x);
   if (ix_qc_gen != 0 && ix_qc_n < IX_QC_MAX) {
     ix_qc[m].node = x;
     ix_qc[m].gen = ix_qc_gen;
@@ -758,15 +761,15 @@ static int ix_qualify_cached(SEXP x) {
   return q;
 }
 
-int mizu_interop_attrs_qualify(SEXP x) {
+mizu_ixq mizu_interop_attrs_qualify(SEXP x) {
   return ix_qualify_cached(x);
 }
 
 /* The blob hooks' half: the verdict in the blob chain's form (that
    chain carries no difftime check, so DIFFTIME reads as its own
    answer there, ENCODABLE). */
-static int ix_qualify_blob(SEXP x) {
-  const int q = ix_qualify_cached(x);
+static mizu_ixq ix_qualify_blob(SEXP x) {
+  const mizu_ixq q = ix_qualify_cached(x);
   return q == MIZU_IXQ_DIFFTIME ? MIZU_IXQ_ENCODABLE : q;
 }
 
@@ -1254,7 +1257,7 @@ static R_xlen_t ix_pairs_sorted(SEXP x, const char **keys, int32_t *lens,
    extended frame's extras follow in UTF-8 byte order, each value written
    under the opaque flag (an attributed one emits the apply-as-is attr
    form, never the shape dispatch). */
-static void ixw_attr_dict(mizu_ixw *w, SEXP x, int q, int blob) {
+static void ixw_attr_dict(mizu_ixw *w, SEXP x, mizu_ixq q, int blob) {
   SEXP names_attr = PROTECT(Rf_getAttrib(x, R_NamesSymbol));
   SEXP klass = PROTECT(Rf_getAttrib(x, R_ClassSymbol));
   SEXP levels = PROTECT(Rf_getAttrib(x, R_LevelsSymbol));
@@ -1519,7 +1522,7 @@ static int ixw_diagnose(mizu_ixw *w, SEXP x) {
   return 0;
 }
 
-static void ixw_attr(mizu_ixw *w, SEXP x, int q) {
+static void ixw_attr(mizu_ixw *w, SEXP x, mizu_ixq q) {
   /* the ref gate never fires inside an attr shape: the whitelisted
      shapes are value-exact byte contracts (a frame's columns, a factor's
      levels), and the readers home no views there — a view in an
@@ -1587,11 +1590,14 @@ static void ixw_attr(mizu_ixw *w, SEXP x, int q) {
     ixw_attr_dict(w, x, q, 0);
     break;
   }
-  default:
-    /* Date, POSIXct and difftime: the realv days / epoch seconds /
-       duration, then the dict */
+  case MIZU_IXQ_DATE:
+  case MIZU_IXQ_POSIXCT:
+  case MIZU_IXQ_DIFFTIME:
     ixw_atomic_put(w, MIZU_TYPE_REAL, x);
     ixw_attr_dict(w, x, q, 0);
+    break;
+  default:
+    ixw_decline(w, "unrecognized attribute shape", NULL);
     break;
   }
   w->refs = saved_refs;
@@ -2529,7 +2535,7 @@ static void ixr_frame_body_check(SEXP value, SEXP attrs) {
       if (mizu_view_is_int64(col)) {
         if (ix_attr_count(col) != 1) ixr_stop_no_home(attrs);
       } else {
-        const int q = mizu_interop_attrs_qualify(col);
+        const mizu_ixq q = mizu_interop_attrs_qualify(col);
         if (q != MIZU_IXQ_FACTOR && q != MIZU_IXQ_ORDERED &&
             q != MIZU_IXQ_DATE && q != MIZU_IXQ_POSIXCT &&
             q != MIZU_IXQ_DIFFTIME)
@@ -2787,7 +2793,7 @@ static SEXP ix_attrs_list(SEXP x) {
    decline a classed extra). No caps word: the zero-copy filter's
    admission is the gate upstream. */
 static size_t ix_blob_dict_write(unsigned char *dst, size_t limit, SEXP x,
-                                 int q) {
+                                 mizu_ixq q) {
   mizu_ixw w = { .dst = dst, .limit = limit };
   IXW_PUT0(&w, mizu_ix_put_header);
   ixw_attr_dict(&w, x, q, 1);
@@ -2800,7 +2806,7 @@ static size_t ix_blob_dict_write(unsigned char *dst, size_t limit, SEXP x,
    filter keeps a peer without MIZU_CAP_ATTRS off the layouts, and an R
    reader homes any dict. */
 static size_t mizu_interop_attrs_blob_size(SEXP x) {
-  const int q = ix_qualify_blob(x);
+  const mizu_ixq q = ix_qualify_blob(x);
   if (q == MIZU_IXQ_NONE) return 0;
   if (q != MIZU_IXQ_ENCODABLE)
     return ix_blob_dict_write(NULL, 0, x, q);
@@ -2818,7 +2824,7 @@ static size_t mizu_interop_attrs_blob_size(SEXP x) {
    guard, never a fallback). */
 static size_t mizu_interop_attrs_blob_write(unsigned char *dst,
                                             size_t capacity, SEXP x) {
-  const int q = ix_qualify_blob(x);
+  const mizu_ixq q = ix_qualify_blob(x);
   if (q == MIZU_IXQ_NONE) return 0;
   size_t limit = capacity;
 #ifdef MIZU_TEST_HOOKS

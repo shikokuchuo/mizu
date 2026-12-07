@@ -203,6 +203,7 @@ with_channel(
 with_pool(
   1L,
   function(p) {
+    stopifnot(n <= result_slot_share(p))
     exprs <- as.list(rep(1L, n))
     v <- NULL
     warmup(function() {

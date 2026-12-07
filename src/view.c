@@ -2975,7 +2975,8 @@ static void mizu_view_root_descriptor(const unsigned char *base,
     memcpy(attrs, base + MIZU_MIZH_ATTRS_OFF, 8);
     memcpy(&voff, base + MIZU_HDR_VALID_OFF, 8);
     memcpy(&vcount, base + MIZU_HDR_VALID_COUNT, 8);
-    *na_free = voff == MIZU_VALID_ABSENT && vcount == MIZU_VALID_NA_FREE;
+    const int64_t valid[2] = {voff, vcount};
+    *na_free = mizu_valid_kind(valid) == MIZU_VALIDITY_NA_FREE;
   } else if (magic == MIZU_MAGIC_STR) {
     int32_t attrs32;
     memcpy(&attrs32, base + MIZU_MIZS_ATTRS_OFF, 4);
@@ -3035,8 +3036,7 @@ static void mizu_view_path_descriptor(unsigned char *base, int64_t region_size,
   int32_t tag = ent.sexptype & ~(int32_t) MIZU_MIZL_S4;
   *length = ent.length;
   *attrs = ent.attrs_size;
-  *na_free = ent.valid[0] == MIZU_VALID_ABSENT &&
-    ent.valid[1] == MIZU_VALID_NA_FREE &&
+  *na_free = mizu_valid_kind(ent.valid) == MIZU_VALIDITY_NA_FREE &&
     (mizu_type_elt_size(tag) != 0 || tag == MIZU_VIEW_TAG_REF);
 }
 

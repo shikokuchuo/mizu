@@ -79,13 +79,13 @@ test_that("the fairness tick claims injection ahead of local work", {
     per_worker_cap = 128L,
     result_slots = 128L
   )
-  local <- lapply(1:61, function(i) mizu_submit(p[["ctrl"]], i, i = i))
-  expect_identical(pool_pull(p, 61L), 61L)
+  tick <- test_constants[["MIZU_FAIRNESS_TICK"]]
+  local <- lapply(seq_len(tick), function(i) mizu_submit(p[["ctrl"]], i, i = i))
+  expect_identical(pool_pull(p, tick), tick)
   ext <- mizu_submit(p[["ctrl"]], "external")
 
-  # claims 1..60 pop the deque; claim 61 is the tick's full scan, which
-  # takes the ring entry while 1 local entry still queues below it
-  for (i in 1:60) {
+  # the tick's full scan takes the ring entry ahead of the last local entry
+  for (i in seq_len(tick - 1L)) {
     expect_identical(pool_step(p), 1L)
   }
   expect_s3_class(mizu_collect(ext, timeout = 0), "mizu_timeout")
