@@ -980,23 +980,31 @@ static int holder_own(mizu_arrow_holder *hd, void *p) {
 
 /* The sentinel-derived validity of a fixed-width column with no tail
    bitmap: an owned bitmap (0xFF-prefilled — the unused high bits read
-   valid) when any element is NA, NULL when none is. 0 on allocation
-   failure. */
+   valid) when any element is NA, NULL when none is. The prefill covers the
+   known-valid prefix, so the build resumes after the first NA at its bit
+   offset. 0 on allocation failure. */
 static int holder_sentinel_valid(mizu_arrow_holder *hd, int32_t tag,
                                  const void *data, int64_t length,
                                  const void **valid, int64_t *nulls) {
-  const size_t nbytes = ((size_t) length + 7) / 8;
-  uint8_t *bmp = (uint8_t *) malloc(nbytes != 0 ? nbytes : 1);
-  if (bmp == NULL) return 0;
-  memset(bmp, 0xFF, nbytes);
-  const int64_t nn =
-    (int64_t) mizu_na_build(tag, bmp, data, (uint64_t) length, 0);
-  *nulls = nn;
-  if (nn == 0) {
-    free(bmp);
+  const uint64_t n = (uint64_t) length;
+  uint64_t first = 0;
+  while (first < n && !mizu_ext_na_at(tag, data, first)) first++;
+  if (first == n) {
     *valid = NULL;
+    *nulls = 0;
     return 1;
   }
+  const size_t nbytes = ((size_t) length + 7) / 8;
+  uint8_t *bmp = (uint8_t *) malloc(nbytes);
+  if (bmp == NULL) return 0;
+  memset(bmp, 0xFF, nbytes);
+  bmp[first >> 3] &= (uint8_t) ~(1u << (first & 7));
+  const size_t elt = mizu_type_elt_size(tag);
+  const void *suffix =
+    (const unsigned char *) data + (first + 1) * elt;
+  *nulls = 1 + (int64_t) mizu_na_build(
+    tag, bmp, suffix, n - first - 1, first + 1
+  );
   *valid = bmp;
   return holder_own(hd, bmp);
 }
@@ -1039,14 +1047,18 @@ typedef enum arrow_export_status {
 
 static arrow_export_status arrow_export_fill(mizu_arrow_holder *hd,
                                              arrow_col_plan *plans, int nb,
-                                             int *kinds) {
-  hd->regions = (mizu_shm **) calloc((size_t) nb, sizeof(mizu_shm *));
-  hd->nocount = (uint8_t *) calloc((size_t) nb, 1);
+                                             int *kinds, int need_regions) {
+  if (need_regions) {
+    hd->regions = (mizu_shm **) calloc((size_t) nb, sizeof(mizu_shm *));
+    hd->nocount = (uint8_t *) calloc((size_t) nb, 1);
+  }
   hd->bufs = (const void **) calloc((size_t) nb * 3, sizeof(void *));
-  if (hd->regions == NULL || hd->nocount == NULL || hd->bufs == NULL)
+  if (hd->bufs == NULL ||
+      (need_regions && (hd->regions == NULL || hd->nocount == NULL)))
     return ARROW_EXPORT_NOMEM;
 
   int eligible = 0;
+  size_t live = 0;
   for (int j = 0; j < nb; j++) {
     if (plans[j].kind == ARROW_COPY || plans[j].kind == ARROW_COPY_REAL)
       continue;
@@ -1071,6 +1083,7 @@ static arrow_export_status arrow_export_fill(mizu_arrow_holder *hd,
   for (int j = 0; j < nb; j++) {
     arrow_col_plan *pl = &plans[j];
     if (pl->kind == ARROW_COPY) continue;
+    live++;
     if (pl->array == NULL) return ARROW_EXPORT_CORRUPT;
     if (pl->kind == ARROW_COPY_REAL) {
       const size_t nbytes = (size_t) pl->length * sizeof(double);
@@ -1123,6 +1136,8 @@ static arrow_export_status arrow_export_fill(mizu_arrow_holder *hd,
     }
   }
 
+  /* No array can escape before the fill completes and this call returns. */
+  atomic_store_explicit(&hd->refs, live, memory_order_relaxed);
   for (int j = 0; j < nb; j++) {
     arrow_col_plan *pl = &plans[j];
     if (pl->kind == ARROW_COPY) continue;
@@ -1153,7 +1168,6 @@ static arrow_export_status arrow_export_fill(mizu_arrow_holder *hd,
     a->dictionary = NULL;
     a->private_data = hd;
     a->release = mizu_arrow_array_release;
-    atomic_fetch_add_explicit(&hd->refs, 1, memory_order_relaxed);
   }
   if (eligible &&
       (hd->prov = (arrow_prov_col *)
@@ -1188,6 +1202,7 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
   arrow_col_plan *plans =
     (arrow_col_plan *) R_alloc(n != 0 ? n : 1, sizeof(arrow_col_plan));
   int nb = 0;
+  int need_regions = 0;
 
   /* Phase 1 — the decision (the only phase that allocates SEXPs or asks
      a column for its data pointer — an ALTREP may allocate or raise
@@ -1262,6 +1277,7 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
     pl->kind = kind;
     pl->array =
       (struct ArrowArray *) R_ExternalPtrAddr(VECTOR_ELT(arrays, i));
+    if (kind != ARROW_COPY_REAL) need_regions = 1;
     INTEGER(kinds)[i] = kind;
     nb++;
   }
@@ -1276,7 +1292,7 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
   hd->pid = mizu_self_pid();
   hd->ncols = nb;
   const arrow_export_status st =
-    arrow_export_fill(hd, plans, nb, INTEGER(kinds));
+    arrow_export_fill(hd, plans, nb, INTEGER(kinds), need_regions);
   if (st != ARROW_EXPORT_OK) {
     mizu_arrow_holder_free(hd);
     Rf_error(st == ARROW_EXPORT_CORRUPT ? "mizu: corrupt arrow export call"

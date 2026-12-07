@@ -2718,3 +2718,39 @@ Status: 6920 release and 7293 debug/hook passes with zero failures or warnings
 (46 and seven expected skips); 6964 ASan/UBSan debug/hook passes with 73
 expected skips. Allocation controls, clean release objects, cross-language
 legs, R CMD check and the zero-finding rchk gate are green.
+
+## 2026-12-07 — Arrow export and map batch efficiency (c8b38a6 + working tree)
+
+A/B isolation, log only: `c8b38a6` against the working tree. R 4.6.2, Apple
+clang 21 with the usual `-flto`, M4 Pro; freshly installed identical release
+arms with no debug or test hooks. Thirty alternating AB/BA pairs per row,
+three driver warmups per arm. Each process performs three warmup exports,
+then times 1000 `mizu_as_arrow()` exports; the map row times 100000 one-element
+batches. No best-known update.
+
+The copy rows export a plain 50000-row double data frame with no NA, a first
+NA or a last NA. The wide row exports 128 eight-element double columns. The
+local and remote rows use the Phase 6 three-column view fixtures, with explicit
+local / remote region assertions. Values are microseconds per export or batch;
+spreads are IQR followed by MAD.
+
+| row | baseline median (IQR; MAD) | candidate median (IQR; MAD) | paired difference median (IQR; MAD) | paired ratio median (IQR; MAD) | slower pairs |
+|---|---:|---:|---:|---:|---:|
+| `copy-clean` | 110 (4.75; 2) | 98 (4; 2) | -13 (3; 2) | 0.884956 (0.0230856; 0.0122405) | 1/30 |
+| `copy-first-na` | 110 (1.75; 1) | 110 (2; 1) | -1 (2.75; 1.5) | 0.991111 (0.0247422; 0.0132453) | 10/30 |
+| `copy-last-na` | 110 (1.75; 1) | 98 (0.75; 0.5) | -13 (2; 1) | 0.883406 (0.0180776; 0.00840573) | 0/30 |
+| `wide` | 4240 (264; 93.5) | 4199 (202.5; 80) | -41 (130.75; 64) | 0.990115 (0.0300995; 0.0137862) | 9/30 |
+| `local` | 107.5 (3; 1.5) | 107 (2.75; 1.5) | -1 (3; 2) | 0.990826 (0.0283477; 0.0186532) | 10/30 |
+| `remote` | 87.5 (5.75; 3.5) | 86 (6; 3) | 0 (3.75; 2) | 1 (0.0437164; 0.023399) | 12/30 |
+| `map-batch` | 0.49 (0.02; 0.01) | 0.48 (0.02; 0.01) | -0.01 (0.0175; 0.01) | 0.980581 (0.0357143; 0.0194193) | 8/30 |
+
+Lazy sentinel-validity construction gives an 11.5% paired-median improvement
+on clean copies and 11.7% with a final NA, with one and zero slower pairs
+respectively. Conditional region allocations, single-count holder references
+and the reused map index pointer are neutral to modestly faster; every other
+paired difference sits within its IQR and no repeatable slowdown remains.
+
+Status: full release suite zero failures or warnings with 46 expected skips;
+7294 debug/hook passes with zero failures or warnings and seven expected skips.
+Allocation controls remain 0.000 per constant decode and 11.000 per closure
+decode; release objects and vendor integrity checks are clean.

@@ -537,8 +537,7 @@ SEXP mizu_map_write(SEXP xp, SEXP e_sexp, SEXP value) {
    template path. */
 static SEXP map_batch_impl(mizu_map_h *mh, SEXP f, SEXP dots, SEXP x,
                            SEXP base_sexp, SEXP lo_sexp, SEXP hi_sexp,
-                           SEXP char_m_sexp, SEXP sr, SEXP ei_sexp, SEXP rho) {
-  double *ei = REAL(ei_sexp);
+                           SEXP char_m_sexp, SEXP sr, double *ei, SEXP rho) {
   int tmpl = mh != NULL && mh->h.out_type != 0;
   const int raw_x = mh != NULL && x == R_NilValue &&
     mh->h.x_kind == MIZU_MORSEL_X_RAW;
@@ -697,14 +696,15 @@ static SEXP map_batch_impl(mizu_map_h *mh, SEXP f, SEXP dots, SEXP x,
 #ifdef MIZU_DEBUG
 typedef struct map_batch_call {
   mizu_map_h *mh;
-  SEXP f, dots, x, base_sexp, lo_sexp, hi_sexp, char_m_sexp, sr, ei_sexp, rho;
+  SEXP f, dots, x, base_sexp, lo_sexp, hi_sexp, char_m_sexp, sr, rho;
+  double *ei;
 } map_batch_call;
 
 static SEXP map_batch_run(void *data) {
   map_batch_call *call = (map_batch_call *) data;
   return map_batch_impl(call->mh, call->f, call->dots, call->x,
                         call->base_sexp, call->lo_sexp, call->hi_sexp,
-                        call->char_m_sexp, call->sr, call->ei_sexp, call->rho);
+                        call->char_m_sexp, call->sr, call->ei, call->rho);
 }
 #endif
 
@@ -721,12 +721,12 @@ SEXP mizu_map_batch(SEXP xp, SEXP f, SEXP dots, SEXP x, SEXP base_sexp,
 #ifdef MIZU_DEBUG
   if (mh != NULL) {
     map_batch_call call = { mh, f, dots, x, base_sexp, lo_sexp, hi_sexp,
-                            char_m_sexp, sr, ei_sexp, rho };
+                            char_m_sexp, sr, rho, ei };
     return map_use_protect(mh, map_batch_run, &call);
   }
 #endif
   return map_batch_impl(mh, f, dots, x, base_sexp, lo_sexp, hi_sexp,
-                        char_m_sexp, sr, ei_sexp, rho);
+                        char_m_sexp, sr, ei, rho);
 }
 
 /* The output area's gather storage type: an int64 area reads as unclassed

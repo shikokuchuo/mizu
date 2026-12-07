@@ -1795,11 +1795,18 @@ test_that("a map output view exports zero-copy", {
   on.exit(pool_end(p))
   x <- as.double(1:200)
   vd <- map_view(p, x, function(i) i / 4, numeric(1))
-  vi <- map_view(p, x, function(i) if (i == 2) NA else as.integer(i), 1L)
+  vi <- map_view(
+    p,
+    x,
+    function(i) if (i %in% c(1, 2, 8, 9, 200)) NA else as.integer(i),
+    1L
+  )
   vl <- map_view(
     p,
     x,
-    function(i) bit64::as.integer64(i),
+    function(i) {
+      bit64::as.integer64(if (i %in% c(1, 8, 9, 200)) NA else i)
+    },
     bit64::integer64(1)
   )
   vr <- map_view(p, x, function(i) as.raw(i), raw(1))
@@ -1814,13 +1821,15 @@ test_that("a map output view exports zero-copy", {
     list(format = "g", length = 200L, nulls = 0L, value = x / 4)
   )
   want <- 1:200
-  want[2L] <- NA
+  want[c(1L, 2L, 8L, 9L, 200L)] <- NA
   got <- arrow_read(mizu_as_arrow(vi))
-  expect_identical(got[c("format", "nulls")], list(format = "i", nulls = 1L))
+  expect_identical(got[c("format", "nulls")], list(format = "i", nulls = 5L))
   expect_identical(got$value, want)
+  want64 <- x
+  want64[c(1L, 8L, 9L, 200L)] <- NA
   expect_identical(
-    arrow_read(mizu_as_arrow(vl))[c("format", "value")],
-    list(format = "l", value = x)
+    arrow_read(mizu_as_arrow(vl))[c("format", "nulls", "value")],
+    list(format = "l", nulls = 4L, value = want64)
   )
   st <- mizu_as_arrow(vr)
   expect_identical(st$get_schema()$format, "C")
@@ -1960,6 +1969,11 @@ test_that("a double keeps NaN as a value on the borrow and the copy", {
   expect_identical(arrow_read(mizu_as_arrow(v)), want)
   expect_identical(arrow_read(mizu_as_arrow(v)), want) # no stale clean memo
   expect_identical(arrow_read(mizu_as_arrow(want$value)), want)
+  boundary <- c(NA_real_, NaN, 1:5, NA_real_, NA_real_, NaN, 11:20, NA_real_)
+  expect_identical(
+    arrow_read(mizu_as_arrow(boundary)),
+    list(format = "g", length = 21L, nulls = 4L, value = boundary)
+  )
   back <- nanoarrow::convert_array_stream(
     mizu_as_arrow(data.frame(v = want$value))
   )
@@ -2121,7 +2135,7 @@ test_that("the export borrows fixed-width views across the NA forms", {
   ex <- arrow_export(data.frame(x = vx))
   expect_true(ex$kinds[[1L]] != arrow_kinds("copy"))
   expect_identical(array_value(ex$arrays[[1L]], nanoarrow::na_double()), x)
-  # no NAs: the built bitmap scans all-valid and frees
+  # no NAs: the scan allocates no bitmap
   y <- runif(40000)
   mizu_send(p$host, y)
   vy <- mizu_recv(p$peer, 5)
