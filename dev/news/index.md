@@ -49,6 +49,9 @@
 - [`mizu_cancel()`](https://shikokuchuo.net/mizu/dev/reference/mizu_cancel.md)
   on a collected map handle no longer disrupts a later run of the same
   prepared map.
+- [`mizu_cancel()`](https://shikokuchuo.net/mizu/dev/reference/mizu_cancel.md)
+  after a map promise is rejected by pool shutdown now returns `FALSE`
+  instead of attempting to cancel the settled handle.
 - New
   [`mizu_recv_batch_async()`](https://shikokuchuo.net/mizu/dev/reference/mizu_recv_async.md):
   the promise counterpart of
