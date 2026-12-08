@@ -144,8 +144,9 @@ mizu_channel <- function(
 #' genuine `INT64_MIN` reads as `NA_integer64_` in R, and an `NA_integer64_`
 #' arrives as `INT64_MIN` in Python.
 #'
-#' From a non-R peer, only vectors and strings are legal payloads. Anything else
-#' (a pymizu codec stream or a pickle) is declined, and the receive raises a
+#' From a non-R peer, scalars, vectors, strings, lists, dictionaries, and
+#' supported attributed values cross through the interchange format. A
+#' pymizu-private codec or pickle stream is declined, and the receive raises a
 #' classed `mizu_error_python_payload` error (see [mizu_error]). The declined
 #' message is consumed, so the channel keeps flowing.
 #'

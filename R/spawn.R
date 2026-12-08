@@ -286,8 +286,8 @@ py_module_launcher <- function(python, module, stdout, stderr) {
 #'
 #' The interpreter is probed for pymizu when the launcher is created, so a
 #' missing interpreter or package errors here, before any channel or pool is
-#' created. The payload rules for a non-R channel peer apply: only vectors and
-#' strings cross (see [mizu_send()]).
+#' created. The portable interchange payload rules for a non-R channel peer
+#' apply (see [mizu_send()]).
 #'
 #' @param python path to the Python interpreter. The default looks up
 #'   `python3` on the `PATH`.

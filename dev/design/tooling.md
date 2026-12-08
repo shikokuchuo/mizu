@@ -13,7 +13,7 @@ The fixture set is `cases.txt`, `corpus.txt`, the hand-authored per-binding read
 and the independent binding-policy `policy-parity.txt`; all five ride the same content-sensitive dirty-tree provenance as the core.
 `tools/test-hooks.sh` copies the tree, builds with `MIZU_DEBUG=1 MIZU_TEST_HOOKS=1` into a separate library, runs the full suite and the allocation controls,
 then explicitly undefines both for a release rebuild.
-It positively checks debug/hook symbols and rejects `mizu_test_*`, `mizu_pool_stop_test_hook`, `mizu_arrow_rows` and assertion helpers from release while requiring production `mizu_arrow_write`.
+It positively checks debug/hook symbols and rejects `mizu_test_*`, `mizu_pool_stop_test_hook`, `mizu_view_protect_test_hook`, `mizu_arrow_rows` and assertion helpers from release while requiring production `mizu_arrow_write`.
 The guarded seams cover notify unwind / endpoint failures and state, direct task decoding and allocation counts, empty paths, byte-reservation failure/overflow and writer short/longjmp,
 read-header mutation, nested outcome cancellation, and keeper-reserve failure.
 `mizu_pool_dump()`'s per-task `waiter` word is the stale-announce oracle.

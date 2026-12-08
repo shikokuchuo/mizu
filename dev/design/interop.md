@@ -23,4 +23,4 @@ re-read while 0) is the worker language, and a plain `mizu_submit()` on a foreig
 
 ## Channel payload limits
 
-Only vectors and strings cross a channel; anything else from Python is declined with a "Python payload" error, consumed rather than wedging the ring.
+Foreign channel values use the `'I'` grammar: scalars, atomic vectors and strings, lists/dicts, and the whitelisted attribute shapes cross; a channel REF leaf declines informatively. A pymizu-private codec or pickle stream raises a "Python payload" error on receive and is consumed rather than wedging the ring.

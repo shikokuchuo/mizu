@@ -272,11 +272,8 @@ test_that("the async verbs error informatively without later/promises installed"
   skip_if_no_child_mizu()
   # isolation needs later/promises out of .Library (include.site = FALSE
   # drops the site library; the system library cannot be hidden)
-  syslib <- normalizePath(.Library)
-  in_syslib <- vapply(
-    c("later", "promises"),
-    function(pkg) identical(normalizePath(dirname(find.package(pkg))), syslib),
-    TRUE
+  in_syslib <- file.exists(
+    file.path(.Library, c("later", "promises"), "Meta", "package.rds")
   )
   skip_if(any(in_syslib), "later/promises installed in the system library")
   # an installed mizu in a private library: later/promises stay invisible
