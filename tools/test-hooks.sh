@@ -43,7 +43,7 @@ env -u MIZU_DEBUG -u MIZU_TEST_HOOKS \
 release_so=$(find "$work/lib-release/mizu/libs" -maxdepth 1 -type f \
   \( -name 'mizu.so' -o -name 'mizu.dll' \) | head -1)
 if nm "$release_so" | grep -E \
-    'mizu_test_|mizu_pool_stop_test_hook|mizu_arrow_rows|mizu_(r_)?assert' \
+    'mizu_test_|mizu_pool_stop_test_hook|mizu_view_protect_test_hook|mizu_arrow_rows|mizu_(r_)?assert' \
     >/dev/null || \
     strings "$release_so" | grep -F 'assertion failed:' >/dev/null; then
   echo 'release library contains hook or assertion code' >&2

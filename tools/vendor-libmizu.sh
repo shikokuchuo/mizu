@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="e7757f89e2f369ec2b4300c2bf35965fb061c0f0"  # libmizu: Add MIZH validity setter carve anchors
+PIN="a087103d301278b08c45b913dd9c01d878a331da"  # libmizu: Enforce view tail protection (#34)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
