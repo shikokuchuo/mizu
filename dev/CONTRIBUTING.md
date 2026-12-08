@@ -54,6 +54,8 @@ Conventions:
   deterministic in-process harnesses (`channel_pair()`, `pool_pair()`).
 - `dev/vignettes/`: the pre-computed vignette sources; rendered output
   lands in `vignettes/`.
+- `dev/design/`: internal design notes, one file per subsystem.
+  `AGENTS.md` says which to read before changing what.
 
 ## Code of conduct
 
