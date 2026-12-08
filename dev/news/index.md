@@ -2,6 +2,8 @@
 
 ## mizu (development version)
 
+- Zero-copy views now fail to open if their payload pages cannot be made
+  read-only, instead of returning a writable view.
 - [`mizu_current_pool()`](https://shikokuchuo.net/mizu/dev/reference/mizu_current_pool.md)
   is restored on every task exit, including an erroring task, so later
   tasks no longer depend on garbage collection to recover it.

@@ -58,8 +58,8 @@ first task.
 
 The interpreter is probed for pymizu when the launcher is created, so a
 missing interpreter or package errors here, before any channel or pool
-is created. The payload rules for a non-R channel peer apply: only
-vectors and strings cross (see
+is created. The portable interchange payload rules for a non-R channel
+peer apply (see
 [`mizu_send()`](https://shikokuchuo.net/mizu/dev/reference/mizu_send.md)).
 
 ## Examples
