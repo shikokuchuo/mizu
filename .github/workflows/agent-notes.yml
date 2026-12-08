@@ -1,0 +1,17 @@
+name: agent-notes
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  agent-notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check AGENTS.md and the design notes
+        run: python3 tools/check_agents_md.py

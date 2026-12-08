@@ -1,0 +1,18 @@
+# Names the agent notes mention that live outside this repository.
+# R, testthat and tooling
+expect_r6_class
+mcp__r__repl
+R_MAKEVARS_USER
+rchk.sh
+ghcr.io/r-hub/containers/rchk
+# libmizu, not vendored here
+bytes.c
+ext.c
+test_paired_ab
+# mori
+tools/vendor.sh
+# pymizu
+_MapOutView
+frame_export
+recv_async
+recv_batch_async
