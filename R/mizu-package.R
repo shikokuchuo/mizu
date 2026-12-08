@@ -58,4 +58,4 @@ init_gc_boundary <- function() {
 
 # No .onUnload: the DLL must stay mapped — live handles carry finalizers
 # into it, and unloading would leave R calling unmapped code at process
-# exit. R_unload_mizu covers any forced unload (e.g. pkgload).
+# exit. R_unload_mizu covers a forced unload once those handles are gone.

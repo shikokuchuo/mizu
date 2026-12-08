@@ -8,6 +8,10 @@ test_that(".onLoad's platform probe passes on this platform", {
 
 test_that("a forced DLL unload runs the teardown and leaves a clean process", {
   skip_if_no_child_mizu()
+  expect_s3_class(
+    getNativeSymbolInfo("R_unload_mizu", getLoadedDLLs()[["mizu"]]),
+    "NativeSymbolInfo"
+  )
   f <- tfile()
   mizu:::mizu_spawn(sprintf(
     '
@@ -20,7 +24,9 @@ test_that("a forced DLL unload runs the teardown and leaves a clean process", {
     mizu_send(ch, 1:10)
     stopifnot(identical(mizu_recv(ch, 10), 1:10))
     mizu_close(ch, 10)
-    gc()
+    # Native-backed wrappers must finalize before dlclose.
+    rm(p, t, ch)
+    invisible(gc())
     dyn.unload(getLoadedDLLs()[["mizu"]][["path"]])
     stopifnot(is.null(getLoadedDLLs()[["mizu"]]))
     writeLines("ok", %s)

@@ -445,7 +445,9 @@ static void mizu_priv_fini(void) {
 
 void R_init_mizu(DllInfo *dll) {
   R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
-  R_useDynamicSymbols(dll, FALSE);
+  /* R resolves R_unload_mizu through the dynamic-symbol gate; forced symbols
+     still reject string-based native calls. */
+  R_useDynamicSymbols(dll, TRUE);
   R_forceSymbols(dll, TRUE);
   mizu_priv_init();
   mizu_cond_init();
