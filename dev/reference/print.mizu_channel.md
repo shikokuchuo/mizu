@@ -66,7 +66,7 @@ print(x, ...)
 ``` r
 p <- mizu_pool()
 p
-#> <mizu_pool /mizu_1dc6_1c7c7991: controller, 1/1 workers live, 0 pending>
+#> <mizu_pool /mizu_1d9b_1b687b16: controller, 1/1 workers live, 0 pending>
 t <- mizu_submit(p, 1 + 1)
 t
 #> <mizu_task: ok>
