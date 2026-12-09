@@ -1,19 +1,15 @@
 # The load-time platform gate (64-bit pointer width, then the pidfd probe
-# on Linux) lives in mizu_onload_probe; the unload path (R_unload_mizu) is
-# exercised only by an actual DLL unload.
+# on Linux) lives in mizu_onload_probe.
 
 test_that(".onLoad's platform probe passes on this platform", {
   expect_null(.Call(mizu:::mizu_onload_probe))
 })
 
-test_that("a forced DLL unload runs the teardown and leaves a clean process", {
+test_that("a forced DLL unload of a quiescent package leaves a clean exit", {
   skip_if_no_child_mizu()
-  expect_s3_class(
-    getNativeSymbolInfo("R_unload_mizu", getLoadedDLLs()[["mizu"]]),
-    "NativeSymbolInfo"
-  )
-  f <- tfile()
-  mizu:::mizu_spawn(sprintf(
+  # The exit status is the assertion: a finalizer or thread left pointing
+  # into the unmapped DLL crashes the child at exit.
+  status <- child_status(
     '
     library(mizu)
     p <- mizu_pool(n_workers = 1L)
@@ -29,10 +25,7 @@ test_that("a forced DLL unload runs the teardown and leaves a clean process", {
     invisible(gc())
     dyn.unload(getLoadedDLLs()[["mizu"]][["path"]])
     stopifnot(is.null(getLoadedDLLs()[["mizu"]]))
-    writeLines("ok", %s)
-  ',
-    deparse(f)
-  ))
-  expect_true(wait_for_file(f, 30))
-  expect_identical(readLines(f), "ok")
+  '
+  )
+  expect_identical(status, 0L)
 })

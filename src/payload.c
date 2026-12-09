@@ -125,10 +125,6 @@ void mizu_payload_init(void) {
 #endif
 }
 
-void mizu_payload_fini(void) {
-  R_ReleaseObject(empty_args);
-}
-
 // Spill staging ------------------------------------------------------------
 
 NORET static void payload_reservation_raise(size_t n) {

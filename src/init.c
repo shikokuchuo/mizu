@@ -438,16 +438,9 @@ static void mizu_priv_init(void) {
   R_PreserveObject(mizu_precious);
 }
 
-static void mizu_priv_fini(void) {
-  R_ReleaseObject(mizu_precious);
-  mizu_precious = R_NilValue;
-}
-
 void R_init_mizu(DllInfo *dll) {
   R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
-  /* R resolves R_unload_mizu through the dynamic-symbol gate; forced symbols
-     still reject string-based native calls. */
-  R_useDynamicSymbols(dll, TRUE);
+  R_useDynamicSymbols(dll, FALSE);
   R_forceSymbols(dll, TRUE);
   mizu_priv_init();
   mizu_cond_init();
@@ -467,21 +460,9 @@ void R_init_mizu(DllInfo *dll) {
   UNPROTECT(1);
 }
 
-/* Called by R if the DLL is ever unloaded (the package deliberately has no
-   .onUnload — see R/mizu-package.R — so this is dev-tooling territory):
-   death-listener teardown, then the singleton releases in reverse init
-   order, then the precious root. The ALTREP class registrations stay — R
-   has no unregister. */
-void R_unload_mizu(DllInfo *dll) {
-  /* the notify watches ride the death-listener machinery: stop them first */
-  mizu_notify_fini();
-  mizu_death_listener_teardown();
-  mizu_view_altrep_fini();
-  mizu_interop_fini();
-  mizu_zc_fini();
-  mizu_pool_fini();
-  mizu_channel_fini();
-  mizu_payload_fini();
-  mizu_cond_fini();
-  mizu_priv_fini();
-}
+/* No R_unload_mizu, by design. A forced unload is safe only once every
+   native-backed object is finalized, and then nothing is left to tear down:
+   the core joins its own listener thread at dlclose where the image really
+   unmaps. Where the image stays mapped (macOS, musl) surviving handles keep
+   working, and a teardown here would stop their watches and release the
+   singletons under them. */

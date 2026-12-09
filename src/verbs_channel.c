@@ -38,15 +38,6 @@ void mizu_channel_init(void) {
   UNPROTECT(1);
 }
 
-void mizu_channel_fini(void) {
-  R_ReleaseObject(mizu_decline_python);
-  R_ReleaseObject(mizu_sent_gone);
-  R_ReleaseObject(mizu_sent_closed);
-  R_ReleaseObject(mizu_sent_timeout);
-  R_ReleaseObject(mizu_sent_full);
-  R_ReleaseObject(mizu_class_channel);
-}
-
 // Handle access -------------------------------------------------------------------
 
 static mizu_r_handle *chan_peek(SEXP xp) {

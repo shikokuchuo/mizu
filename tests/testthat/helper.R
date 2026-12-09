@@ -334,6 +334,24 @@ child_mizu_ok <- local({
   }
 })
 
+# Run `expr` (a string of R code) in a fresh child to completion and return
+# its exit status: mizu_spawn's runner and libpath propagation, but waited
+# on, so a crash at child exit is visible
+child_status <- function(expr, timeout = 60) {
+  root <- getNamespaceInfo(asNamespace("mizu"), "path")
+  system2(
+    mizu:::rscript_path(),
+    c(
+      shQuote(mizu:::mizu_child_script(root)),
+      mizu:::to_hex(expr),
+      vapply(.libPaths(), mizu:::to_hex, character(1L), USE.NAMES = FALSE)
+    ),
+    stdout = FALSE,
+    stderr = FALSE,
+    timeout = timeout
+  )
+}
+
 skip_if_no_child_mizu <- function() {
   testthat::skip_on_cran()
   testthat::skip_if_not(
