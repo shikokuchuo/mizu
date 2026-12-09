@@ -120,16 +120,6 @@ void mizu_zc_init(void) {
   mizu_view_set_open_hook(mizu_zc_open);
 }
 
-void mizu_zc_fini(void) {
-  /* no release — the precious root outlives it (the unload order) */
-  mizu_priv_set(MIZU_PRIV_ZC_MARKS, R_NilValue);
-  mizu_priv_set(MIZU_PRIV_GC_MINOR, R_NilValue);
-  mizu_zc_armed = 0;
-  mizu_zc_nmarks = 0;
-  for (int i = 0; i < ZC_ARMED_SLOTS; i++) zc_armed_recent[i] = NULL;
-  zc_armed_next = 0;
-}
-
 // View release ------------------------------------------------------------------
 
 /* One per wrapped view: the refcount sub, armed only after the add lands

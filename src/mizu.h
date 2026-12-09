@@ -852,8 +852,7 @@ mizu_shm *mizu_shm_unwrap(SEXP x);
    precious list beyond the read-only singletons and sentinels. Every
    mutable or cached package-level SEXP rides a slot here; the root's
    identity never changes (slot contents may — the zc mark list grows, the
-   view cache wraps rotate). Preserved first at load, released last at
-   unload. */
+   view cache wraps rotate). Preserved first at load and never released. */
 enum {
   MIZU_PRIV_ZC_MARKS,          /* zc.c: REFHELD mark list (growable) */
   MIZU_PRIV_VIEW_WRAPS,        /* view.c: consumer-mapping cache wraps
@@ -893,12 +892,10 @@ typedef enum ntfy_mode {
   NTFY_MAP = 3
 } ntfy_mode;
 
-/* The notify bridge (notify_r.c): init installs its tags/symbols, fini
-   (before the death-listener teardown the watches ride on) stops every
-   live watch, and the handle teardown is called by the handle finalizers
-   and the destroy/close veneers ahead of the core destroy. */
+/* The notify bridge (notify_r.c): init installs its tags/symbols, and the
+   handle teardown is called by the handle finalizers and the destroy/close
+   veneers ahead of the core destroy. */
 void mizu_notify_init(void);
-void mizu_notify_fini(void);
 void mizu_r_notify_teardown(mizu_r_handle *h);
 
 void mizu_cond_init(void);
@@ -911,12 +908,6 @@ void mizu_pool_init(void);
 void mizu_map_init(void);
 void mizu_zc_init(void);
 void mizu_interop_init(void);
-void mizu_interop_fini(void);
-void mizu_zc_fini(void);
-void mizu_payload_fini(void);
-void mizu_channel_fini(void);
-void mizu_pool_fini(void);
-void mizu_cond_fini(void);
 
 /* map.c's srcref strip, shared with the codec's closure and task writes. */
 extern SEXP mizu_srcref_sym;

@@ -29,7 +29,7 @@ The flow reverses for the view layer: `src/view.h`, `src/view.c`, `src/serialize
 the exact-size serialize streams) are first-class sources — mizu is their upstream, and mori vendors them from this repo (`tools/vendor.sh` there),
 applying the reverse substitution set (`mizu_view_` → `mori_`, the libmizu region names → mori's vendored names, and the class names / extptr tags / error prefix onto mori's namespace).
 The embedder-only stretches mori strips after substitution (the hook setters, the u64 landing class, the attrs interchange parse/match island, the exported layout wrappers,
-the remote-leaf directory walk, `mizu_view_release_now`, `mizu_view_altrep_fini`,
+the remote-leaf directory walk, `mizu_view_release_now`,
 the strict `mizu_view_is_int64`) are bracketed by paired `/* mori-vendor: strip begin <key> */` / `/* mori-vendor: strip end <key> */` comments:
 mori's script deletes exactly those blocks and greps the result for their symbols.
 These markers are load-bearing vendoring anchors — keep them paired, keep the key spellings, move them with their code, and give any new embedder-only surface its own pair;
@@ -52,6 +52,11 @@ and the `mizu_status` → sentinel / classed-error mapping.
 The helpers both files need — the handle unwrap and fork guard, the create/attach/join thread-local raise, pow2, the suffix and identity-pair validations — live once in `src/verbs.c`,
 declared in `src/mizu.h`.
 Registration strings are plain `mizu_*`; where a core verb already owns the name, the C function carries a `_call` suffix (`{"mizu_channel_create", &mizu_channel_create_call, ...}`).
+Dynamic symbol lookup is off and symbols are forced (`R_useDynamicSymbols(dll, FALSE)`, `R_forceSymbols(dll, TRUE)`): R resolves registered routines only, and only as symbol objects.
+Normal namespace unloading leaves the DLL mapped for live-handle finalizers, and there is deliberately no `R_unload_mizu()`.
+A forced DLL unload requires every native-backed object to be finalized and every queued native drain to have run; nothing can make `dlclose()` safe while those code references survive.
+Once they are gone there is nothing left for the package to tear down: where the image really unmaps (Linux glibc) the core's own `atexit` registration joins the listener thread at `dlclose()`.
+Where it stays mapped (macOS) surviving handles keep working across the unload and a reload re-runs `R_init_mizu()` over the same statics, so a teardown would stop their notify watches and release the singletons under them.
 
 ## Constants seam
 

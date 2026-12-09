@@ -32,12 +32,6 @@ void mizu_pool_init(void) {
   UNPROTECT(1);
 }
 
-void mizu_pool_fini(void) {
-  R_ReleaseObject(mizu_pool_map_cap_names);
-  R_ReleaseObject(mizu_class_task);
-  R_ReleaseObject(mizu_class_pool);
-}
-
 // Handle access -------------------------------------------------------------------
 
 static mizu_r_handle *pool_peek(SEXP xp) {

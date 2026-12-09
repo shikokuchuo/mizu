@@ -140,10 +140,6 @@ void mizu_cond_init(void) {
   R_PreserveObject(mizu_caught_class);
 }
 
-void mizu_cond_fini(void) {
-  R_ReleaseObject(mizu_caught_class);
-}
-
 /* Provenance, not class (the mizu_sentinel_check discipline): TRUE only for
    a box this file built. */
 int mizu_caught_check(SEXP x) {

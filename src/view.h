@@ -158,13 +158,9 @@ const void *mizu_view_data_ro(SEXP x);
 
 /* mori-vendor: strip begin altrep-fini-comment */
 /* The embedder roots a fresh NIL-filled VECSXP(MIZU_VIEW_CACHE_MAX) for the
-   session and hands it over; the layer borrows it (no preserve). fini
-   completes the unload: the individually preserved singletons' release. */
+   session and hands it over; the layer borrows it (no preserve). */
 /* mori-vendor: strip end altrep-fini-comment */
 void mizu_view_altrep_init(DllInfo *dll, SEXP cache_wraps);
-/* mori-vendor: strip begin altrep-fini-decl */
-void mizu_view_altrep_fini(void);
-/* mori-vendor: strip end altrep-fini-decl */
 
 /* bit64-compatible int64: the class singleton (constructed and preserved in
    mizu_view_altrep_init; its interned CHARSXP doubles as the probe's

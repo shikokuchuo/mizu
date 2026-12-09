@@ -3282,7 +3282,7 @@ void mizu_view_altrep_init(DllInfo *dll, SEXP cache_wraps) {
   mizu_view_owned_tag = Rf_install(MIZU_VIEW_TAG_OWNED);
 
   /* the integer64 class singleton: a STRSXP does not self-root like an
-     interned tag, so preserve it explicitly (released at fini) */
+     interned tag, so preserve it explicitly */
   mizu_view_int64_class = Rf_mkString("integer64");
   R_PreserveObject(mizu_view_int64_class);
 
@@ -3352,8 +3352,3 @@ void mizu_view_altrep_init(DllInfo *dll, SEXP cache_wraps) {
   R_set_altrep_Unserialize_method(mizu_view_string_class, mizu_view_string_Unserialize);
 }
 
-/* mori-vendor: strip begin altrep-fini */
-void mizu_view_altrep_fini(void) {
-  R_ReleaseObject(mizu_view_int64_class);
-}
-/* mori-vendor: strip end altrep-fini */

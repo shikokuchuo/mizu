@@ -30,7 +30,6 @@ static int mizu_notify_on_main(void) {
 #endif
 
 typedef struct mizu_r_notify_s {
-  struct mizu_r_notify_s *next;   /* the live-record registry (unload fini) */
   mizu_r_handle *rh;              /* back-pointer, NULL after teardown */
   _Atomic int scheduled;          /* coalescing flag: one drain per burst */
   _Atomic int refs;               /* create + armed + scheduled callbacks */
@@ -82,7 +81,6 @@ _Static_assert(sizeof ntfy_labels / sizeof ntfy_labels[0] == NTFY_MAP + 1,
 static void ntfy_reg_free(mizu_r_notify *rec);
 
 static mizu_notify_schedule_fn mizu_eln2;
-static mizu_r_notify *mizu_notify_registry;
 static SEXP mizu_ntfy_chan_tag;
 static SEXP mizu_ntfy_pool_tag;
 static SEXP mizu_ntfy_task_tag;
@@ -122,23 +120,11 @@ static void mizu_load_later(void) {
                               mizu_notify_drain);
 }
 
-// The record registry (R_unload_mizu stops every live watch) -------------------
-
 static void mizu_r_notify_free(mizu_r_notify *rec) {
   MIZU_R_ASSERT(mizu_notify_on_main());
   MIZU_R_ASSERT(rec->rh == NULL && !rec->armed && !rec->watching);
   MIZU_R_ASSERT(rec->n == 0 && rec->ents == NULL);
   MIZU_R_ASSERT(atomic_load_explicit(&rec->refs, memory_order_acquire) == 0);
-  if (mizu_notify_registry == rec) {
-    mizu_notify_registry = rec->next;
-  } else {
-    for (mizu_r_notify *r = mizu_notify_registry; r != NULL; r = r->next) {
-      if (r->next == rec) {
-        r->next = rec->next;
-        break;
-      }
-    }
-  }
   free(rec);
 }
 
@@ -147,22 +133,6 @@ static void mizu_r_notify_unref(mizu_r_notify *rec) {
   const int refs = atomic_fetch_sub_explicit(&rec->refs, 1, memory_order_acq_rel);
   MIZU_R_ASSERT(refs > 0);
   if (refs == 1) mizu_r_notify_free(rec);
-}
-
-/* Records stay; their handles' teardown unrefs as usual. */
-void mizu_notify_fini(void) {
-  MIZU_R_ASSERT(mizu_notify_on_main());
-  for (mizu_r_notify *rec = mizu_notify_registry; rec != NULL;
-       rec = rec->next) {
-    if (rec->watching) {
-      rec->watching = 0;
-      if (rec->is_pool) {
-        (void) mizu_pool_notify_unwatch((mizu_pool *) rec->rh->core);
-      } else {
-        (void) mizu_channel_notify_unwatch((mizu_channel *) rec->rh->core);
-      }
-    }
-  }
 }
 
 /* Handle teardown (the finalizers and the destroy/close veneers): tombstone
@@ -236,8 +206,8 @@ static void mizu_notify_drain(void *data) {
 
 // Shared record plumbing ----------------------------------------------------------
 
-/* First-arm record create: later loaded (raises), the record on the
-   registry, the create ref held until teardown. */
+/* First-arm record create: later loaded (raises), the create ref held
+   until teardown. */
 static mizu_r_notify *mizu_r_notify_alloc(mizu_r_handle *h, int is_pool) {
   MIZU_R_ASSERT(mizu_notify_on_main());
   MIZU_R_ASSERT(h->notify == NULL);
@@ -248,8 +218,6 @@ static mizu_r_notify *mizu_r_notify_alloc(mizu_r_handle *h, int is_pool) {
   rec->is_pool = is_pool;
   atomic_init(&rec->scheduled, 0);
   atomic_init(&rec->refs, 1);
-  rec->next = mizu_notify_registry;
-  mizu_notify_registry = rec;
   h->notify = rec;
   MIZU_R_ASSERT(atomic_load_explicit(&rec->refs, memory_order_relaxed) == 1);
   return rec;
