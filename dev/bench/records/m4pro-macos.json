@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "protocol": 1,
+  "driver": {"commit": "8ffd2b1babd077b0763b90178ff062c02b2695e9", "source_sha256": "dfa75b7e3e756d87387eed0946bd6b32a17bc22b703d922907f8ed4bd1f94aa1"},
+  "platform": {"id": "m4pro-macos", "cpu": "Apple M4 Pro", "os_family": "macos"},
+  "toolchain": {"language": "R 4.6.2", "compiler": "Apple clang 21.0.0", "flags": "-falign-functions=64 -Wall -g -O2 -flto", "dependencies": {"bench": "1.1.4"}},
+  "runner": "ee39d7e84ab3ac7a01c93b51cf0f496fb494be20",
+  "date": "2026-12-10",
+  "os": "macOS 27.2.1",
+  "rows": [
+    {"id": "seq.channel", "unit": "us/rt", "better": "lower", "tags": ["core", "channel"]},
+    {"id": "seq.pool", "unit": "us/task", "better": "lower", "tags": ["core", "pool"]},
+    {"id": "pipe.channel", "unit": "rt/s", "better": "higher", "tags": ["core", "channel"]},
+    {"id": "pipe.channel_batch", "unit": "rt/s", "better": "higher", "tags": ["core", "channel"]},
+    {"id": "pipe.pool", "unit": "tasks/s", "better": "higher", "tags": ["core", "pool"]},
+    {"id": "pipe.pool_batch", "unit": "tasks/s", "better": "higher", "tags": ["core", "pool"]},
+    {"id": "payload.8KB", "unit": "us/task", "better": "lower", "tags": ["core", "pool", "payload"]},
+    {"id": "payload.800KB", "unit": "us/task", "better": "lower", "tags": ["core", "pool", "payload"]},
+    {"id": "payload.8MB", "unit": "us/task", "better": "lower", "tags": ["core", "pool", "payload"]},
+    {"id": "fanout.pool", "unit": "tasks/s", "better": "higher", "tags": ["core", "pool"]},
+    {"id": "stream.channel", "unit": "msg/s", "better": "higher", "tags": ["core", "channel"]},
+    {"id": "map.plain", "unit": "us/elt", "better": "lower", "tags": ["core", "map"]},
+    {"id": "map.template", "unit": "us/elt", "better": "lower", "tags": ["core", "map"]},
+    {"id": "map.seed", "unit": "us/elt", "better": "lower", "tags": ["core", "map"]},
+    {"id": "map.prepared", "unit": "us/elt", "better": "lower", "tags": ["core", "map"]}
+  ],
+  "slots": {
+    "minor": {
+      "ref": "v0.1.0",
+      "commit": "d1d28f12e2367b8d4e1e253480cbd9722a7825e4",
+      "values": {
+        "seq.channel": {"median": 0.702383, "mad": 0.00454844, "min": 0.686527},
+        "seq.pool": {"median": 0.933099, "mad": 0.00697666, "min": 0.920259},
+        "pipe.channel": {"median": 1655100.0, "mad": 11596.3, "min": 1606370.0},
+        "pipe.channel_batch": {"median": 19005200.0, "mad": 83032.6, "min": 17817300.0},
+        "pipe.pool": {"median": 625658.0, "mad": 4371.49, "min": 559563.0},
+        "pipe.pool_batch": {"median": 2850220.0, "mad": 18369.2, "min": 2633860.0},
+        "payload.8KB": {"median": 3.35629, "mad": 0.0508016, "min": 3.27321},
+        "payload.800KB": {"median": 44.0583, "mad": 0.89749, "min": 41.6746},
+        "payload.8MB": {"median": 384.831, "mad": 5.39458, "min": 371.144},
+        "fanout.pool": {"median": 346856.0, "mad": 3703.6, "min": 335381.0},
+        "stream.channel": {"median": 40244800.0, "mad": 439114.0, "min": 38698600.0},
+        "map.plain": {"median": 0.0987444, "mad": 0.000858212, "min": 0.0953596},
+        "map.template": {"median": 0.0579247, "mad": 0.000515821, "min": 0.0569874},
+        "map.seed": {"median": 0.106782, "mad": 0.00142282, "min": 0.103534},
+        "map.prepared": {"median": 0.0931908, "mad": 0.000812948, "min": 0.0920117}
+      }
+    },
+    "latest": {
+      "ref": "v0.1.1",
+      "commit": "82fe01b9018c9a0c41e13e99ad64852c767136c2",
+      "values": {
+        "seq.channel": {"median": 0.6955, "mad": 0.0048626, "min": 0.684755},
+        "seq.pool": {"median": 0.932824, "mad": 0.00558881, "min": 0.914002},
+        "pipe.channel": {"median": 1656440.0, "mad": 16419.6, "min": 1525330.0},
+        "pipe.channel_batch": {"median": 18982500.0, "mad": 97076.2, "min": 17017500.0},
+        "pipe.pool": {"median": 624976.0, "mad": 2574.97, "min": 576848.0},
+        "pipe.pool_batch": {"median": 2830300.0, "mad": 13821.9, "min": 2301000.0},
+        "payload.8KB": {"median": 3.38879, "mad": 0.0367693, "min": 3.31683},
+        "payload.800KB": {"median": 43.7028, "mad": 0.71176, "min": 40.4608},
+        "payload.8MB": {"median": 382.441, "mad": 3.24447, "min": 370.415},
+        "fanout.pool": {"median": 365079.0, "mad": 3453.49, "min": 344139.0},
+        "stream.channel": {"median": 39567500.0, "mad": 518453.0, "min": 38101500.0},
+        "map.plain": {"median": 0.0991496, "mad": 0.00117654, "min": 0.0910472},
+        "map.template": {"median": 0.0576656, "mad": 0.000599461, "min": 0.0566712},
+        "map.seed": {"median": 0.106507, "mad": 0.000803682, "min": 0.103908},
+        "map.prepared": {"median": 0.092695, "mad": 0.00121126, "min": 0.0908303}
+      }
+    }
+  }
+}

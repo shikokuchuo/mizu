@@ -31,6 +31,28 @@ for byte with its record, and `render` regenerates them.
 
 <!-- bench:records -->
 
+<!-- bench:begin m4pro-macos -->
+### m4pro-macos — R 4.6.2, Apple clang 21.0.0, -falign-functions=64 -Wall -g -O2 -flto
+
+| row | unit | minor v0.1.0 | latest v0.1.1 |
+|---|---|---:|---:|
+| seq.channel | us/rt | 0.702 | 0.696 |
+| seq.pool | us/task | 0.933 | 0.933 |
+| pipe.channel | rt/s | 1,660,000 | 1,660,000 |
+| pipe.channel_batch | rt/s | 19,000,000 | 19,000,000 |
+| pipe.pool | tasks/s | 626,000 | 625,000 |
+| pipe.pool_batch | tasks/s | 2,850,000 | 2,830,000 |
+| payload.8KB | us/task | 3.36 | 3.39 |
+| payload.800KB | us/task | 44.1 | 43.7 |
+| payload.8MB | us/task | 385 | 382 |
+| fanout.pool | tasks/s | 347,000 | 365,000 |
+| stream.channel | msg/s | 40,200,000 | 39,600,000 |
+| map.plain | us/elt | 0.0987 | 0.0991 |
+| map.template | us/elt | 0.0579 | 0.0577 |
+| map.seed | us/elt | 0.107 | 0.107 |
+| map.prepared | us/elt | 0.0932 | 0.0927 |
+<!-- bench:end m4pro-macos -->
+
 ## Calibration
 
 Facts needed to measure correctly or to read a row correctly. Each stays true
