@@ -1,0 +1,2 @@
+# Deliberately empty: tools/bench-arm.sh points R_ENVIRON_USER here so a
+# benchmark runner and the processes it spawns read no user Renviron.

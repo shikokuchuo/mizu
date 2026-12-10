@@ -1,0 +1,2 @@
+# Deliberately empty: tools/bench-arm.sh points R_MAKEVARS_SITE here so no
+# site Makevars reaches a benchmark arm build.

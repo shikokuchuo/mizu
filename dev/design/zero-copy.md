@@ -48,7 +48,7 @@ Within that size pass, `mizu_view_layout_plan` records each attribute blob's enc
 `mizu_view_layout_write_plan` consumes them in the same order and release-checks per-blob and full consumption, so the write pays no second attribute-size walk.
 Top-level, nested-task and `mizu_view_create()` writes carry the matching plan; probe-only callers pass NULL.
 The string walks take one `STRING_PTR_RO` call per walk on R >= 4.5 via view.h's `mizu_view_str_base`/`mizu_view_str_elt` (ALTREP keeps STRING_ELT — a data-pointer request could materialize a view);
-the residual R-vs-pymizu string-stage gap is libR's call-based CHARSXP accessors (LENGTH/R_CHAR), the public-API floor (dev/bench/notes.md, 2026-10-04).
+the residual R-vs-pymizu string-stage gap is libR's call-based CHARSXP accessors (LENGTH/R_CHAR), the public-API floor (the Calibration section of `dev/bench/notes.md`).
 Top-level pairlists stay on the serialize tiers (MIZL coerces LISTSXP to VECSXP; an S4 pairlist would lose the bit in the coercion).
 
 ## Lifetime (cross-process refcount)

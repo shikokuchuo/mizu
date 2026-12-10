@@ -1,0 +1,4 @@
+# The user Makevars of every benchmark arm build (tools/bench-arm.sh points
+# R_MAKEVARS_USER here). No LTO, as a default `R CMD INSTALL` builds: a loss
+# that cross-unit inlining would hide is measured as users get it.
+LTO =
