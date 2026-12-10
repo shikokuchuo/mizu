@@ -1,4 +1,8 @@
 # The user Makevars of every benchmark arm build (tools/bench-arm.sh points
-# R_MAKEVARS_USER here). No LTO, as a default `R CMD INSTALL` builds: a loss
-# that cross-unit inlining would hide is measured as users get it.
-LTO =
+# R_MAKEVARS_USER here). The optimisation level is left to R's configuration
+# (-O2, as CRAN builds a package). Link-time optimisation is added, as in
+# every arm of pymizu and libmizu: R's compile flags expand $(LTO), and the
+# link line gets it through LDFLAGS for a linker that does not find the
+# bitcode by itself.
+LTO = -flto
+LDFLAGS += $(LTO)
