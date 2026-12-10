@@ -52,6 +52,7 @@ and the `mizu_status` → sentinel / classed-error mapping.
 The helpers both files need — the handle unwrap and fork guard, the create/attach/join thread-local raise, pow2, the suffix and identity-pair validations — live once in `src/verbs.c`,
 declared in `src/mizu.h`.
 Registration strings are plain `mizu_*`; where a core verb already owns the name, the C function carries a `_call` suffix (`{"mizu_channel_create", &mizu_channel_create_call, ...}`).
+Every row goes through `MIZU_CALL_ENTRY()`, which checks the registered arity against the C prototype at compile time.
 Dynamic symbol lookup is off and symbols are forced (`R_useDynamicSymbols(dll, FALSE)`, `R_forceSymbols(dll, TRUE)`): R resolves registered routines only, and only as symbol objects.
 Normal namespace unloading leaves the DLL mapped for live-handle finalizers, and there is deliberately no `R_unload_mizu()`.
 A forced DLL unload requires every native-backed object to be finalized and every queued native drain to have run; nothing can make `dlclose()` safe while those code references survive.
