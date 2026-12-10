@@ -1,4 +1,6 @@
-# The final line is one JSON measurement for libmizu/tools/paired_ab.py.
+# Report-only diagnostic: it drives internal routines the managed benchmark
+# registry cannot reach, so its figure supports no regression verdict and no
+# durable before/after claim. The final line is one JSON measurement.
 
 library(mizu)
 

@@ -82,254 +82,578 @@ echo_expr <- quote(
   }
 )
 
+# n is each payload's operation count per sample: enough for a sample of
+# about 20 ms on the primary host
 payloads <- list(
-  list(size = 1e3, n = 1000L, args = list(slot_size = 16384L)),
+  list(size = 1e3, n = 8000L, args = list(slot_size = 16384L)),
   list(
     size = 1e5,
-    n = 200L,
+    n = 500L,
     args = list(
       injection_cap = 16L,
       per_worker_cap = 16L,
       result_slots = 4L
     )
   ),
-  list(size = 1e6, n = 30L, args = list())
+  list(size = 1e6, n = 60L, args = list())
 )
 
 payload_label <- function(size) {
   sprintf("payload %s B", formatC(8 * size, format = "d", big.mark = ","))
 }
 
-bench_sequential <- function() {
-  nc <- 20000L
-  with_channel(
-    echo_expr,
-    function(ch) {
-      warmup(function() {
-        mizu_send(ch, 1L)
-        mizu_recv(ch, 30)
-      })
-      note_us(
-        "sequential rt",
-        "mizu channel",
-        nc,
-        function() {
-          for (i in seq_len(nc)) {
-            mizu_send(ch, 1L)
-            mizu_recv(ch, 30)
-          }
-        },
-        "us/rt"
-      )
-    },
-    capacity = 1024L
-  )
+# Rows and groups ---------------------------------------------------------------
+#
+# A row is one measured loop with its own setup and teardown. setup(state)
+# returns list(run =, teardown =): run() is one sample of `ops` operations,
+# always the same count, so every sample of a row measures the same workload.
+# Keep the measured loop inline in run() — see note_us() above.
+#
+# A group is the rows that share process setup. open() builds the state its
+# rows share (a pool, the input vector) and close() releases it; the rows run
+# in order, so a row may depend on the state the rows before it left.
+#
+# The human reports (mizu-bench.R, mizu-mirai-bench.R) reduce a row through
+# their own mark_ms(); dev/bench/run.R takes raw samples of the same closures
+# for tools/bench.py. `rate` rows report ops per second, the rest us per op.
+# `settled` rows are timed from a settled heap (mark_gc_ms).
+#
+# A row is tagged "core", the default `ab` set, only once an A/A run on the
+# primary host has passed it at 20 pairs and the previous release has the API
+# it measures (dev/design/tooling.md).
 
-  np <- 20000L
-  with_pool(1L, function(p) {
-    warmup(function() mizu_collect(mizu_submit(p, 1L), timeout = 30))
-    note_us(
-      "sequential rt",
-      "mizu pool",
-      np,
-      function() {
-        for (i in seq_len(np)) {
-          mizu_collect(mizu_submit(p, 1L), timeout = 30)
-        }
-      },
-      mark = mark_gc_ms
-    )
+bench_row <- function(
+  id,
+  scenario,
+  framework,
+  unit,
+  ops,
+  setup,
+  doc,
+  tags = character(),
+  rate = FALSE,
+  settled = FALSE
+) {
+  list(
+    id = id,
+    scenario = scenario,
+    framework = framework,
+    unit = unit,
+    ops = ops,
+    setup = setup,
+    doc = doc,
+    tags = tags,
+    rate = rate,
+    settled = settled
+  )
+}
+
+bench_group <- function(
+  name,
+  rows,
+  open = function() NULL,
+  close = function(state) NULL
+) {
+  list(name = name, rows = rows, open = open, close = close)
+}
+
+# a row's resource must not leak when the rest of its setup fails
+guard <- function(teardown, expr) {
+  tryCatch(expr, error = function(e) {
+    teardown()
+    stop(e)
   })
 }
 
-bench_pipelined <- function(n = 10000L, k = 10L) {
-  with_channel(echo_expr, function(ch) {
-    stopifnot(n <= mizu_channel_info(ch)[["capacity"]])
-    warmup(function() {
-      mizu_send(ch, 1L)
-      mizu_recv(ch, 30)
-    })
-    note_rate(
-      "pipelined",
-      "mizu channel",
-      k * n,
-      function() {
-        for (j in seq_len(k)) {
-          for (i in seq_len(n)) {
-            mizu_send(ch, 1L)
-          }
-          for (i in seq_len(n)) {
-            mizu_recv(ch, 30)
-          }
-        }
-      },
-      "rt/s"
-    )
-  })
+channel_row <- function(expr, body, ...) {
+  function(state) {
+    ch <- mizu_channel(expr, ...)
+    teardown <- function() invisible(mizu_close(ch, timeout = 10))
+    list(run = guard(teardown, body(ch)), teardown = teardown)
+  }
+}
 
-  # The peer echoes whole batches, the host sends and drains in 4096-chunks.
-  # stream() is per cycle (10 calls per rep), not per message, so it stays.
-  with_channel(
-    quote(
-      repeat {
-        xs <- mizu_recv_batch(ch, n = 4096L, timeout = 30)
-        if (inherits(xs, "mizu_sentinel")) {
-          break
-        }
-        mizu_send_batch(ch, xs)
-      }
-    ),
-    function(ch) {
-      batch <- as.list(rep(1L, 4096L))
-      stream <- function(m) {
-        sent <- 0L
-        while (sent < m) {
-          want <- min(4096L, m - sent)
-          sent <- sent + mizu_send_batch(ch, batch[seq_len(want)])
-        }
-        got <- 0L
-        while (got < m) {
-          xs <- mizu_recv_batch(ch, 4096L, 30)
-          if (inherits(xs, "mizu_sentinel")) {
-            stop("mizu channel batch: peer stopped echoing")
+pool_row <- function(workers, body, args = list()) {
+  function(state) {
+    p <- do.call(mizu_pool, c(list(workers, max_submitters = 2L), args))
+    teardown <- function() invisible(mizu_pool_stop(p))
+    list(run = guard(teardown, body(p)), teardown = teardown)
+  }
+}
+
+report_row <- function(row, state) {
+  s <- row[["setup"]](state)
+  on.exit(s[["teardown"]]())
+  ms <- if (row[["settled"]]) mark_gc_ms(s[["run"]]) else mark_ms(s[["run"]])
+  value <- if (row[["rate"]]) {
+    row[["ops"]] / ms * 1000
+  } else {
+    ms * 1000 / row[["ops"]]
+  }
+  note(row[["scenario"]], row[["framework"]], value, row[["unit"]])
+}
+
+# after: named by row id, a function(state) run once that row has reported
+report_group <- function(group, after = list()) {
+  state <- group[["open"]]()
+  on.exit(group[["close"]](state))
+  for (row in group[["rows"]]) {
+    report_row(row, state)
+    hook <- after[[row[["id"]]]]
+    if (!is.null(hook)) {
+      hook(state)
+    }
+  }
+  invisible(state)
+}
+
+group_sequential <- function(n = 40000L) {
+  bench_group(
+    "sequential",
+    list(
+      bench_row(
+        "seq.channel",
+        "sequential rt",
+        "mizu channel",
+        "us/rt",
+        n,
+        channel_row(
+          echo_expr,
+          function(ch) {
+            warmup(function() {
+              mizu_send(ch, 1L)
+              mizu_recv(ch, 30)
+            })
+            function() {
+              for (i in seq_len(n)) {
+                mizu_send(ch, 1L)
+                mizu_recv(ch, 30)
+              }
+            }
+          },
+          capacity = 1024L
+        ),
+        "send 1L to an echo peer and receive it back",
+        c("core", "channel")
+      ),
+      bench_row(
+        "seq.pool",
+        "sequential rt",
+        "mizu pool",
+        "us/task",
+        n,
+        pool_row(1L, function(p) {
+          warmup(function() mizu_collect(mizu_submit(p, 1L), timeout = 30))
+          function() {
+            for (i in seq_len(n)) {
+              mizu_collect(mizu_submit(p, 1L), timeout = 30)
+            }
           }
-          got <- got + length(xs)
-        }
-      }
-      warmup(function() stream(100L))
-      note_rate(
+        }),
+        "one worker, submit and collect of 1L",
+        c("core", "pool"),
+        settled = TRUE
+      )
+    )
+  )
+}
+
+bench_sequential <- function() {
+  report_group(group_sequential())
+}
+
+group_pipelined <- function(n = 10000L, k = 10L) {
+  kb <- 4L * k
+  bench_group(
+    "pipelined",
+    list(
+      bench_row(
+        "pipe.channel",
+        "pipelined",
+        "mizu channel",
+        "rt/s",
+        k * n,
+        channel_row(echo_expr, function(ch) {
+          stopifnot(n <= mizu_channel_info(ch)[["capacity"]])
+          warmup(function() {
+            mizu_send(ch, 1L)
+            mizu_recv(ch, 30)
+          })
+          function() {
+            for (j in seq_len(k)) {
+              for (i in seq_len(n)) {
+                mizu_send(ch, 1L)
+              }
+              for (i in seq_len(n)) {
+                mizu_recv(ch, 30)
+              }
+            }
+          }
+        }),
+        "send n of 1L to an echo peer, then receive n",
+        c("core", "channel"),
+        rate = TRUE
+      ),
+      # The peer echoes whole batches, the host sends and drains in
+      # 4096-chunks. stream() is per cycle, not per message, so it stays.
+      # A batched round trip is several times cheaper: more cycles a sample.
+      bench_row(
+        "pipe.channel_batch",
         "pipelined",
         "mizu channel batch",
-        k * n,
-        function() {
-          for (j in seq_len(k)) {
-            stream(n)
+        "rt/s",
+        kb * n,
+        channel_row(
+          quote(
+            repeat {
+              xs <- mizu_recv_batch(ch, n = 4096L, timeout = 30)
+              if (inherits(xs, "mizu_sentinel")) {
+                break
+              }
+              mizu_send_batch(ch, xs)
+            }
+          ),
+          function(ch) {
+            batch <- as.list(rep(1L, 4096L))
+            stream <- function(m) {
+              sent <- 0L
+              while (sent < m) {
+                want <- min(4096L, m - sent)
+                sent <- sent + mizu_send_batch(ch, batch[seq_len(want)])
+              }
+              got <- 0L
+              while (got < m) {
+                xs <- mizu_recv_batch(ch, 4096L, 30)
+                if (inherits(xs, "mizu_sentinel")) {
+                  stop("mizu channel batch: peer stopped echoing")
+                }
+                got <- got + length(xs)
+              }
+            }
+            warmup(function() stream(100L))
+            function() {
+              for (j in seq_len(kb)) {
+                stream(n)
+              }
+            }
           }
-        },
-        "rt/s"
+        ),
+        "send_batch and recv_batch of 1L against a batch echo peer",
+        c("core", "channel"),
+        rate = TRUE
+      ),
+      # fire-n-then-collect needs result_slots / max_submitters >= n
+      bench_row(
+        "pipe.pool",
+        "pipelined",
+        "mizu pool",
+        "tasks/s",
+        k * n,
+        pool_row(
+          1L,
+          function(p) {
+            stopifnot(n <= result_slot_share(p))
+            fire <- function() mizu_submit(p, 1L)
+            reap <- function(t) mizu_collect(t, timeout = 30)
+            warmup(function() reap(fire()))
+            function() {
+              for (j in seq_len(k)) {
+                pipeline(fire, reap, n)
+              }
+            }
+          },
+          list(result_slots = 20480L)
+        ),
+        "one worker, submit n tasks of 1L then collect n",
+        c("core", "pool"),
+        rate = TRUE
+      ),
+      # exprs is built once outside the timed loop, as a real caller hoists it.
+      bench_row(
+        "pipe.pool_batch",
+        "pipelined",
+        "mizu pool batch",
+        "tasks/s",
+        k * n,
+        pool_row(
+          1L,
+          function(p) {
+            stopifnot(n <= result_slot_share(p))
+            exprs <- as.list(rep(1L, n))
+            warmup(function() {
+              invisible(mizu_collect_all(
+                mizu_submit_batch(p, exprs[seq_len(100L)]),
+                timeout = 30
+              ))
+            })
+            function() {
+              for (j in seq_len(k)) {
+                invisible(mizu_collect_all(
+                  mizu_submit_batch(p, exprs),
+                  timeout = 30
+                ))
+              }
+            }
+          },
+          list(result_slots = 20480L)
+        ),
+        "one worker, submit_batch and collect_all of n tasks of 1L",
+        c("core", "pool"),
+        rate = TRUE
       )
-    }
+    )
   )
+}
 
-  # fire-n-then-collect needs result_slots / max_submitters >= n
-  with_pool(
-    1L,
-    function(p) {
-      stopifnot(n <= result_slot_share(p))
-      fire <- function() mizu_submit(p, 1L)
-      reap <- function(t) mizu_collect(t, timeout = 30)
-      warmup(function() reap(fire()))
-      note_rate("pipelined", "mizu pool", n, function() pipeline(fire, reap, n))
-    },
-    list(result_slots = 20480L)
-  )
+bench_pipelined <- function(n = 10000L, k = 10L) {
+  report_group(group_pipelined(n, k))
+}
 
-  # exprs is built once outside the timed loop, as a real caller hoists it.
-  with_pool(
-    1L,
-    function(p) {
-      stopifnot(n <= result_slot_share(p))
-      exprs <- as.list(rep(1L, n))
-      warmup(function() {
-        invisible(mizu_collect_all(
-          mizu_submit_batch(p, exprs[seq_len(100L)]),
-          timeout = 30
-        ))
-      })
-      note_rate("pipelined", "mizu pool batch", k * n, function() {
-        for (j in seq_len(k)) {
-          invisible(mizu_collect_all(mizu_submit_batch(p, exprs), timeout = 30))
-        }
-      })
-    },
-    list(result_slots = 20480L)
+payload_ids <- c("payload.8KB", "payload.800KB", "payload.8MB")
+
+# 8 KB rides in-slot on sized slots (RAWVEC, no spill); 800 KB and 8 MB
+# spill on default slots — staged SHM_VEC (one layout write, a view at
+# receive, REF back) over regions recycled through the producer's free
+# list as the boundary collection releases consumer views.
+group_payload <- function() {
+  bench_group(
+    "payload",
+    unname(Map(
+      function(pl, id) {
+        size <- pl[["size"]]
+        n <- pl[["n"]]
+        bench_row(
+          id,
+          payload_label(size),
+          "mizu pool",
+          "us/task",
+          n,
+          pool_row(
+            1L,
+            function(p) {
+              x <- runif(size)
+              if (
+                !identical(
+                  mizu_collect(mizu_submit(p, x, x = x), timeout = 30),
+                  x
+                )
+              ) {
+                stop("pool roundtrip mismatch")
+              }
+              function() {
+                for (i in seq_len(n)) {
+                  mizu_collect(mizu_submit(p, x, x = x), timeout = 30)
+                }
+              }
+            },
+            pl[["args"]]
+          ),
+          sprintf(
+            "one worker, identity task on a numeric vector of %s bytes",
+            formatC(8 * size, format = "d", big.mark = ",")
+          ),
+          c("core", "pool", "payload")
+        )
+      },
+      payloads,
+      payload_ids
+    ))
   )
 }
 
 bench_payload <- function() {
-  # 8 KB rides in-slot on sized slots (RAWVEC, no spill); 800 KB and 8 MB
-  # spill on default slots — staged SHM_VEC (one layout write, a view at
-  # receive, REF back) over regions recycled through the producer's free
-  # list as the boundary collection releases consumer views.
-  for (pl in payloads) {
-    x <- runif(pl[["size"]])
-    n <- pl[["n"]]
-    with_pool(
-      1L,
-      function(p) {
-        if (
-          !identical(mizu_collect(mizu_submit(p, x, x = x), timeout = 30), x)
-        ) {
-          stop("pool roundtrip mismatch")
-        }
-        note_us(payload_label(pl[["size"]]), "mizu pool", n, function() {
-          for (i in seq_len(n)) {
-            mizu_collect(mizu_submit(p, x, x = x), timeout = 30)
-          }
-        })
-      },
-      pl[["args"]]
-    )
-  }
+  report_group(group_payload())
 }
 
-bench_fanout <- function(n = 2000L) {
+group_fanout <- function(n = 2000L, k = 5L) {
+  bench_group(
+    "fanout",
+    list(
+      bench_row(
+        "fanout.pool",
+        "fan-out",
+        "mizu pool",
+        "tasks/s",
+        k * n,
+        pool_row(4L, function(p) {
+          stopifnot(n <= result_slot_share(p))
+          fire <- function() mizu_submit(p, sum(runif(2e3)))
+          reap <- function(t) mizu_collect(t, timeout = 30)
+          pipeline(fire, reap, n)
+          function() {
+            for (j in seq_len(k)) {
+              pipeline(fire, reap, n)
+            }
+          }
+        }),
+        "four workers, submit n tasks of sum(runif(2e3)) then collect n",
+        c("core", "pool"),
+        rate = TRUE
+      )
+    )
+  )
+}
+
+bench_fanout <- function(n = 2000L, k = 5L) {
   note_rate("fan-out", "in-process", n, function() {
     for (i in seq_len(n)) {
       sum(runif(2e3))
     }
   })
+  report_group(group_fanout(n, k))
+}
 
-  with_pool(4L, function(p) {
-    stopifnot(n <= result_slot_share(p))
-    fire <- function() mizu_submit(p, sum(runif(2e3)))
-    reap <- function(t) mizu_collect(t, timeout = 30)
-    pipeline(fire, reap, n)
-    note_rate("fan-out", "mizu pool", n, function() pipeline(fire, reap, n))
-  })
+group_streaming <- function(n = 200000L, k = 10L) {
+  bench_group(
+    "streaming",
+    list(
+      bench_row(
+        "stream.channel",
+        "streaming",
+        "mizu channel",
+        "msg/s",
+        k * n,
+        # The peer counts arrivals and sends one receipt per n, so the same
+        # channel serves the warm-up round and every sample.
+        channel_row(
+          bquote({
+            total <- 0L
+            repeat {
+              xs <- mizu_recv_batch(ch, n = 4096L, timeout = 30)
+              if (inherits(xs, "mizu_sentinel")) {
+                break
+              }
+              total <- total + length(xs)
+              if (total >= .(n)) {
+                mizu_send(ch, total)
+                total <- 0L
+              }
+            }
+          }),
+          function(ch) {
+            batch <- as.list(rep(1L, 4096L))
+            stream_round <- function() {
+              sent <- 0L
+              while (sent < n) {
+                want <- min(4096L, n - sent)
+                sent <- sent + mizu_send_batch(ch, batch[seq_len(want)])
+              }
+              if (!identical(mizu_recv(ch, 60), n)) {
+                stop("stream count mismatch")
+              }
+            }
+            stream_round()
+            function() {
+              for (j in seq_len(k)) {
+                stream_round()
+              }
+            }
+          }
+        ),
+        "one-way send_batch of 1L, one receipt per n messages",
+        c("core", "channel"),
+        rate = TRUE
+      )
+    )
+  )
 }
 
 bench_streaming <- function(n = 200000L, k = 10L) {
-  # The peer counts arrivals and sends one receipt per n, so the same channel
-  # serves the warm-up round and every rep.
-  with_channel(
-    quote({
-      total <- 0L
-      repeat {
-        xs <- mizu_recv_batch(ch, n = 4096L, timeout = 30)
-        if (inherits(xs, "mizu_sentinel")) {
-          break
-        }
-        total <- total + length(xs)
-        if (total >= 200000L) {
-          mizu_send(ch, total)
-          total <- 0L
-        }
-      }
-    }),
-    function(ch) {
-      batch <- as.list(rep(1L, 4096L))
-      stream_round <- function() {
-        sent <- 0L
-        while (sent < n) {
-          want <- min(4096L, n - sent)
-          sent <- sent + mizu_send_batch(ch, batch[seq_len(want)])
-        }
-        if (!identical(mizu_recv(ch, 60), n)) stop("stream count mismatch")
-      }
-      stream_round()
-      note_rate(
-        "streaming",
-        "mizu channel",
-        k * n,
-        function() {
-          for (j in seq_len(k)) {
-            stream_round()
+  report_group(group_streaming(n, k))
+}
+
+# The four rows share one four-worker pool and run in this order: back-to-back
+# maps hit the workers' cached map contexts, which is part of what they measure.
+group_map <- function(n = 10000L, k = 50L) {
+  map_row <- function(id, framework, body, doc) {
+    bench_row(
+      id,
+      "map trivial f",
+      framework,
+      "us/elt",
+      k * n,
+      function(state) list(run = body(state), teardown = function() NULL),
+      doc,
+      c("core", "map")
+    )
+  }
+  bench_group(
+    "map",
+    list(
+      map_row(
+        "map.plain",
+        "mizu_map",
+        function(state) {
+          p <- state[["p"]]
+          x <- state[["x"]]
+          f <- state[["f"]]
+          invisible(mizu_collect(mizu_map(p, x, f)))
+          function() {
+            for (j in seq_len(k)) {
+              mizu_collect(mizu_map(p, x, f))
+            }
           }
         },
-        "msg/s"
+        "four workers, mizu_map of v + 1 over n doubles"
+      ),
+      map_row(
+        "map.template",
+        "mizu_map template",
+        function(state) {
+          p <- state[["p"]]
+          x <- state[["x"]]
+          f <- state[["f"]]
+          function() {
+            for (j in seq_len(k)) {
+              mizu_collect(mizu_map(p, x, f, .template = numeric(1)))
+            }
+          }
+        },
+        "the same map with .template = numeric(1)"
+      ),
+      # per-element L'Ecuyer-CMRG streams: the price of reproducibility
+      map_row(
+        "map.seed",
+        "mizu_map .seed",
+        function(state) {
+          p <- state[["p"]]
+          x <- state[["x"]]
+          f <- state[["f"]]
+          function() {
+            for (j in seq_len(k)) {
+              mizu_collect(mizu_map(p, x, f, .seed = 42L))
+            }
+          }
+        },
+        "the same map with .seed = 42L"
+      ),
+      # prepared: stage once, run many — per-run cost is submit + collect,
+      # and back-to-back runs hit the workers' cached map contexts
+      map_row(
+        "map.prepared",
+        "mizu_map_run prepared",
+        function(state) {
+          pmap <- mizu_map_prepare(state[["p"]], state[["x"]], state[["f"]])
+          invisible(mizu_collect(mizu_map_run(pmap)))
+          function() {
+            for (j in seq_len(k)) {
+              mizu_collect(mizu_map_run(pmap))
+            }
+          }
+        },
+        "mizu_map_run of the same map prepared once"
       )
-    }
+    ),
+    open = function() {
+      f <- function(v) v + 1
+      environment(f) <- .GlobalEnv
+      list(
+        p = mizu_pool(4L, max_submitters = 2L),
+        x = runif(n),
+        f = f
+      )
+    },
+    close = function(state) invisible(mizu_pool_stop(state[["p"]]))
   )
 }
 
@@ -337,84 +661,55 @@ bench_map_trivial <- function(
   extra_template = NULL,
   extra_after = NULL,
   n = 10000L,
-  k = 10L
+  k = 50L
 ) {
-  x <- runif(n)
-  f <- function(v) v + 1
-  environment(f) <- .GlobalEnv
-
-  note_us(
-    "map trivial f",
-    "serial lapply",
-    k * n,
-    function() {
-      for (j in seq_len(k)) {
-        lapply(x, f)
-      }
-    },
-    "us/elt"
+  group <- group_map(n, k)
+  open <- group[["open"]]
+  group[["open"]] <- function() {
+    state <- open()
+    x <- state[["x"]]
+    f <- state[["f"]]
+    note_us(
+      "map trivial f",
+      "serial lapply",
+      k * n,
+      function() {
+        for (j in seq_len(k)) {
+          lapply(x, f)
+        }
+      },
+      "us/elt"
+    )
+    state
+  }
+  hook <- function(extra) {
+    if (is.null(extra)) {
+      return(NULL)
+    }
+    function(state) extra(state[["p"]], state[["x"]], state[["f"]], n, k)
+  }
+  state <- report_group(
+    group,
+    after = list(
+      map.template = hook(extra_template),
+      map.prepared = hook(extra_after)
+    )
   )
+  invisible(list(x = state[["x"]], f = state[["f"]]))
+}
 
-  with_pool(4L, function(p) {
-    invisible(mizu_collect(mizu_map(p, x, f)))
-    note_us(
-      "map trivial f",
-      "mizu_map",
-      k * n,
-      function() {
-        for (j in seq_len(k)) {
-          mizu_collect(mizu_map(p, x, f))
-        }
-      },
-      "us/elt"
-    )
-    note_us(
-      "map trivial f",
-      "mizu_map template",
-      k * n,
-      function() {
-        for (j in seq_len(k)) {
-          mizu_collect(mizu_map(p, x, f, .template = numeric(1)))
-        }
-      },
-      "us/elt"
-    )
-    if (!is.null(extra_template)) {
-      extra_template(p, x, f, n, k)
-    }
-    # per-element L'Ecuyer-CMRG streams: the price of reproducibility
-    note_us(
-      "map trivial f",
-      "mizu_map .seed",
-      k * n,
-      function() {
-        for (j in seq_len(k)) {
-          mizu_collect(mizu_map(p, x, f, .seed = 42L))
-        }
-      },
-      "us/elt"
-    )
-    # prepared: stage once, run many — per-run cost is submit + collect,
-    # and back-to-back runs hit the workers' cached map contexts
-    pmap <- mizu_map_prepare(p, x, f)
-    invisible(mizu_collect(mizu_map_run(pmap)))
-    note_us(
-      "map trivial f",
-      "mizu_map_run prepared",
-      k * n,
-      function() {
-        for (j in seq_len(k)) {
-          mizu_collect(mizu_map_run(pmap))
-        }
-      },
-      "us/elt"
-    )
-    if (!is.null(extra_after)) {
-      extra_after(p, x, f, n, k)
-    }
-  })
-
-  invisible(list(x = x, f = f))
+# The registry dev/bench/run.R serves: the groups above at their default
+# operation counts. A row joins it only when a batched sample of it estimates
+# a mean per operation.
+bench_registry <- function() {
+  list(
+    group_sequential(),
+    group_pipelined(),
+    group_payload(),
+    group_fanout(),
+    group_streaming(),
+    group_map()
+  )
 }
 
 bench_map_compute <- function(n = 2000L) {

@@ -1,10 +1,10 @@
 # Benchmarks-as-reports: each run prints its timings for eyeballing in the
-# CI log. The incumbent baselines, phase outcomes, and every dated
-# calibration record live in dev/bench/notes.md (the best-known table on
-# top, the dated log at the bottom — append new runs there).
-# Nothing asserts on the numbers — runner timing is too variable for
+# CI log. Nothing asserts on the numbers — runner timing is too variable for
 # thresholds to hold reliably — so only the transport's correctness is
-# tested here. The pool reports double as the regression tripwire for
+# tested here. A regression verdict comes only from the managed `ab`
+# comparison, and the per-release measurements are the generated tables in
+# dev/bench/notes.md (dev/design/tooling.md); nothing printed here is
+# recorded. The pool reports double as the regression tripwire for
 # anything added to the worker's per-task path (the stat counters
 # deliberately publish only at park/tick cadence — a slowdown here is the
 # first place a violation of that rule shows up). Every test skips on CRAN

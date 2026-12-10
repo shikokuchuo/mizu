@@ -39,6 +39,7 @@ Suggests:
 VignetteBuilder:
     quarto
 Config/build/compilation-database: true
+Config/Needs/bench: bench
 Config/Needs/website: tidyverse/tidytemplate
 Config/roxygen2/markdown: TRUE
 Config/roxygen2/version: 8.1.1

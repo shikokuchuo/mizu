@@ -6,12 +6,14 @@
 #   Rscript dev/bench/task-decode-alloc.R constant 1000
 #   Rscript dev/bench/task-decode-alloc.R closure 1000
 #
-# The final line is one JSON measurement for libmizu's paired_ab.py. The
-# no-allocation control is NULL: it decodes to R_NilValue immediately and its
-# empty argument list is shared. An ordinary global closure is the positive
-# control. The hook build counts the codec's direct allocating C calls after
-# warm-up (first-use symbol interning and Rf_eval's own allocations are outside
-# this codec-local measurement); Rprofmem cannot see small-node allocations.
+# Report-only: the counts are deterministic, so they are reported directly
+# and never through a timing comparison. The final line is one JSON
+# measurement. The no-allocation control is NULL: it decodes to R_NilValue
+# immediately and its empty argument list is shared. An ordinary global
+# closure is the positive control. The hook build counts the codec's direct
+# allocating C calls after warm-up (first-use symbol interning and Rf_eval's
+# own allocations are outside this codec-local measurement); Rprofmem cannot
+# see small-node allocations.
 
 library(mizu)
 

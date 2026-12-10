@@ -78,8 +78,8 @@ All files are air-formatted — the IDE formats on save; accept its >80-col rewr
   Keep the `_pkgdown.yml` `articles:` grouping in sync when adding a vignette (each section needs a `navbar:` field).
 - **Executable invariants** — for every new wire-format, ordering, lifetime, or memory-safety invariant, add a test, assertion, or other executable check.
   Each new memory-safety canary must also be run against the unfixed source to prove it fails there.
-- **Benchmarks** — `test-benchmark.R` is report-only.
-  For a real regression read, use `python3 ../libmizu/tools/paired_ab.py` with freshly installed release arms; record candidate results in the `dev/bench/notes.md` log only, never the best-known table, and never add raw-sample references (`dev/design/tooling.md`).
+- **Benchmarks** — the bench scripts and `test-benchmark.R` are report-only.
+  A regression verdict comes only from `python3 ../libmizu/tools/bench.py ab --base <ref>`; quote its table in the pull request, never rerun it until it passes, and never hand-edit a benchmark record file or the generated tables in `dev/bench/notes.md` (`dev/design/tooling.md`).
 
 ## Cross-cutting invariants
 
