@@ -8,8 +8,9 @@
 #   tools/bench-arm.sh run <arm-dir> <runner-arguments...>
 #
 # An arm is one fresh `R CMD INSTALL` of <source-dir> into <arm-dir>/lib,
-# built without LTO under the checked Makevars in dev/bench/arm/. The runner
-# (dev/bench/run.R) always comes from this working tree, never from the arm.
+# built at R's own optimisation level with LTO added, under the checked
+# Makevars in dev/bench/arm/. The runner (dev/bench/run.R) always comes
+# from this working tree, never from the arm.
 
 set -eu
 
@@ -71,8 +72,8 @@ build)
     cat "$arm/build.log" >&2
     exit 1
   }
-  if grep -q -e '-flto' "$arm/build.log"; then
-    echo "bench-arm.sh: the arm compiled with -flto despite the pinned" \
+  if grep -e ' -c ' "$arm/build.log" | grep -q -v -e ' -flto '; then
+    echo "bench-arm.sh: a compile line lacks -flto despite the pinned" \
       "Makevars" >&2
     exit 1
   fi

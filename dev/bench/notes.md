@@ -86,9 +86,10 @@ appended to by a run; results and history live in Git.
 ### Host and toolchain
 
 - A plain local install carries `LTO = -flto` from the user `~/.R/Makevars`,
-  so the human reports run an LTO build. Managed arms are built without LTO
-  under `dev/bench/arm/Makevars`, as a default `R CMD INSTALL` builds, and the
-  adapter fails an arm whose compile lines carry `-flto`. The Linux hosts on
+  so the human reports run an LTO build. Managed arms are LTO builds too, under
+  `dev/bench/arm/Makevars`, like every arm of pymizu and libmizu, and the
+  adapter fails an arm with a compile line that lacks `-flto`. A default
+  `R CMD INSTALL`, as CRAN builds it, has no LTO. The Linux hosts on
   record read several times slower on every row; run them with
   `GLIBC_TUNABLES` mmap_threshold 32 MiB and trim_threshold 128 MiB on both
   arms.

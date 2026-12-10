@@ -11,8 +11,7 @@ cc <- strsplit(config("CC"), " ", fixed = TRUE)[[1L]][[1L]]
 banner <- system2(cc, "--version", stdout = TRUE, stderr = TRUE)[[1L]]
 # "Apple clang version 21.0.0 (clang-2100)" and "gcc (Ubuntu 13.3.0) 13.3.0"
 compiler <- gsub(" *[(][^)]*[)]", "", sub(" version", "", banner, fixed = TRUE))
-lto <- config("LTO")
-flags <- paste(config("CFLAGS"), if (nzchar(lto)) lto else "(no LTO)")
+flags <- config("CFLAGS")
 q <- function(x) encodeString(x, quote = "\"")
 writeLines(
   sprintf(
