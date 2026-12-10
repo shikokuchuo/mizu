@@ -243,8 +243,7 @@ SEXP mizu_constants(void) {
   return out;
 }
 
-/* The DL_FUNC cast hides arity mismatches; the array bound rejects them at
-   compile time from the prototypes in mizu.h and arrow.h. */
+/* DL_FUNC hides arity mismatches; reject them at compile time. */
 #define MIZU_CALL_ARITY(fn) _Generic(&(fn), \
   SEXP (*)(void): 0, \
   SEXP (*)(SEXP): 1, \

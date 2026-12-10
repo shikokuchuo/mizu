@@ -34,7 +34,7 @@ SEXP mizu_live_open_call(SEXP path) {
   intptr_t h;
   if (mizu_live_open(CHAR(STRING_ELT(path, 0)), &h) != 0)
     Rf_error("mizu: cannot open liveness file '%s'", CHAR(STRING_ELT(path, 0)));
-  /* A successful core open never returns the null handle, so NULL marks closed */
+  MIZU_R_ASSERT(h != 0);
   SEXP xp = R_MakeExternalPtr((void *) h, mizu_live_tag, R_NilValue);
   R_RegisterCFinalizerEx(xp, mizu_live_finalizer, TRUE);
   return xp;

@@ -916,10 +916,6 @@ SEXP mizu_strip_lang(SEXP x);
 
 // The .Call entry points (registered in init.c) ---------------------------------
 
-/* Declared here, not at the registration site: defining TUs compile against
-   their own prototypes, and MIZU_CALL_ENTRY checks arity against them.
-   Sectioned by defining TU. */
-
 /* init.c */
 SEXP mizu_constants(void);
 /* bounded.c */

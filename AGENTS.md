@@ -139,8 +139,8 @@ Conventions:
 
 ## Writing
 
-- **Comments** — keep the ones that explain a code choice or carry vital information for future readers; drop restatement, duplicates, history and plan ids, and test narration.
-  An enforceable invariant becomes code (a static assert, an assertion, a test), not prose.
+- **Comments** — keep only succinct, non-obvious rationale or contracts that code cannot express; drop restatement, duplicates, history and plan ids, and test narration.
+  For any invariant code can enforce, make the code authoritative with a static assertion, assertion, type, or test; do not restate the condition in a comment.
 - **NEWS** — entries state the user-visible effect only, never the internal mechanism.
 - **Docs prose** — plain wording in running prose (README, roxygen, vignettes), but keep the "term — gloss" em-dashes in bullets, definition lists and tables.
 - **Plans** — when asked to create a plan, save it as `.posit/assistant/plans/YYYY-MM-DD-HHMM-<slug>.md` (gitignored).
