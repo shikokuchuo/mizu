@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="a087103d301278b08c45b913dd9c01d878a331da"  # libmizu: Enforce view tail protection (#34)
+PIN="e371ee25a17a416f23a8e03981b4f270cce450a9"  # libmizu: Enforce worker result mappings at compile time (#37)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
