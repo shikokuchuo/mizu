@@ -37,7 +37,7 @@ lost), `deque` (per-worker deque depths), and `shutdown`.
 p <- mizu_pool()
 mizu_pool_info(p)
 #> $name
-#> [1] "/mizu_1cfd_1f4d2018"
+#> [1] "/mizu_1d09_eb3b2c68"
 #> 
 #> $role
 #> [1] "controller"
@@ -80,7 +80,7 @@ mizu_pool_info(p)
 #> [1] FALSE
 #> 
 #> $token
-#> [1] "1cfd_1f4d2018"
+#> [1] "1d09_eb3b2c68"
 #> 
 mizu_pool_stop(p)
 ```
