@@ -24,7 +24,7 @@ jobs:
           - {os: ubuntu-latest,    r: 'release'}
           - {os: ubuntu-22.04,     r: 'oldrel-2'}
           - {os: macOS-latest,     r: 'release'}
-          - {os: macos-15-intel,   r: 'oldrel-2'}
+          - {os: macOS-latest,     r: 'oldrel-2'}
           - {os: windows-latest,   r: 'release'}
           - {os: windows-latest,   r: 'oldrel-1'}
 
