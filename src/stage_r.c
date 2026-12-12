@@ -1198,8 +1198,8 @@ int mizu_r_check(void *ctx) {
 }
 
 /* Balanced against the stager's mizu_r_pin at every release point (collect,
-   slot reuse, the worker keeper sweep, a cancelled publish, a rollback,
-   teardown). No allocation and no chain mutation, so safe from extptr
+   the submit after a cancel, slot reuse, the worker keeper sweep, a
+   cancelled publish, a rollback, teardown). No allocation and no chain mutation, so safe from extptr
    finalizers; fires only on the handle-owning thread. Dead cells the splice
    never reached die with the extptr's prot at GC. */
 void mizu_r_drop(void *ctx, void *pin) {

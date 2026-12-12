@@ -1,5 +1,6 @@
 # mizu (development version)
 
+* A cancelled task now releases the shared memory of its arguments at the pool's next submit or collect. Repeated cancels no longer accumulate it.
 * Zero-copy views now fail to open if their payload pages cannot be made read-only, instead of returning a writable view.
 * `mizu_current_pool()` is restored on every task exit, including an erroring task, so later tasks no longer depend on garbage collection to recover it.
 * Wait verbs now reject invalid timeout values consistently instead of allowing an `NA` timeout to park indefinitely.

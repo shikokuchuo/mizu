@@ -317,13 +317,13 @@ MIZU_API int64_t mizu_handle_keep_out(const mizu_handle *);
      NULL for bindings without per-handle caches.
    drop: pin-release hook, invoked when a retained staging entry is
      released: at the consumer-done points (collect, slot reuse, the
-     worker keeper sweep), on a cancelled publish, on a staging
-     rollback, and at handle teardown. `pin` is the opaque token the
-     stager registered with mizu_stage_pin. Fires only on the thread
-     running the producing verbs (submit, the worker loop): under
-     MIZU_BINDING_SPLIT_WAITER a collect's release is handed to that
-     thread and fires at its next submit or reap point, never on the
-     collecting thread. NULL when the binding never pins.
+     submit after a cancel, the worker keeper sweep), on a cancelled
+     publish, on a staging rollback, and at handle teardown. `pin` is
+     the opaque token the stager registered with mizu_stage_pin. Fires
+     only on the thread running the producing verbs (submit, the worker
+     loop): under MIZU_BINDING_SPLIT_WAITER a collect's release is
+     handed to that thread and fires at its next submit or reap point,
+     never on the collecting thread. NULL when the binding never pins.
    ctx: opaque to the core.
    flags: MIZU_BINDING_* bits; an unknown bit fails create/attach/join.
      MIZU_BINDING_SPLIT_WAITER declares that this handle's collect family
@@ -3054,6 +3054,19 @@ MIZU_API void mizu_arrow_tz(mizu_arrow *, int64_t col, const char *tz);
    memoizes; an override registered after it re-runs the pass on the next
    call). */
 MIZU_API size_t mizu_arrow_size(mizu_arrow *);
+
+/** The region layout written into caller memory, for a binding's own
+   standalone region outside a stage_fn call. base holds at least
+   mizu_arrow_size bytes. Valid wherever mizu_arrow_size is: past
+   mizu_arrow_open, or a lazy open's successful mizu_arrow_validate. The
+   write clears the reserved header band (MIZU_ZC_REFCOUNT_OFF up to
+   MIZU_HEADER_SIZE) first, so the caller stores its producer loan after
+   the call; outside that band the bytes equal mizu_arrow_stage's. No
+   capability or churn gate runs: the caller owns the region and its
+   peers. A registered remote leaf takes its REFHELD OR here as it does
+   at stage. warn (zeroed here) returns the conversion counts. */
+MIZU_API void mizu_arrow_write(mizu_arrow *, void *base,
+                               mizu_arrow_warn *warn);
 
 /** The one-call stage over the handle seam, valid only during a stage_fn
    call. First the gate, touching no shared state: the capability
