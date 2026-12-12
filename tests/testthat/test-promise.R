@@ -1712,19 +1712,21 @@ test_that("a declined Python payload rejects the waiter, reaches the handler", {
   skip_if_no_promises()
   py <- skip_if_no_pymizu()
   # a Python HOST that sends before any identity read stages same-language:
-  # a set crosses as a pickle, which the R read hook declines
+  # the set crosses as a plain pickle and the exported buffer as a Q bundle;
+  # the R read hook declines both
   token_file <- tempfile()
   src_file <- tempfile(fileext = ".py")
   writeLines(
     c(
       "from pymizu import _pymizu as pm",
+      "import pickle",
       "import sys",
       "h = pm._channel_new(16384, 256, 4194304, False, b'Spass')",
       "with open(sys.argv[1], 'w') as f:",
       "    f.write(h.token + '\\n')",
       "h.send({1, 2, 3})",
       "h.send('ok')",
-      "h.send({4, 5})",
+      "h.send([pickle.PickleBuffer(bytearray(b'x' * 2048))])",
       "h.send('ok2')",
       "h.recv(30)",
       "h.destroy()"

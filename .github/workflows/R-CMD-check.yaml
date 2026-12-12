@@ -20,9 +20,9 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {os: ubuntu-24.04-arm, r: 'devel', http-user-agent: 'release'}
+          - {os: ubuntu-26.04-arm, r: 'devel', http-user-agent: 'release'}
           - {os: ubuntu-latest,    r: 'release'}
-          - {os: ubuntu-22.04,     r: 'oldrel-2'}
+          - {os: ubuntu-24.04,     r: 'oldrel-2'}
           - {os: macOS-latest,     r: 'release'}
           - {os: macOS-latest,     r: 'oldrel-2'}
           - {os: windows-latest,   r: 'release'}
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-python@v7
         if: runner.os != 'Windows' && env.CROSSLANG_PAT != ''
         with:
-          python-version: "3.13"
+          python-version: "3.15"
 
       - name: Install pymizu (cross-language tests)
         if: runner.os != 'Windows' && env.CROSSLANG_PAT != ''

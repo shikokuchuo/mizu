@@ -888,7 +888,7 @@ static SEXP pool_task_body(void *data) {
       return pool_task_spec(c, bytes, blen);
     }
     if (mizu_is_python_payload(bytes, blen)) {
-      /* a foreign private frame ('P' or pickle at an R worker): the
+      /* a foreign private frame ('P'/'Q' or pickle at an R worker): the
          neutral error stream, never a private ERR the submitter could
          not read — the registry test the channel read hook runs */
       *c->identp = MIZU_IDENT(MIZU_LANG_BYTES, 0);

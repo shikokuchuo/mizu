@@ -279,22 +279,24 @@ test_that("a large foreign result is a view only when caps admit", {
 
 test_that("a foreign private frame gets the neutral err stream", {
   p <- pool_pair()
-  t1 <- .Call(mizu:::mizu_pool_submit, p$ctrl, charToRaw("Ptask"), Inf, 0L)
-  t2 <- .Call(
-    mizu:::mizu_pool_submit,
-    p$ctrl,
+  payloads <- list(
+    charToRaw("Ptask"),
     as.raw(c(0x80, 0x04, 0x00)),
-    Inf,
-    0L
+    charToRaw("Qtask")
   )
-  pool_step(p)
-  pool_step(p)
-  c1 <- tryCatch(mizu_collect(t1), mizu_error_remote = function(c) c)
-  c2 <- tryCatch(mizu_collect(t2), mizu_error_remote = function(c) c)
-  expect_s3_class(c1, "mizu_error_remote")
-  expect_s3_class(c2, "mizu_error_remote")
-  expect_match(c1$message, "foreign private codec")
-  expect_match(c2$message, "foreign private codec")
+  tasks <- lapply(payloads, function(payload) {
+    .Call(mizu:::mizu_pool_submit, p$ctrl, payload, Inf, 0L)
+  })
+  for (i in seq_along(tasks)) {
+    pool_step(p)
+  }
+  conds <- lapply(tasks, function(t) {
+    tryCatch(mizu_collect(t), mizu_error_remote = function(c) c)
+  })
+  for (cnd in conds) {
+    expect_s3_class(cnd, "mizu_error_remote")
+    expect_match(cnd$message, "foreign private codec")
+  }
   pool_end(p)
 })
 

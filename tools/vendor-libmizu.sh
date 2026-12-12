@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="cb2a457cdb10229fce06bad1ea55b9d9b6735223"  # libmizu: Release cancelled task keepers at the next submit (#41)
+PIN="0136ffd4279af8c5f0f07ffb5253169bb80dda3c"  # libmizu: Register pymizu payload stream magics (#43)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

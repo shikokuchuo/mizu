@@ -15,7 +15,7 @@ so a missing interpreter or package errors before the channel is created.
 
 Pools mix too (Tier A): a foreign submitter drives homogeneous workers of the other language through `mizu_call()` / `mizu_submit_call()` (`R/call.R`):
 the spec stages as the `'I'` task stream (tag 0x12 — target byte, kind, the submitter identity word, then code/positional/named off the spec components),
-the worker's exec hook dispatches on it ahead of the private frame decode (a SHM_RAW entry is opened first; the byte-3 misroute guard; a foreign private frame — `'P'` or pickle —
+the worker's exec hook dispatches on it ahead of the private frame decode (a SHM_RAW entry is opened first; the byte-3 misroute guard; a foreign private frame — `'P'`/`'Q'` or pickle —
 gets the neutral err stream), and the task stream's submitter identity keys the result and ERR formats (foreign → the foreign writer policy with the capability-mask zc filter / the err stream,
 stashed per-task in `mizu_curpool_ident`; same-language → the private paths).
 `mizu_py_launcher()` is also the worker spawn (the returned launcher picks `pymizu.child` or `pymizu.worker` by whether it gets a slot); the pool word (`mizu_pool_worker_ident`, cached on the handle,

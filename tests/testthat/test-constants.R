@@ -59,6 +59,8 @@ test_that("the canonical constants keep their independent literal values", {
     MIZU_DROP_SOURCE = 83L,
     MIZU_CODEC_MAGIC = 82L,
     MIZU_PYMIZU_CODEC_MAGIC = 80L,
+    MIZU_PYMIZU_BUNDLE_MAGIC = 81L,
+    MIZU_PYMIZU_PICKLE_MAGIC = 128L,
     MIZU_INTEROP_MAGIC = 73L,
     MIZU_ZC_FLAG_REFHELD = 1L,
     MIZU_MIZL_TAG_REMOTE = 33L,
