@@ -287,14 +287,19 @@ test_that("a foreign private frame gets the neutral err stream", {
     Inf,
     0L
   )
+  t3 <- .Call(mizu:::mizu_pool_submit, p$ctrl, charToRaw("Qtask"), Inf, 0L)
+  pool_step(p)
   pool_step(p)
   pool_step(p)
   c1 <- tryCatch(mizu_collect(t1), mizu_error_remote = function(c) c)
   c2 <- tryCatch(mizu_collect(t2), mizu_error_remote = function(c) c)
+  c3 <- tryCatch(mizu_collect(t3), mizu_error_remote = function(c) c)
   expect_s3_class(c1, "mizu_error_remote")
   expect_s3_class(c2, "mizu_error_remote")
+  expect_s3_class(c3, "mizu_error_remote")
   expect_match(c1$message, "foreign private codec")
   expect_match(c2$message, "foreign private codec")
+  expect_match(c3$message, "foreign private codec")
   pool_end(p)
 })
 

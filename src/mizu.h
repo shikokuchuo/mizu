@@ -637,15 +637,15 @@ void mizu_payload_spill_task(mizu_slot_hdr *hdr, unsigned char *payload,
                              SEXP spec, uint32_t target, uint64_t ident,
                              size_t n, mizu_handle *h, uint32_t caps,
                              uint32_t inline_max);
-/* Foreign-stream detection on the serialize tiers: a pymizu compact-codec
-   stream opens with 'P' (DESIGN.md's codec registry allocates 'R' to mizu
-   and 'P' to pymizu), and anything past its subset rides pickle (0x80 then a
-   protocol byte >= 2). No R stream opens with either ('B'/'X'/'A' are
-   ASCII, MIZU_CODEC_MAGIC is 'R'). Inline: it sits on the serialize-tier
-   read dispatch of both read hooks. */
+/* Foreign-stream detection on the serialize tiers: pymizu's private streams
+   open with 'P' or 'Q', and anything past their subsets rides pickle
+   (MIZU_PYMIZU_PICKLE_MAGIC then a protocol byte >= 2). No R stream opens
+   with either ('B'/'X'/'A' are ASCII, MIZU_CODEC_MAGIC is 'R'). Inline: it
+   sits on the serialize-tier read dispatch of both read hooks. */
 static inline int mizu_is_python_payload(const unsigned char *p, size_t n) {
   return n >= 1 &&
-    (p[0] == MIZU_PYMIZU_CODEC_MAGIC || (n >= 2 && p[0] == 0x80 && p[1] >= 2));
+    (p[0] == MIZU_PYMIZU_CODEC_MAGIC || p[0] == MIZU_PYMIZU_BUNDLE_MAGIC ||
+     (n >= 2 && p[0] == MIZU_PYMIZU_PICKLE_MAGIC && p[1] >= 2));
 }
 
 /* The interned foreign-payload decline condition (condition.c; preserved
