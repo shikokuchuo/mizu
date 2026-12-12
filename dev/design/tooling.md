@@ -34,7 +34,6 @@ The tracked `dev/san/mizu-m1san/` lane builds pinned R-devel under clang ASan/UB
 its runner fails on test failures and sanitizer diagnostics.
 See its README for the docker commands and Linux-versus-CRAN coverage limits.
 `.github/workflows/sanitizers.yaml` exposes both modes manually and uploads logs.
-Each new memory-safety canary must also be run against the unfixed source to prove it fails there.
 
 ## Benchmarks
 

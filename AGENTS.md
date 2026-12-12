@@ -34,13 +34,13 @@ When adding to these notes: a rule that applies to every task goes here, a descr
 ## Commands
 
 ```sh
-R CMD INSTALL .                       # build + install
-Rscript -e 'devtools::build_readme()' # regenerate README.md from README.Rmd — edit the .Rmd, never README.md directly
-Rscript dev/vignettes/precompile.R    # regenerate vignettes/{name}.qmd from dev/vignettes/_{name}.qmd — edit the _-prefixed source, never vignettes/ directly
+R CMD INSTALL .                         # build + install
+Rscript -e 'devtools::build_readme()'   # regenerate README.md from README.Rmd
+Rscript dev/vignettes/precompile.R      # regenerate vignettes/{name}.qmd from dev/vignettes/_{name}.qmd
 bash tools/vendor-libmizu.sh            # re-vendor src/vendor/libmizu/ (the core)
 python3 tools/verify_vendor_libmizu.py  # verify every vendored source/fixture digest, any CWD
-python3 tools/check_makevars.py           # check Makevars header/object consistency
-MIZU_DEBUG=1 bash tools/test-hooks.sh    # vendor tests + clean-copy debug/hook suite + release proof
+python3 tools/check_makevars.py         # check Makevars header/object consistency
+MIZU_DEBUG=1 bash tools/test-hooks.sh   # vendor tests + clean-copy debug/hook suite + release proof
 ```
 
 ```R
@@ -64,9 +64,11 @@ devtools::document() # redocument package
 devtools::check()
 ```
 
-Cross-process tests spawn fresh `Rscript` children that `library(mizu)` from the *installed* library. Under a bare `load_all()` they skip via `skip_if_no_child_mizu()`; with a stale installed copy the children run different code than the test process. **After changing `src/` or `R/`, run `R CMD INSTALL .` before the test suite.**
+**After changing `src/` or `R/`, run `R CMD INSTALL .` before the test suite.**
+Cross-process tests spawn fresh `Rscript` children that `library(mizu)` from the *installed* library.
+Under a bare `load_all()` they skip via `skip_if_no_child_mizu()`; with a stale installed copy the children run different code than the test process.
 
-All files are air-formatted — the IDE formats on save; accept its >80-col rewraps in test files you touch, don't fight them.
+All files are air-formatted and the IDE formats on save: accept its >80-col rewraps in the test files you touch.
 
 ## Rules
 
@@ -77,33 +79,30 @@ All files are air-formatted — the IDE formats on save; accept its >80-col rewr
 - **Generated docs** — edit `README.Rmd`, never `README.md`; edit `dev/vignettes/_{name}.qmd`, never `vignettes/`.
   Keep the `_pkgdown.yml` `articles:` grouping in sync when adding a vignette (each section needs a `navbar:` field).
 - **Executable invariants** — for every new wire-format, ordering, lifetime, or memory-safety invariant, add a test, assertion, or other executable check.
-  Each new memory-safety canary must also be run against the unfixed source to prove it fails there.
 - **Benchmarks** — the bench scripts and `test-benchmark.R` are report-only.
-  A regression verdict comes only from `python3 ../libmizu/tools/bench.py ab --base <ref>`; quote its table in the pull request, never rerun it until it passes, and never hand-edit a benchmark record file or the generated tables in `dev/bench/notes.md` (`dev/design/tooling.md`).
+  A regression verdict comes only from `python3 ../libmizu/tools/bench.py ab --base <ref>`: quote its table in the pull request, and never rerun it to turn an inconclusive or regressed result into a pass.
+  Never hand-edit a benchmark record file or the generated tables in `dev/bench/notes.md` (`dev/design/tooling.md`).
 
 ## Cross-cutting invariants
 
 Shared by channel and pool.
 
-- **Sentinels, not errors**: terminal states (ring full, timeout, orderly close, peer death) return class-tagged sentinels inheriting `"mizu_sentinel"` (`mizu_full`, `mizu_timeout`, `mizu_closed`,
-  `mizu_peer_gone`) so hot loops stay branch-cheap.
-  `mizu_is_sentinel()` is an identity test against the four interned singletons — a class test alone can't distinguish a genuine sentinel from a forwarded look-alike payload.
+- **Sentinels, not errors**: terminal states (ring full, timeout, orderly close, peer death) return class-tagged sentinels inheriting `"mizu_sentinel"` (`mizu_full`, `mizu_timeout`, `mizu_closed`, `mizu_peer_gone`) so hot loops stay branch-cheap.
+  `mizu_is_sentinel()` is an identity test against the four interned singletons: a class test alone can't distinguish a genuine sentinel from a forwarded look-alike payload.
   The complement is the classed-error hierarchy (`R/conditions.R`, `src/condition.c`): constructors and `mizu_submit()` raise `mizu_error_*` subclasses with structured fields on failure.
-  The split follows the shape of the call — the hot verbs that move payloads and wait with a bound (`mizu_send`/`mizu_recv`/`mizu_collect`/`mizu_map`) return sentinels for transport states;
-  a raised condition means stop and deal with it.
+  The split follows the shape of the call: the hot verbs that move payloads and wait with a bound (`mizu_send`/`mizu_recv`/`mizu_collect`/`mizu_map`) return sentinels for transport states, while a raised condition means stop and deal with it.
   Misuse stays a plain error.
-  The async surface's rejections cross the same states as classed *errors* (`cond_closed()` / `cond_peer_gone()` / `cond_timeout()` in `R/conditions.R`): the class names match the sentinels',
-  so `inherits(x, "mizu_closed")` works on either form.
-- **Liveness lock is the death verdict**: a kernel-released exclusive flock/LockFileEx held for the process lifetime (core-side: `vendor/libmizu/liveness.c`;
-  the R-side `src/liveness.c` keeps only the `*_call` wrappers), fd-scoped so PID reuse can't fake "alive".
-  Per-platform death listeners (`wait_linux.c` pidfd+epoll, `wait_macos.c` dispatch sources, `wait_win32.c` thread-pool waits — all core-side) are *wake triggers only* — the lock probe decides.
+  The async surface's rejections cross the same states as classed *errors* (`cond_closed()` / `cond_peer_gone()` / `cond_timeout()` in `R/conditions.R`): the class names match the sentinels', so `inherits(x, "mizu_closed")` works on either form.
+- **Liveness lock is the death verdict**: a kernel-released exclusive flock/LockFileEx held for the process lifetime, fd-scoped so PID reuse can't fake "alive" (core-side: `vendor/libmizu/liveness.c`; the R-side `src/liveness.c` keeps only the `*_call` wrappers).
+  The per-platform death listeners (`wait_linux.c` pidfd+epoll, `wait_macos.c` dispatch sources, `wait_win32.c` thread-pool waits, all core-side) are *wake triggers only*: the lock probe decides.
 - **Parker protocol**: one epoch word per waiting entity (core-side `parker.c` + platform waiters: futex / `__ulock` / `WaitOnAddress` + named events).
-  Every park site follows snapshot → announce → re-check → sleep-bounded; this handshake is the sole guarantee against lost wakeups — there is no watchdog behind it.
-- **Crash atomicity**: all cross-process claims are copy-then-CAS (core-side), so a death mid-operation can't wedge a queue; workers announce their claim (`in_flight_rs`) *before* CASing it,
-  so a reaper (serialized by the liveness lock) fails exactly the tasks the dead worker had claimed.
+  Every park site follows snapshot → announce → re-check → sleep-bounded.
+  This handshake is the sole guarantee against lost wakeups: there is no watchdog behind it.
+- **Crash atomicity**: all cross-process claims are copy-then-CAS (core-side), so a death mid-operation can't wedge a queue.
+  Workers announce their claim (`in_flight_rs`) *before* CASing it, so a reaper (serialized by the liveness lock) fails exactly the tasks the dead worker had claimed.
 - **Payload framing tiers** and **zero-copy views**: `dev/design/payload-tiers.md`, `dev/design/zero-copy.md`.
 - **rchk-clean C**: zero bcheck findings in package code is the baseline (the "too many states" ERRORs are R's own `R.bc` functions); treat any new finding as a regression.
-  Helpers return fresh SEXPs UNPROTECTED — the caller wraps the call in `PROTECT(...)`, and nothing allocates between.
+  Helpers return fresh SEXPs UNPROTECTED: the caller wraps the call in `PROTECT(...)`, and nothing allocates between.
   `UNPROTECT` takes a compile-time constant; a conditional PROTECT's match lives in the same branch.
   Fresh SEXPs leave helpers as return values, never `SEXP *` out-params.
   Conditions are signalled through NORET helpers ending in `Rf_error` (`mizu_cond_signal()`, `mizu_stop*()`), never a bare `Rf_eval` of `stop()`.
@@ -116,13 +115,18 @@ Shared by channel and pool.
 - `channel_pair()` — both ends of one channel attached from the test process.
 - `pool_pair()` — controller + worker handles in one process; `pool_step()` drives the worker loop one claim at a time; `pool_end()` tears down.
 
-Also in helper.R: `kill_hard()` / `pid_alive()` (use these — `tools::SIGKILL` is NA on Windows and `pskill(pid, 0)` *kills* there; `pid_alive()` is zombie-aware via `pid_zombie()`), `wait_until()`,
-`echo_expr` (the canonical peer echo loop) with `channel_end()` for orderly channel teardown, `pool_pull()` (moves injection entries onto a worker's own deque),
-`foreign_pair()` (a foreign-hinted `channel_pair` — the host stages interop), `rc_of()` (a view's region refcount/flags),
-and `skip_if_no_reaper()` (the `mizu_prune()` orphan-reaping tests need a PID 1 that reaps).
+Also in `helper.R`:
+
+- `kill_hard()` / `pid_alive()` — always use these: `tools::SIGKILL` is NA on Windows and `pskill(pid, 0)` *kills* there; `pid_alive()` is zombie-aware via `pid_zombie()`.
+- `wait_until()` — polls a condition up to a timeout.
+- `echo_expr` — the canonical peer echo loop; `channel_end()` — orderly channel teardown.
+- `pool_pull()` — moves injection entries onto a worker's own deque.
+- `foreign_pair()` — a foreign-hinted `channel_pair()`: the host stages interop.
+- `rc_of()` — a view's region refcount/flags.
+- `skip_if_no_reaper()` — the `mizu_prune()` orphan-reaping tests need a PID 1 that reaps.
 
 Cross-language tests key on `Sys.which("python3")`: run them locally with the absolute form `PATH="$HOME/r/pymizu/.venv/bin:$PATH"`.
-A relative venv path falls through to the system python3 and silently skips them all.
+A relative venv path falls through to the system python3, and every one of them then skips silently.
 
 Conventions:
 
@@ -133,7 +137,9 @@ Conventions:
 - Never put code in a `test-{name}.R` file outside of a `test_that()` block. Instead, use `tests/testthat/helper.R` or `tests/testthat/helper-{name}.R`.
 - Avoid `expect_true()` and `expect_false()` in favor of specific expectations with better failure messages — e.g. newer `expect_all_true()`, `expect_all_equal()`, `expect_r6_class()`.
 - For errors and warnings, prefer `expect_snapshot(error = TRUE)` / `expect_snapshot()` so the full text stays reviewable; use `expect_error()` / `expect_warning()` only when the condition has a known class.
-- On R < 4.6 `identical()` materializes ALTREP views (writable `DATAPTR`), firing the zc release early — assert view refcounts before deep value comparisons, never after. Holding live views past the 256 MB lent budget trips the Linux churn fallback (staging degrades to the copy tiers): tests asserting the fallback gate with `skip_on_os(c("mac", "windows"))`, while small held-view sets stay on the zero-copy tiers on every platform.
+- On R < 4.6 `identical()` materializes ALTREP views (writable `DATAPTR`), firing the zc release early: assert view refcounts before deep value comparisons, never after.
+- Holding live views past the 256 MB lent budget trips the Linux churn fallback (staging degrades to the copy tiers).
+  A test that asserts the fallback needs `skip_on_os(c("mac", "windows"))`; small held-view sets stay on the zero-copy tiers on every platform.
 - Avoid the `.package` argument to `local_mocked_bindings()` (it modifies another package's namespace); instead create a mockable version of the function in this package. See `?local_mocked_bindings`.
 - When a CRAN skip is warranted for one case inside a test, put `skip_on_cran()` at the top of the parent test; never split the case into its own `test_that()`.
 
@@ -141,7 +147,10 @@ Conventions:
 
 - **Comments** — keep only succinct, non-obvious rationale or contracts that code cannot express; drop restatement, duplicates, history and plan ids, and test narration.
   For any invariant code can enforce, make the code authoritative with a static assertion, assertion, type, or test; do not restate the condition in a comment.
-- **NEWS** — entries state the user-visible effect only, never the internal mechanism.
+- **NEWS** — entries are user-facing: the observable symptom or behavior and its trigger, never the internal mechanism (name the verb that hung, not the lock that raced).
+  Before committing, re-read every new entry without the diff: if it explains how the fix works or requires implementation knowledge, rewrite it around the affected public operation, its trigger and the observable result.
+  Public API names are allowed; implementation-only vocabulary is not.
+  Entries carry no performance numbers (write "Faster X on Y"; the evidence is the `ab` table in the pull request).
 - **Docs prose** — plain wording in running prose (README, roxygen, vignettes), but keep the "term — gloss" em-dashes in bullets, definition lists and tables.
 - **Plans** — when asked to create a plan, save it as `.posit/assistant/plans/YYYY-MM-DD-HHMM-<slug>.md` (gitignored).
 
@@ -156,7 +165,8 @@ In rough order of desirability: `executeCode()` if available (user-shared sessio
 - Export and roxygen2-document every user-facing function; internal functions get no roxygen documentation.
 - Wrap roxygen2 comments to 80 characters.
 - Always re-document the package after changing a roxygen2 comment.
-- The pkgdown site (`_pkgdown.yml`, https://shikokuchuo.net/mizu/) is the function index — keep its `reference:` grouping in sync when adding exported functions. The vignettes deliberately carry no functions-at-a-glance table (the site reference covers it) — don't re-add one.
+- The pkgdown site (`_pkgdown.yml`, https://shikokuchuo.net/mizu/) is the function index: keep its `reference:` grouping in sync when adding exported functions.
+- The vignettes deliberately carry no functions-at-a-glance table (the site reference covers it): don't re-add one.
 
 ## Git
 

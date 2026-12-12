@@ -19,10 +19,7 @@ docker run --rm --shm-size=2g -e MIZU_SAN_MODE=hooks \
 ```
 
 Read `dev/san/out/testthat.Rout`; `install.log` is beside it. The script copies
-the read-only mount and removes host objects before building. Use the hooks
-mode for Phase 0A/1 fault-injection canaries and run each new canary against
-the unfixed source first: its expected failure must be observed, not inferred
-from a clean fixed run.
+the read-only mount and removes host objects before building.
 
 ## Deviations from CRAN's run
 
