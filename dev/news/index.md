@@ -2,6 +2,9 @@
 
 ## mizu (development version)
 
+- A cancelled task now releases the shared memory of its arguments at
+  the pool’s next submit or collect. Repeated cancels no longer
+  accumulate it.
 - Zero-copy views now fail to open if their payload pages cannot be made
   read-only, instead of returning a writable view.
 - [`mizu_current_pool()`](https://shikokuchuo.net/mizu/dev/reference/mizu_current_pool.md)

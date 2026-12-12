@@ -55,7 +55,8 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="development version" id="mizu-development-version">mizu (development version)<a class="anchor" aria-label="anchor" href="#mizu-development-version"></a></h2>
-<ul><li>Zero-copy views now fail to open if their payload pages cannot be made read-only, instead of returning a writable view.</li>
+<ul><li>A cancelled task now releases the shared memory of its arguments at the pool’s next submit or collect. Repeated cancels no longer accumulate it.</li>
+<li>Zero-copy views now fail to open if their payload pages cannot be made read-only, instead of returning a writable view.</li>
 <li>
 <code><a href="../reference/mizu_current_pool.html">mizu_current_pool()</a></code> is restored on every task exit, including an erroring task, so later tasks no longer depend on garbage collection to recover it.</li>
 <li>Wait verbs now reject invalid timeout values consistently instead of allowing an <code>NA</code> timeout to park indefinitely.</li>
