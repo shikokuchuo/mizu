@@ -73,7 +73,7 @@ Attributed (names/dim) integer64 keeps the codec tier.
 ## Payload lifetime (retain table and pins)
 
 Payload lifetime is explicit: a per-handle retain table in the core (region pointer + kind + an opaque pin — for R, a cons cell on the handle's prot-anchored pin chain via `mizu_r_pin()` at stage:
-O(1) push, dead cells spliced lazily past `MIZU_SPLICE_MIN`, tombstoned through the binding's `drop` hook at the core's release points: reap/collect/slot-reuse/sweep/rollback/teardown;
+O(1) push, dead cells spliced lazily past `MIZU_SPLICE_MIN`, tombstoned through the binding's `drop` hook at the core's release points: reap/collect/the submit after a cancel/slot-reuse/sweep/rollback/teardown;
 rooting is two-tier: read-only singletons/sentinels stay individually preserved, while mutable/cached package state rides the private precious root `mizu_precious` — the `MIZU_PRIV_*` slots, init.c).
 SHM_VEC regions instead recycle only when the view refcount hits zero — release rides the views' finalizers, so it is GC-gated on every holder process —
 and a spill miss whose full ledger sweep reclaims nothing sets the handle's `churn` flag once outstanding lent bytes pass `MIZU_ZC_LENT_BUDGET` (256 MB; Linux only —

@@ -1,6 +1,6 @@
 # Surrender happens only at the protocol's consumer-done release points —
-# collect, result-slot reuse, the worker keeper sweep — which the pool_pair
-# harness makes deterministic. The cross-process counter
+# collect, the submit after a cancel, result-slot reuse, the worker keeper
+# sweep — which the pool_pair harness makes deterministic. The cross-process counter
 # (mizu_pool_stats $submitters$spill_reuse) is the observable; correctness
 # of recycled bytes is asserted on the values.
 
@@ -37,28 +37,20 @@ test_that("collect surrenders the task region; an equal-size spill pops it", {
   pool_end(p)
 })
 
-test_that("a cancelled task's region recycles at slot reuse, not at cancel", {
+test_that("a cancelled task's region recycles at the next submit", {
   p <- pool_pair()
-  info <- mizu_pool_info(p[["ctrl"]])
-  share <- info[["result_slots"]] %/% info[["max_submitters"]]
-  v <- big_obj(100000)
-  t1 <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
+  v1 <- big_obj(100000)
+  t1 <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v1)
   mizu_cancel(t1)
-  expect_identical(pool_step(p), 1L) # the claim consumes the cancel
-  # CANCEL is no release point: the region stays pinned by its keeper
-  expect_identical(reuse_of(p), 0)
 
-  # reallocating t1's slot drops its keeper first, so the same submit's
-  # spill pops the surrendered region
-  for (i in seq_len(share - 1L)) {
-    t <- mizu_submit(p[["ctrl"]], NULL)
-    pool_step(p)
-    mizu_collect(t, 5)
-  }
-  t2 <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v)
+  # the submit drops t1's keeper first, so its own spill pops the region
+  # while t1's entry is still queued under the same name
+  v2 <- big_obj(100000)
+  t2 <- mizu_submit(p[["ctrl"]], sum(v[[1]]), v = v2)
   expect_identical(reuse_of(p), 1)
+  expect_identical(pool_step(p), 1L) # the claim consumes the cancel
   pool_step(p)
-  expect_identical(mizu_collect(t2, 5), sum(v[[1]]))
+  expect_identical(mizu_collect(t2, 5), sum(v2[[1]]))
   pool_end(p)
 })
 
