@@ -55,43 +55,47 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="development version" id="mizu-development-version">mizu (development version)<a class="anchor" aria-label="anchor" href="#mizu-development-version"></a></h2>
-<ul><li>A cancelled task now releases the shared memory of its arguments at the pool’s next submit or collect. Repeated cancels no longer accumulate it.</li>
-<li>Zero-copy views now fail to open if their payload pages cannot be made read-only, instead of returning a writable view.</li>
+<div class="section level3">
+<h3 id="new-features-development-version">New features<a class="anchor" aria-label="anchor" href="#new-features-development-version"></a></h3>
+<ul><li>Added <code><a href="../reference/mizu_recv_async.html">mizu_recv_batch_async()</a></code>, the promise counterpart of <code><a href="../reference/mizu_send_batch.html">mizu_recv_batch()</a></code>, which resolves with up to <code>n</code> messages for high-throughput asynchronous receives.</li>
 <li>
-<code><a href="../reference/mizu_current_pool.html">mizu_current_pool()</a></code> is restored on every task exit, including an erroring task, so later tasks no longer depend on garbage collection to recover it.</li>
-<li>Wait verbs now reject invalid timeout values consistently instead of allowing an <code>NA</code> timeout to park indefinitely.</li>
-<li>Faster <code>[</code> subsetting of received atomic vector views.</li>
+<code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> now accepts atomic vectors as single Arrow arrays and exports matrices flat in column-major order.</li>
 <li>
-<code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> now also accepts an atomic vector, exported as a single Arrow array; a matrix exports flat, in column-major order.</li>
-<li>
-<code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> exports the output of a <code><a href="../reference/mizu_map.html">mizu_map()</a></code> collected with <code>.collect = "view"</code> without copying, and likewise received raw vectors.</li>
-<li>
-<code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> now gives the same Arrow data whether or not a column is still backed by shared memory: <code>NaN</code> in a copied double column stays a value (it became a null), and a copied character column is a <code>large_string</code> (it was a <code>string</code>).</li>
-<li>Faster re-sending of Arrow data obtained from <code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code>: columns left unchanged are no longer copied.</li>
-<li>
-<code><a href="../reference/mizu_submit_batch.html">mizu_submit_batch()</a></code> failing mid-batch now attaches the handles of the tasks already submitted to the raised condition as <code>accepted</code>; they run and stay collectible.</li>
-<li>Faster <code><a href="../reference/mizu_map.html">mizu_map()</a></code> collection and lower shared-memory use for a (non-prepared) map collected by value.</li>
-<li>Faster <code><a href="../reference/mizu_map.html">mizu_map()</a></code> on small and medium inputs.</li>
-<li>Idle workers now release the shared memory of finished maps promptly.</li>
-<li>Streaming <code><a href="../reference/mizu_map.html">mizu_map()</a></code> with a <code><a href="../reference/mizu_call.html">mizu_call()</a></code> spec no longer retains completed chunk regions on R workers.</li>
-<li>Native <code><a href="../reference/mizu_map.html">mizu_map()</a></code> character-template results are validated and flattened per worker batch; a type or length mismatch now fails fast with its element index. Spec maps retain submitter-side validation.</li>
-<li>
-<code><a href="../reference/mizu_cancel.html">mizu_cancel()</a></code> on a collected map handle no longer disrupts a later run of the same prepared map.</li>
-<li>
-<code><a href="../reference/mizu_cancel.html">mizu_cancel()</a></code> after a map promise is rejected by pool shutdown now returns <code>FALSE</code> instead of attempting to cancel the settled handle.</li>
-<li>New <code><a href="../reference/mizu_recv_async.html">mizu_recv_batch_async()</a></code>: the promise counterpart of <code><a href="../reference/mizu_send_batch.html">mizu_recv_batch()</a></code> — one promise resolves with a list of up to <code>n</code> messages, the high-throughput async receive.</li>
-<li>Fixed pool shutdown often waiting an extra 50 ms after its workers had exited cleanly.</li>
-<li>Fixes <code><a href="../reference/mizu_send.html">mizu_send()</a></code> of an Arrow table failing with “attempt to apply non-function” once a <code><a href="../reference/mizu_map.html">mizu_map()</a></code> result had been collected in the session (<a href="https://github.com/shikokuchuo/mizu/issues/19" class="external-link">#19</a>).</li>
-<li>Faster message delivery for the async channel verbs (<code><a href="../reference/mizu_recv_async.html">mizu_recv_async()</a></code>, <code><a href="../reference/mizu_recv_async.html">mizu_recv_batch_async()</a></code>, <code><a href="../reference/mizu_recv_async.html">mizu_recv_handler()</a></code>).</li>
-<li>Faster sends of large payloads and of Arrow tables with missing values or factor columns, and faster first reads of large zero-copy views on Linux.</li>
-<li>Faster by-value sends of Arrow tables, including nested tables and sends that cannot use a shared-memory frame region.</li>
-<li>Faster zero-copy sends of attributed vectors and list trees, and faster submission of spec-map runners.</li>
-<li>Faster resolution of pool task promises with <code><a href="../reference/mizu_collect_all_async.html">mizu_collect_async()</a></code> and <code><a href="https://rstudio.github.io/promises/reference/is.promise.html" class="external-link">as.promise()</a></code>, particularly when many tasks are awaiting collection.</li>
-<li>Fixed pool task promises failing on retry after an interruption.</li>
-<li>Fixed <code><a href="../reference/mizu_send.html">mizu_recv()</a></code> and <code><a href="../reference/mizu_submit.html">mizu_collect()</a></code> reading corrupt data when a peer changes a message during the read. Zero-copy views now reject more forms of corrupted shared memory.</li>
-<li>Fixed failed payload writes publishing partial channel messages or pool tasks. Later sends and submissions now proceed normally.</li>
-<li>Fixed asynchronous pool collects leaving valid tasks uncollectible after an invalid task or a setup error.</li>
+<code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> now exports map results collected with <code>.collect = "view"</code> and received raw vectors without copying.</li>
 </ul></div>
+<div class="section level3">
+<h3 id="improvements-development-version">Improvements<a class="anchor" aria-label="anchor" href="#improvements-development-version"></a></h3>
+<ul><li>Arrow table sends and re-sends are faster. Tables with missing values or factor columns, nested tables, and by-value sends all benefit.</li>
+<li>
+<code><a href="../reference/mizu_map.html">mizu_map()</a></code> is faster on small and medium inputs, with faster collection and lower shared-memory use for non-prepared maps collected by value. Spec-map runner submission is also faster.</li>
+<li>Large-payload sends and first reads of large zero-copy views on Linux are faster.</li>
+<li>Asynchronous channel receives and pool task promise resolution are faster, especially with many pending operations.</li>
+<li>Zero-copy sends of attributed vectors and list trees are faster.</li>
+<li>Subsetting received atomic vector views with <code>[</code> is faster.</li>
+</ul></div>
+<div class="section level3">
+<h3 id="fixes-development-version">Fixes<a class="anchor" aria-label="anchor" href="#fixes-development-version"></a></h3>
+<ul><li>A peer’s message edits during a read no longer corrupt <code><a href="../reference/mizu_send.html">mizu_recv()</a></code> or <code><a href="../reference/mizu_submit.html">mizu_collect()</a></code> results. Zero-copy views also reject more corrupt shared-memory layouts.</li>
+<li>Failed payload writes no longer publish partial channel messages or pool tasks. Later sends and submissions proceed normally.</li>
+<li>An invalid task or setup error no longer leaves valid tasks uncollectible during asynchronous pool collects.</li>
+<li>Wait verbs consistently reject invalid timeout values. An <code>NA</code> timeout no longer parks indefinitely.</li>
+<li>Zero-copy views now fail to open without read-only payload pages instead of returning writable views.</li>
+<li>
+<code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> now returns the same data for shared-memory and copied columns. Copied double columns preserve <code>NaN</code>, and copied character columns use <code>large_string</code>.</li>
+<li>Shared memory from cancelled tasks is released at the pool’s next submit or collect. Idle workers also release finished maps, and R workers release streamed <code><a href="../reference/mizu_call.html">mizu_call()</a></code> chunks.</li>
+<li>A mid-batch <code><a href="../reference/mizu_submit_batch.html">mizu_submit_batch()</a></code> error now includes accepted task handles in <code>accepted</code>. Those tasks still run and remain collectible.</li>
+<li>
+<code><a href="../reference/mizu_send.html">mizu_send()</a></code> now sends Arrow tables after a <code><a href="../reference/mizu_map.html">mizu_map()</a></code> collection and no longer raises “attempt to apply non-function” (<a href="https://github.com/shikokuchuo/mizu/issues/19" class="external-link">#19</a>).</li>
+<li>
+<code><a href="../reference/mizu_send.html">mizu_send()</a></code> now declines large named character vectors and character matrices for Python peers.</li>
+<li>Every task exit restores <code><a href="../reference/mizu_current_pool.html">mizu_current_pool()</a></code>, whether the task succeeds or fails. Later tasks no longer depend on garbage collection.</li>
+<li>Native <code><a href="../reference/mizu_map.html">mizu_map()</a></code> character templates now validate and flatten results per worker batch. Type or length mismatches report the element index. Spec maps retain submitter-side validation.</li>
+<li>
+<code><a href="../reference/mizu_cancel.html">mizu_cancel()</a></code> no longer disrupts later runs of a collected prepared map. It returns <code>FALSE</code> for a map promise already rejected by pool shutdown.</li>
+<li>Pool task promises now retry successfully after an interruption.</li>
+<li>Pool shutdown no longer waits an extra 50 ms after workers exit cleanly.</li>
+</ul></div>
+</div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="0.1.1" id="mizu-011">mizu 0.1.1<a class="anchor" aria-label="anchor" href="#mizu-011"></a></h2><p class="text-muted">CRAN release: 2026-11-08</p>
 <ul><li>Faster sends of ALTREP atomic vectors to a Python peer.</li>
