@@ -63,6 +63,7 @@
 <li>
 <code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> now exports map results collected with <code>.collect = "view"</code> and received raw vectors without copying.</li>
 <li>Named character vectors and character matrices now cross between R and Python with all labels intact.</li>
+<li>Factors now return from Python as factors, with levels, ordering and names intact, instead of as character vectors. Named factors cross in both directions.</li>
 <li>
 <code><a href="../reference/mizu_send.html">mizu_send()</a></code> accepts whole-day Arrow <code>date64</code> arrays and columns as <code>Date</code>, rejecting non-midnight values instead of converting them to <code>POSIXct</code>.</li>
 </ul></div>

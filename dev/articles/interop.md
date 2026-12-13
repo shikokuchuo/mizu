@@ -145,9 +145,9 @@ mizu_close(ch)
 ```
 
 [`mizu_send()`](https://shikokuchuo.net/mizu/dev/reference/mizu_send.md)
-also declines a `POSIXlt` time, an S4 object, a data.table, and a named
-factor. From the Python side, the declined types are nested, decimal,
-`time`, and `interval` Arrow columns.
+also declines a `POSIXlt` time, an S4 object, and a data.table. From the
+Python side, the declined types are nested, decimal, `time`, and
+`interval` Arrow columns.
 
 Live objects are deliberately outside the transport: callables,
 generators, modules, object proxies, and attribute access would require
@@ -293,11 +293,10 @@ mizu_pool_stop(p)
     constructed without bit64), strings (`NA_character_` reads as Python
     `None`, and `None` arrives as `NULL`), lists (a named list becomes a
     dict), and `Date`, `POSIXct`, and `difftime`. A few round trips
-    change the container but not the values. A standalone factor returns
-    as character strings, a length-1 `NA` returns as `NULL`, and a
-    logical vector with missing values returns as integer. A `POSIXct`
-    timezone becomes `"UTC"`, and `difftime` units become seconds. The
-    bit patterns `INT32_MIN` and `INT64_MIN` collide with R’s own `NA`
-    sentinel and read as `NA`. A `uint64` past 2^63 - 1 crosses as `NA`
-    with a warning at send (in range, it converts exactly to
-    `integer64`).
+    change the container but not the values. A length-1 `NA` returns as
+    `NULL`, and a logical vector with missing values returns as integer.
+    A `POSIXct` timezone becomes `"UTC"`, and `difftime` units become
+    seconds. The bit patterns `INT32_MIN` and `INT64_MIN` collide with
+    R’s own `NA` sentinel and read as `NA`. A `uint64` past 2^63 - 1
+    crosses as `NA` with a warning at send (in range, it converts
+    exactly to `integer64`).
