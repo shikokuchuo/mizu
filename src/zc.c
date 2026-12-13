@@ -437,20 +437,16 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
    for the presized size pass — the verdict walk measured every one, a
    lazy ALTREP string leaf's true bytes included. */
 static int mizu_zc_names_only_attrs(SEXP x) {
+  if (!ANY_ATTRIB(x)) return 1;
 #if R_VERSION >= R_Version(4, 6, 0)
   SEXP attrs = PROTECT(R_getAttributes(x));
-  if (attrs == R_NilValue) {
-    UNPROTECT(1);
-    return 1;
-  }
   SEXP keys = PROTECT(Rf_getAttrib(attrs, R_NamesSymbol));
   const int ok = XLENGTH(attrs) == 1 && TYPEOF(keys) == STRSXP &&
     XLENGTH(keys) == 1 && strcmp(CHAR(STRING_ELT(keys, 0)), "names") == 0;
   UNPROTECT(2);
   return ok;
 #else
-  return ATTRIB(x) == R_NilValue ||
-    (TAG(ATTRIB(x)) == R_NamesSymbol && CDR(ATTRIB(x)) == R_NilValue);
+  return TAG(ATTRIB(x)) == R_NamesSymbol && CDR(ATTRIB(x)) == R_NilValue;
 #endif
 }
 
@@ -503,14 +499,7 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
   }
   case VECSXP: {
     if (Rf_isS4(x) || mizu_view_check(x)) { *reject = 1; return 0; }
-    if (!mizu_zc_names_only_attrs(x)) {
-      for (R_xlen_t i = 0; i < XLENGTH(x); i++) {
-        SEXP elt = VECTOR_ELT(x, i);
-        if (TYPEOF(elt) != STRSXP || !ANY_ATTRIB(elt)) continue;
-        *reject = 1;
-        return 0;
-      }
-    }
+    const int names_only = mizu_zc_names_only_attrs(x);
     SEXP names = PROTECT(Rf_getAttrib(x, R_NamesSymbol));
     if (names != R_NilValue &&
         (!(caps & MIZU_CAP_ATTRS) || TYPEOF(names) != STRSXP ||
@@ -522,17 +511,19 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
     /* a lazy ALTREP node costs the probe 0, but the caps walk still
        verdicts its descendants (a latin1 string under one rejects the
        tree); the size pass walks them too, so the recording stands */
-    if (ALTREP(x) && !mizu_view_altrep_readable(x)) {
-      for (R_xlen_t i = 0; !*reject && i < XLENGTH(x); i++)
-        mizu_zc_tree_walk_fx(VECTOR_ELT(x, i), caps, reject, sums);
-      UNPROTECT(1);
-      return 0;
-    }
+    const int lazy = ALTREP(x) && !mizu_view_altrep_readable(x);
     size_t total = 0;
-    for (R_xlen_t i = 0; !*reject && i < XLENGTH(x); i++)
-      total += mizu_zc_tree_walk_fx(VECTOR_ELT(x, i), caps, reject, sums);
+    for (R_xlen_t i = 0; !*reject && i < XLENGTH(x); i++) {
+      SEXP elt = VECTOR_ELT(x, i);
+      if (!names_only && TYPEOF(elt) == STRSXP && ANY_ATTRIB(elt)) {
+        *reject = 1;
+        break;
+      }
+      const size_t body = mizu_zc_tree_walk_fx(elt, caps, reject, sums);
+      if (!lazy) total += body;
+    }
     UNPROTECT(1);
-    return total;
+    return lazy ? 0 : total;
   }
   default:
     *reject = 1;
@@ -584,6 +575,11 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
     if (!(caps & MIZU_CAP_MIZS)) return 0;
     if (ALTREP(x) && !mizu_view_check(x) && !mizu_view_altrep_readable(x))
       return 0;
+    if (ANY_ATTRIB(x)) {
+      const mizu_ixq q = mizu_interop_attrs_qualify(x);
+      const uint32_t need = ix_q_caps(q);
+      if (need == 0 || (caps & need) != need) return 0;
+    }
     size_t bytes = 0;
     if (!mizu_interop_strings_utf8(x, &bytes)) return 0;
     const size_t gate = mizu_zc_gate(inline_max);
@@ -596,9 +592,6 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
       *out_total = total;
       return 1;
     }
-    const mizu_ixq q = mizu_interop_attrs_qualify(x);
-    const uint32_t need = ix_q_caps(q);
-    if (need == 0 || (caps & need) != need) return 0;
     const size_t exact = mizu_zc_layout_size(x, 1, NULL, 0, plan);
     if (exact == 0) return 0;
     *out_total = exact;
@@ -701,24 +694,53 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
 /* The REF half of the filter: a view re-sent top-level crosses by
    reference only when the peer wraps its layout. It runs ahead of the
    identifier walk and the claim's REFHELD mark. */
-static int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps) {
+static int mizu_zc_ref_foreign_walk(SEXP x, uint32_t caps, mizu_shm *root) {
+  R_CheckStack();
+  if (!mizu_view_check(x) || Rf_isS4(x)) return 0;
+  mizu_shm *region = mizu_view_chain_shm(x);
+  if (region == NULL || (region != root && !(caps & MIZU_CAP_MIZL_REF)))
+    return 0;
   switch (TYPEOF(x)) {
-  case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP: case RAWSXP:
+  case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP: case RAWSXP: {
     if (!ANY_ATTRIB(x) || mizu_view_is_int64_any(x)) return 1;
-    return (caps & MIZU_CAP_ATTRS) != 0;
-  case STRSXP: {
-    if (!(caps & MIZU_CAP_MIZS)) return 0;
-    if (!ANY_ATTRIB(x)) return 1;
-    const mizu_ixq q = mizu_interop_attrs_qualify(x);
-    const uint32_t need = ix_q_caps(q);
+    const uint32_t need = ix_q_caps(mizu_interop_attrs_qualify(x));
     return need != 0 && (caps & need) == need;
   }
-  default: {
-    const uint32_t need = ANY_ATTRIB(x) ?
-      MIZU_CAP_MIZL | MIZU_CAP_ATTRS : MIZU_CAP_MIZL;
-    return (caps & need) == need;
+  case STRSXP: {
+    if (!(caps & MIZU_CAP_MIZS)) return 0;
+    if (ANY_ATTRIB(x)) {
+      const uint32_t need = ix_q_caps(mizu_interop_attrs_qualify(x));
+      if (need == 0 || (caps & need) != need) return 0;
+    }
+    return mizu_interop_strings_utf8(x, NULL);
   }
+  case VECSXP: {
+    uint32_t need = MIZU_CAP_MIZL;
+    if (ANY_ATTRIB(x)) {
+      if (mizu_zc_names_only_attrs(x)) {
+        SEXP names = PROTECT(Rf_getAttrib(x, R_NamesSymbol));
+        const int ok = TYPEOF(names) == STRSXP && mizu_interop_names_ok(names);
+        UNPROTECT(1);
+        if (!ok) return 0;
+        need |= MIZU_CAP_ATTRS;
+      } else {
+        const mizu_ixq q = mizu_interop_attrs_qualify(x);
+        if (q != MIZU_IXQ_FRAME && q != MIZU_IXQ_FRAME_EXT) return 0;
+        need |= ix_q_caps(q);
+      }
+    }
+    if ((caps & need) != need) return 0;
+    for (R_xlen_t i = 0; i < XLENGTH(x); i++)
+      if (!mizu_zc_ref_foreign_walk(VECTOR_ELT(x, i), caps, root)) return 0;
+    return 1;
   }
+  default:
+    return 0;
+  }
+}
+
+static int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps) {
+  return mizu_zc_ref_foreign_walk(x, caps, mizu_view_chain_shm(x));
 }
 
 // Stage ----------------------------------------------------------------------------

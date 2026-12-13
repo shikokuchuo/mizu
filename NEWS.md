@@ -19,6 +19,7 @@
 ## Fixes
 
 * A peer's message edits during a read no longer corrupt `mizu_recv()` or `mizu_collect()` results. Zero-copy views also reject more corrupt shared-memory layouts.
+* `mizu_send()` now verifies that Python peers can read re-sent views, including their labels, ordered-factor metadata, and nested list elements. Unsupported views fail at send time or cross by value instead of failing in the peer.
 * Failed payload writes no longer publish partial channel messages or pool tasks. Later sends and submissions proceed normally.
 * `mizu_send()` now accepts zero-extent arrays such as `matrix(integer(), 2L, 0L)` for Python peers instead of declining them.
 * An invalid task or setup error no longer leaves valid tasks uncollectible during asynchronous pool collects.
