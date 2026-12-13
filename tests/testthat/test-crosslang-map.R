@@ -222,7 +222,9 @@ test_that("a spec map streams over foreign workers", {
     )
   }
   # a bare atomic x slices through the per-chunk raw x sections
-  x <- as.double(1:100)
+  x <- numeric(100L)
+  x[] <- seq_len(100L)
+  expect_gte(.Call(mizu:::mizu_map_eligible, x), 0)
   wx <- mizu_collect(mizu_map(p, x, f))
   for (chunks in list(NULL, 8)) {
     expect_identical(
@@ -353,7 +355,84 @@ test_that("a streaming spec map gathers per-chunk output areas", {
     "cannot compose"
   )
   expect_error(
-    mizu_map_prepare(p, 1:4, f, .stream = TRUE),
-    "cannot stream"
+    mizu_map_prepare(p, list(1, 2), f, .stream = TRUE),
+    "raw-section"
   )
+})
+
+test_that("prepared spec streams reuse raw slots over Python workers", {
+  py <- skip_if_no_pymizu()
+  launcher <- mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  p <- mizu_pool(1L, launcher = launcher)
+  on.exit(mizu_pool_stop(p))
+
+  x <- runif(12, -5, 5)
+  pm <- mizu_map_prepare(
+    p,
+    x,
+    mizu_call(.source = "abs(x)"),
+    .stream = TRUE,
+    .n_chunks = 4L
+  )
+  st <- pm[["st"]]
+  names <- st[["names"]]
+  gens <- st[["gens"]]
+  expect_all_equal(gens, 1)
+  expect_identical(mizu_collect(mizu_map_run(pm)), as.list(abs(x)))
+  expect_identical(st[["names"]], names)
+  expect_true(all(st[["gens"]] > gens))
+
+  expect_identical(
+    mizu_collect(mizu_map_run(pm, .x = rev(x))),
+    as.list(abs(rev(x)))
+  )
+  expect_identical(st[["names"]], names)
+  expect_true(wait_until(mizu_pool_info(p)[["parked"]] == 1L))
+  cached <- mizu_collect(mizu_submit_call(
+    p,
+    mizu_call(.source = "from pymizu import _map\nlist(_map._ctx_cache)")
+  ))
+  expect_length(cached, 0L)
+  expect_identical(mizu_collect(mizu_map_run(pm)), as.list(abs(rev(x))))
+  expect_identical(st[["names"]], names)
+
+  m <- mizu_map_run(pm, .x = as.integer(rev(x)))
+  expect_length(intersect(names, m[["st"]][["names"]]), 0L)
+  expect_identical(
+    mizu_collect(m),
+    as.list(abs(as.integer(rev(x))))
+  )
+})
+
+test_that("an unclean prepared spec stream restages over Python workers", {
+  py <- skip_if_no_pymizu()
+  launcher <- mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  p <- mizu_pool(1L, launcher = launcher)
+  on.exit(mizu_pool_stop(p))
+
+  src <- "if x == 2:\n    raise ValueError('boom')\nx"
+  pm <- mizu_map_prepare(
+    p,
+    c(1, 2, 3, 4),
+    mizu_call(.source = src),
+    .stream = TRUE,
+    .n_chunks = 1L
+  )
+  old_st <- pm[["st"]]
+  old_wrap <- old_st[["wraps"]][[1L]]
+  cnd <- tryCatch(
+    mizu_collect(mizu_map_run(pm)),
+    mizu_error_remote = function(c) c
+  )
+  expect_s3_class(cnd, "mizu_error_remote")
+  expect_identical(cnd[["index"]], 2L)
+  expect_null(pm[["st"]])
+  expect_error(
+    .Call(mizu:::mizu_map_info, old_wrap),
+    "map handle is closed"
+  )
+
+  m <- mizu_map_run(pm, .x = c(1, 3, 4, 5))
+  expect_length(intersect(old_st[["names"]], m[["st"]][["names"]]), 0L)
+  expect_identical(mizu_collect(m), list(1, 3, 4, 5))
 })

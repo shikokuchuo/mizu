@@ -248,13 +248,16 @@ each chunk pays an ordinary submit's serialization instead of the
 non-streaming map's serialization-free slicing. A streaming map with R
 workers shares one description of the map with every worker, and each worker
 reads that description at most once. A \code{\link[=mizu_call]{mizu_call()}} spec as \code{.f} streams
-too, over workers of any language. Each chunk in the window then stages a
-small shared region of its own (the slice plus the task that runs on it, one
-runner task per chunk), removed as soon as the chunk completes. Shared-memory
-use stays bounded by the window plus a small per-worker cache (up to 8 recent
-slices per worker) rather than by the size of \code{.x}. Each chunk also writes
-its results separately, so they cannot combine into one view: \code{.collect = "view"} errors on a streaming spec map, as does preparing one with
-\code{\link[=mizu_map_prepare]{mizu_map_prepare()}}.
+too, over workers of any language. On a one-shot map, each chunk in the
+window stages a small shared region of its own (the slice plus the task that
+runs on it, one runner task per chunk), removed as soon as the chunk
+completes. A prepared streaming spec map instead keeps one region per window
+slot and refills it between chunks and runs. It requires a raw-section
+eligible \code{.x} (a non-ALTREP logical, integer, double, complex or raw vector,
+or class-only integer64); a list or other descriptor-carried input errors at
+preparation. Shared-memory use stays
+bounded by the window rather than by the size of \code{.x}. Each chunk also writes
+its results separately, so they cannot combine into one view: \code{.collect = "view"} errors on a streaming spec map.
 }
 
 \section{Very large x}{

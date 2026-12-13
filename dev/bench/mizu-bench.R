@@ -401,7 +401,8 @@ extra_map_rows <- function(p, x, f, n, k) {
     "ms wall"
   )
   # raw-x range staging: no compact-sequence descriptor fallback
-  spec_raw <- as.double(spec_x)
+  spec_raw <- numeric(length(spec_x))
+  spec_raw[] <- spec_x
   spec_raw_stream <- function() {
     invisible(mizu_collect(mizu_map(
       p,

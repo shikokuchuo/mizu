@@ -211,9 +211,30 @@ test_that("view collect errors on a streaming spec map, informatively", {
     )),
     error = TRUE
   )
+  pm <- mizu_map_prepare(
+    p[["ctrl"]],
+    c(1, 2, 3, 4),
+    mizu_call("base::abs"),
+    .stream = TRUE
+  )
+  expect_s3_class(pm, "mizu_map_prepared")
   expect_snapshot(
-    mizu_map_prepare(p[["ctrl"]], 1:4, mizu_call("base::abs"), .stream = TRUE),
+    mizu_map_prepare(
+      p[["ctrl"]],
+      list(1, 2),
+      mizu_call("base::abs"),
+      .stream = TRUE
+    ),
     error = TRUE
+  )
+  expect_error(
+    mizu_map_prepare(
+      p[["ctrl"]],
+      list(),
+      mizu_call("base::abs"),
+      .stream = TRUE
+    ),
+    "raw-section"
   )
   pool_end(p)
 })
@@ -1407,4 +1428,261 @@ test_that("an infrastructure error on a drained spec sibling stays fatal", {
   expect_false(inherits(e, "mizu_error_worker_died"))
   expect_null(e[["mizu_map_index"]])
   pool_end(p)
+})
+
+test_that("prepared spec streams reuse slots and same-shape x swaps", {
+  p <- pool_pair(result_slots = 8L)
+  on.exit(pool_end(p))
+  x <- as.double(c(-3, -1, 2, 4))
+  pm <- mizu_map_prepare(
+    p[["ctrl"]],
+    x,
+    mizu_call("base::abs"),
+    .stream = TRUE,
+    .n_chunks = 2L
+  )
+  st <- pm[["st"]]
+  expect_length(st[["wraps"]], 1L)
+  expect_all_equal(st[["gens"]], 1)
+  name1 <- st[["names"]][[1L]]
+  wrap1 <- st[["wraps"]][[1L]]
+  cache <- .Call(mizu:::mizu_pool_map_cache, p[["wk"]])
+
+  m <- mizu_map_run(pm)
+  expect_identical(pool_step(p), 1L)
+  ctx1 <- get(name1, envir = cache)
+  mizu:::map_stream_turn(p[["ctrl"]], st, Inf)
+  expect_identical(st[["names"]][[1L]], name1)
+  expect_identical(st[["gens"]][[1L]], 2)
+  expect_identical(pool_step(p), 1L)
+  expect_identical(get(name1, envir = cache), ctx1)
+  mizu:::map_stream_turn(p[["ctrl"]], st, Inf)
+  expect_identical(mizu_collect(m), as.list(abs(x)))
+
+  m2 <- mizu_map_run(pm, .x = rev(x))
+  expect_identical(collect_stream_steps(p, m2), as.list(abs(rev(x))))
+  expect_identical(st[["names"]][[1L]], name1)
+  expect_identical(st[["wraps"]][[1L]], wrap1)
+  expect_identical(st[["gens"]][[1L]], 4)
+
+  m3 <- mizu_map_run(pm, .x = as.integer(x))
+  st3 <- m3[["st"]]
+  expect_false(identical(st3[["names"]][[1L]], name1))
+  expect_identical(collect_stream_steps(p, m3), as.list(abs(as.integer(x))))
+})
+
+test_that("a shorter prepared tail restages fresh and resets before submit", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  x <- c(1, 2, 3, 4, 5)
+  pm <- mizu_map_prepare(
+    p[["ctrl"]],
+    x,
+    mizu_call("base::abs"),
+    .template = numeric(1),
+    .stream = TRUE,
+    .n_chunks = 3L
+  )
+  st <- pm[["st"]]
+  old_name <- st[["names"]][[1L]]
+  old_wrap <- st[["wraps"]][[1L]]
+  m <- mizu_map_run(pm)
+  expect_identical(pool_step(p), 1L)
+  mizu:::map_stream_turn(p[["ctrl"]], st, Inf)
+  expect_false(identical(st[["names"]][[1L]], old_name))
+  expect_identical(st[["gens"]][[1L]], 1)
+  expect_error(.Call(mizu:::mizu_map_info, old_wrap), "map handle is closed")
+  expect_identical(collect_stream_steps(p, m), x)
+})
+
+test_that("one-shot spec chunks keep generation zero and private contexts", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  x <- c(1, 2, 3, 4)
+  st <- mizu:::map_stage_stream(
+    p[["ctrl"]],
+    x,
+    mizu_call("base::abs"),
+    list(),
+    chunks = 2L
+  )
+  cache <- .Call(mizu:::mizu_pool_map_cache, p[["wk"]])
+  mizu:::map_stream_prime(p[["ctrl"]], st, Inf)
+  wrap1 <- st[["wraps"]][[1L]]
+  expect_identical(.Call(mizu:::mizu_map_info, wrap1)[["generation"]], 0)
+  expect_identical(pool_step(p), 1L)
+  expect_length(ls(cache), 0L)
+  mizu:::map_stream_turn(p[["ctrl"]], st, Inf)
+  expect_error(.Call(mizu:::mizu_map_info, wrap1), "map handle is closed")
+  expect_identical(pool_step(p), 1L)
+  expect_length(ls(cache), 0L)
+  mizu:::map_stream_turn(p[["ctrl"]], st, Inf)
+  expect_identical(mizu:::map_assemble(st, st[["out"]]), as.list(x))
+})
+
+test_that("an unclean prepared spec run closes slots and restages", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  pm <- mizu_map_prepare(
+    p[["ctrl"]],
+    c(1, 2),
+    mizu_call(.source = 'if (x == 2) stop("boom") else x'),
+    .stream = TRUE,
+    .n_chunks = 1L
+  )
+  st <- pm[["st"]]
+  old_name <- st[["names"]][[1L]]
+  old_wrap <- st[["wraps"]][[1L]]
+  m <- mizu_map_run(pm)
+  expect_identical(pool_step(p), 1L)
+  expect_error(mizu_collect(m), "boom")
+  expect_null(pm[["st"]])
+  expect_error(.Call(mizu:::mizu_map_info, old_wrap), "map handle is closed")
+
+  m2 <- mizu_map_run(pm, .x = c(1, 3))
+  expect_false(identical(m2[["st"]][["names"]][[1L]], old_name))
+  expect_identical(m2[["st"]][["gens"]][[1L]], 1)
+  expect_identical(collect_stream_steps(p, m2), list(1, 3))
+})
+
+test_that("a timed-out prepared spec run closes slots and restages", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  pm <- mizu_map_prepare(
+    p[["ctrl"]],
+    c(1, 2),
+    mizu_call("base::abs"),
+    .stream = TRUE,
+    .n_chunks = 1L
+  )
+  old_name <- pm[["st"]][["names"]][[1L]]
+  old_wrap <- pm[["st"]][["wraps"]][[1L]]
+  expect_s3_class(mizu_collect(mizu_map_run(pm), timeout = 0), "mizu_timeout")
+  expect_null(pm[["st"]])
+  expect_error(.Call(mizu:::mizu_map_info, old_wrap), "map handle is closed")
+  while (pool_step(p) == 1L) {
+    NULL
+  }
+
+  m <- mizu_map_run(pm)
+  expect_false(identical(m[["st"]][["names"]][[1L]], old_name))
+  expect_identical(m[["st"]][["gens"]][[1L]], 1)
+  expect_identical(collect_stream_steps(p, m), list(1, 2))
+})
+
+test_that("an empty prepared spec stream latches its first window", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  pm <- mizu_map_prepare(
+    p[["ctrl"]],
+    numeric(),
+    mizu_call("base::abs"),
+    .stream = TRUE,
+    .n_chunks = 4L
+  )
+  held <- lapply(1:7, function(i) mizu_submit(p[["ctrl"]], v, v = i))
+  m <- mizu_map_run(pm, .x = c(1, 2, 3, 4))
+  expect_length(m[["st"]][["wraps"]], 1L)
+  expect_s3_class(mizu_collect(m, timeout = 0), "mizu_timeout")
+  while (pool_step(p) == 1L) {
+    NULL
+  }
+  for (i in 1:7) {
+    expect_identical(mizu_collect(held[[i]], timeout = 5), i)
+  }
+
+  m2 <- mizu_map_run(pm)
+  expect_length(m2[["st"]][["wraps"]], 1L)
+  expect_identical(collect_stream_steps(p, m2), as.list(c(1, 2, 3, 4)))
+})
+
+test_that("prepared spec contexts re-attach after an idle sweep", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  x <- c(1, 2, 3, 4)
+  pm <- mizu_map_prepare(
+    p[["ctrl"]],
+    x,
+    mizu_call("base::abs"),
+    .stream = TRUE,
+    .n_chunks = 2L
+  )
+  name1 <- pm[["st"]][["names"]][[1L]]
+  cache <- .Call(mizu:::mizu_pool_map_cache, p[["wk"]])
+  expect_identical(collect_stream_steps(p, mizu_map_run(pm)), as.list(x))
+  ctx1 <- get(name1, envir = cache)
+  pool_idle_sweep(p)
+  cache <- .Call(mizu:::mizu_pool_map_cache, p[["wk"]])
+  expect_length(ls(cache), 0L)
+  expect_error(
+    .Call(mizu:::mizu_map_info, ctx1[["xp"]]),
+    "map handle is closed"
+  )
+
+  expect_identical(collect_stream_steps(p, mizu_map_run(pm)), as.list(x))
+  ctx2 <- get(name1, envir = cache)
+  expect_false(identical(ctx1, ctx2))
+  expect_identical(.Call(mizu:::mizu_map_info, ctx2[["xp"]])[["n"]], 2)
+})
+
+test_that("prepared spec streams preserve per-run seed offsets", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  x <- runif(12)
+  f <- mizu_call(.source = "runif(1)")
+  pm <- mizu_map_prepare(
+    p[["ctrl"]],
+    x,
+    f,
+    .stream = TRUE,
+    .n_chunks = 4L
+  )
+  name1 <- pm[["st"]][["names"]]
+  r1 <- collect_stream_steps(p, mizu_map_run(pm, .seed = c(42, 10)))
+  r2 <- collect_stream_steps(p, mizu_map_run(pm, .seed = c(42, 10)))
+  expect_identical(r2, r1)
+  expect_identical(pm[["st"]][["names"]], name1)
+  st <- mizu:::map_stage_stream(
+    p[["ctrl"]],
+    x,
+    f,
+    list(),
+    chunks = 4L,
+    seed = c(42, 10)
+  )
+  expect_identical(run_stream(p, st), r1)
+})
+
+test_that("wide prepared windows overflow the cache and narrow per run", {
+  p <- pool_pair(workers = 5L, max_submitters = 4L)
+  on.exit(pool_end(p))
+  x <- runif(24)
+  pm <- mizu_map_prepare(
+    p[["ctrl"]],
+    x,
+    mizu_call("base::abs"),
+    .stream = TRUE,
+    .n_chunks = 12L
+  )
+  expect_length(pm[["st"]][["wraps"]], 10L)
+  cache <- .Call(mizu:::mizu_pool_map_cache, p[["wk"]])
+  m <- mizu_map_run(pm)
+  st <- m[["st"]]
+  for (i in 1:8) {
+    expect_identical(pool_step(p), 1L)
+    mizu:::map_stream_turn(p[["ctrl"]], st, Inf)
+  }
+  expect_length(ls(cache), 8L)
+  expect_identical(pool_step(p), 1L)
+  expect_length(ls(cache), 1L)
+  mizu:::map_stream_turn(p[["ctrl"]], st, Inf)
+  expect_identical(collect_stream_steps(p, m), as.list(x))
+
+  for (wk in p[["wks"]][-1L]) {
+    .Call(mizu:::mizu_pool_leave, wk)
+  }
+  m2 <- mizu_map_run(pm)
+  expect_identical(m2[["st"]][["W"]], 2L)
+  expect_length(m2[["st"]][["wraps"]], 10L)
+  expect_identical(collect_stream_steps(p, m2), as.list(x))
 })
