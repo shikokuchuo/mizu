@@ -62,6 +62,7 @@
 <code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> now accepts atomic vectors as single Arrow arrays and exports matrices flat in column-major order.</li>
 <li>
 <code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> now exports map results collected with <code>.collect = "view"</code> and received raw vectors without copying.</li>
+<li>Named character vectors and character matrices now cross between R and Python with all labels intact.</li>
 </ul></div>
 <div class="section level3">
 <h3 id="improvements-development-version">Improvements<a class="anchor" aria-label="anchor" href="#improvements-development-version"></a></h3>
@@ -76,7 +77,11 @@
 <div class="section level3">
 <h3 id="fixes-development-version">Fixes<a class="anchor" aria-label="anchor" href="#fixes-development-version"></a></h3>
 <ul><li>A peer’s message edits during a read no longer corrupt <code><a href="../reference/mizu_send.html">mizu_recv()</a></code> or <code><a href="../reference/mizu_submit.html">mizu_collect()</a></code> results. Zero-copy views also reject more corrupt shared-memory layouts.</li>
+<li>
+<code><a href="../reference/mizu_send.html">mizu_send()</a></code> now verifies that Python peers can read re-sent views, including their labels, ordered-factor metadata, and nested list elements. Unsupported views fail at send time or cross by value instead of failing in the peer.</li>
 <li>Failed payload writes no longer publish partial channel messages or pool tasks. Later sends and submissions proceed normally.</li>
+<li>
+<code><a href="../reference/mizu_send.html">mizu_send()</a></code> now accepts zero-extent arrays such as <code>matrix(integer(), 2L, 0L)</code> for Python peers instead of declining them.</li>
 <li>An invalid task or setup error no longer leaves valid tasks uncollectible during asynchronous pool collects.</li>
 <li>Wait verbs consistently reject invalid timeout values. An <code>NA</code> timeout no longer parks indefinitely.</li>
 <li>Zero-copy views now fail to open without read-only payload pages instead of returning writable views.</li>
@@ -86,8 +91,6 @@
 <li>A mid-batch <code><a href="../reference/mizu_submit_batch.html">mizu_submit_batch()</a></code> error now includes accepted task handles in <code>accepted</code>. Those tasks still run and remain collectible.</li>
 <li>
 <code><a href="../reference/mizu_send.html">mizu_send()</a></code> now sends Arrow tables after a <code><a href="../reference/mizu_map.html">mizu_map()</a></code> collection and no longer raises “attempt to apply non-function” (<a href="https://github.com/shikokuchuo/mizu/issues/19" class="external-link">#19</a>).</li>
-<li>
-<code><a href="../reference/mizu_send.html">mizu_send()</a></code> now declines large named character vectors and character matrices for Python peers.</li>
 <li>Every task exit restores <code><a href="../reference/mizu_current_pool.html">mizu_current_pool()</a></code>, whether the task succeeds or fails. Later tasks no longer depend on garbage collection.</li>
 <li>Native <code><a href="../reference/mizu_map.html">mizu_map()</a></code> character templates now validate and flatten results per worker batch. Type or length mismatches report the element index. Spec maps retain submitter-side validation.</li>
 <li>

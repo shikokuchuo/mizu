@@ -16,6 +16,8 @@
 - [`mizu_as_arrow()`](https://shikokuchuo.net/mizu/dev/reference/mizu_as_arrow.md)
   now exports map results collected with `.collect = "view"` and
   received raw vectors without copying.
+- Named character vectors and character matrices now cross between R and
+  Python with all labels intact.
 
 ### Improvements
 
@@ -40,8 +42,16 @@
   [`mizu_collect()`](https://shikokuchuo.net/mizu/dev/reference/mizu_submit.md)
   results. Zero-copy views also reject more corrupt shared-memory
   layouts.
+- [`mizu_send()`](https://shikokuchuo.net/mizu/dev/reference/mizu_send.md)
+  now verifies that Python peers can read re-sent views, including their
+  labels, ordered-factor metadata, and nested list elements. Unsupported
+  views fail at send time or cross by value instead of failing in the
+  peer.
 - Failed payload writes no longer publish partial channel messages or
   pool tasks. Later sends and submissions proceed normally.
+- [`mizu_send()`](https://shikokuchuo.net/mizu/dev/reference/mizu_send.md)
+  now accepts zero-extent arrays such as `matrix(integer(), 2L, 0L)` for
+  Python peers instead of declining them.
 - An invalid task or setup error no longer leaves valid tasks
   uncollectible during asynchronous pool collects.
 - Wait verbs consistently reject invalid timeout values. An `NA` timeout
@@ -66,9 +76,6 @@
   [`mizu_map()`](https://shikokuchuo.net/mizu/dev/reference/mizu_map.md)
   collection and no longer raises “attempt to apply non-function”
   ([\#19](https://github.com/shikokuchuo/mizu/issues/19)).
-- [`mizu_send()`](https://shikokuchuo.net/mizu/dev/reference/mizu_send.md)
-  now declines large named character vectors and character matrices for
-  Python peers.
 - Every task exit restores
   [`mizu_current_pool()`](https://shikokuchuo.net/mizu/dev/reference/mizu_current_pool.md),
   whether the task succeeds or fails. Later tasks no longer depend on
