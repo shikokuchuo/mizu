@@ -3289,7 +3289,11 @@ test_that("labeled and ordered atomic views REF only with their capability bits"
   values <- list(
     named = setNames(runif(70000), paste0("n", seq_len(70000))),
     array = matrix(runif(70000), 70),
-    ordered = ordered(rep(c("a", "b"), length.out = 70000))
+    ordered = ordered(rep(c("a", "b"), length.out = 70000)),
+    named_factor = setNames(
+      factor(rep(c("a", "b"), length.out = 70000)),
+      paste0("n", seq_len(70000))
+    )
   )
   dimnames(values[["array"]]) <- list(
     paste0("r", seq_len(70)),
@@ -3312,7 +3316,15 @@ test_that("labeled and ordered atomic views REF only with their capability bits"
   }
 
   capable <- foreign_pair(
-    caps = caps("MIZS", "ATTRS", "MIZL", "LABELED", "ORDERED", "LABELED_STR")
+    caps = caps(
+      "MIZS",
+      "ATTRS",
+      "MIZL",
+      "LABELED",
+      "ORDERED",
+      "LABELED_STR",
+      "LABELED_FACTOR"
+    )
   )
   on.exit(channel_end(capable), add = TRUE)
   for (i in seq_along(views)) {

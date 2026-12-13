@@ -238,7 +238,10 @@ test_that("R -> Python -> R documented shifts", {
     expect_identical(mizu_recv(ch, 30), expect)
   }
   rt(c("a", "bc"), c("a", "bc"))
-  rt(factor(c("b", "a"), levels = c("a", "b")), c("b", "a"))
+  rt(
+    factor(c("b", "a"), levels = c("a", "b")),
+    factor(c("b", "a"), levels = c("a", "b"))
+  )
   rt(NA, NULL)
   rt(NA_integer_, NULL)
   rt(NA_character_, NULL)
@@ -1024,6 +1027,49 @@ test_that("labeled strings echo identical inline, in trees, and by REF via Pytho
   dimnames(bm) <- list("row", names(big))
   names(dimnames(bm)) <- c("axis", "column")
   nested <- list(labels = big, matrix = bm, tail = runif(70000))
+  mizu_send(ch, nested)
+  expect_identical(mizu_recv(ch, 30), nested)
+  expect_true(mizu_close(ch, timeout = 10))
+})
+
+test_that("factors echo identical inline, in trees, and by REF via Python", {
+  py <- skip_if_no_pymizu()
+  ch <- mizu_channel(
+    py_echo,
+    launcher = mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  )
+  named <- factor(c(first = "x", second = NA, third = "y"))
+  names(named)[2L] <- NA_character_
+  small <- list(
+    factor(c("b", "a", NA, "b"), levels = c("a", "b", "unused")),
+    ordered(c("lo", "hi", NA), levels = c("lo", "hi")),
+    named,
+    ordered(c(p = "lo", p = "hi"), levels = c("lo", "hi")),
+    factor(character()),
+    factor(c(only = "x")),
+    factor(c(NA, NA))
+  )
+  for (x in small) {
+    mizu_send(ch, x)
+    expect_identical(mizu_recv(ch, 30), x)
+  }
+
+  n <- zc_floor() %/% 4L + 1L
+  big <- factor(rep(c("b", NA, "a"), length.out = n), levels = c("a", "b"))
+  large <- list(
+    big,
+    setNames(big, paste0("n", seq_len(n))),
+    setNames(as.ordered(big), paste0("n", seq_len(n)))
+  )
+  for (x in large) {
+    mizu_send(ch, x)
+    echoed <- mizu_recv(ch, 30)
+    expect_true(is_view(echoed))
+    expect_all_true(refheld(echoed))
+    expect_identical(echoed[], x)
+  }
+
+  nested <- list(f = large[[2L]], small = named, tail = runif(70000))
   mizu_send(ch, nested)
   expect_identical(mizu_recv(ch, 30), nested)
   expect_true(mizu_close(ch, timeout = 10))

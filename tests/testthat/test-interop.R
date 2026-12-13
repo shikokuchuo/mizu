@@ -531,6 +531,68 @@ test_that("ordered factors cross the zero-copy tiers gated on the bit", {
   channel_end(p)
 })
 
+test_that("named factors round-trip on a capable peer", {
+  p <- foreign_pair(caps = caps("ATTRS", "LABELED_FACTOR"))
+  on.exit(channel_end(p))
+
+  f <- factor(c(first = "b", second = NA, third = "a"), levels = c("a", "b"))
+  names(f)[2L] <- NA_character_
+  expect_identical(ix_rt(p, f), f)
+  late <- factor(c("x", "y"))
+  names(late) <- c("p", "p")
+  expect_identical(ix_rt(p, late), late)
+  one <- factor(c(only = "x"))
+  expect_identical(ix_rt(p, one), one)
+  expect_identical(ix_rt(p, list(k = f, one = one)), list(k = f, one = one))
+
+  of <- ordered(c(lo = "a", hi = "b"))
+  e <- tryCatch(mizu_send(p$host, of), error = function(e) e)
+  expect_s3_class(e, "mizu_error_not_portable")
+  expect_identical(e$reason, "the peer predates the ordered factor capability")
+  both <- foreign_pair(caps = caps("ATTRS", "ORDERED", "LABELED_FACTOR"))
+  on.exit(channel_end(both), add = TRUE)
+  expect_identical(ix_rt(both, of), of)
+
+  stale <- foreign_pair(
+    caps = caps("ATTRS", "LABELED", "ORDERED", "LABELED_STR")
+  )
+  on.exit(channel_end(stale), add = TRUE)
+  e <- tryCatch(mizu_send(stale$host, f), error = function(e) e)
+  expect_s3_class(e, "mizu_error_not_portable")
+  expect_identical(e$reason, "the peer predates the named factor capability")
+  expect_error(mizu_send(stale$host, of), class = "mizu_error_not_portable")
+
+  extra <- structure(f, note = "x")
+  expect_error(mizu_send(both$host, extra), class = "mizu_error_not_portable")
+  df <- structure(
+    list(x = 1:3, f = f),
+    row.names = c(NA, -3L),
+    class = "data.frame"
+  )
+  expect_named(df$f, names(f))
+  expect_error(mizu_send(both$host, df), class = "mizu_error_not_portable")
+})
+
+test_that("named factors cross the zero-copy tiers gated on the bit", {
+  f <- factor(rep(c("a", NA, "b"), 20000), levels = c("a", "b"))
+  names(f) <- paste0("n", seq_along(f))
+  p <- foreign_pair(caps = caps("ATTRS", "LABELED_FACTOR"))
+  got <- ix_rt(p, f)
+  expect_true(.Call(mizu:::mizu_zc_view_check, got))
+  expect_identical(got[], f)
+  channel_end(p)
+  tree <- list(f = f, tail = runif(60000))
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL", "LABELED_FACTOR"))
+  got <- ix_rt(p, tree)
+  expect_true(.Call(mizu:::mizu_zc_view_check, got))
+  expect_identical(got[["f"]][], f)
+  channel_end(p)
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL", "ORDERED"))
+  expect_error(mizu_send(p$host, f), class = "mizu_error_not_portable")
+  expect_error(mizu_send(p$host, tree), class = "mizu_error_not_portable")
+  channel_end(p)
+})
+
 test_that("the depth cap declines", {
   p <- foreign_pair()
   on.exit(channel_end(p))

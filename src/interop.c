@@ -277,6 +277,10 @@ uint32_t ix_q_caps(mizu_ixq q) {
   case MIZU_IXQ_STR_DIM:
   case MIZU_IXQ_STR_DIMNAMES:
     return MIZU_CAP_ATTRS | MIZU_CAP_LABELED_STR;
+  case MIZU_IXQ_FACTOR_NAMED:
+    return MIZU_CAP_ATTRS | MIZU_CAP_LABELED_FACTOR;
+  case MIZU_IXQ_ORDERED_NAMED:
+    return MIZU_CAP_ATTRS | MIZU_CAP_ORDERED | MIZU_CAP_LABELED_FACTOR;
   case MIZU_IXQ_NONE:
   case MIZU_IXQ_ENCODABLE:
   default:
@@ -349,17 +353,28 @@ static int ix_dimnames_ok(SEXP dn, SEXP dim) {
 /* A plain factor: class exactly "factor", attributes exactly levels and
    class, levels unique, non-NA, UTF-8-writable. An ordered factor: the
    same rules with class exactly c("ordered", "factor") — the verdict the
-   MIZU_CAP_ORDERED tier gates. */
+   MIZU_CAP_ORDERED tier gates. A named factor: either, with names the
+   one added attribute — the MIZU_CAP_LABELED_FACTOR tier. */
 static mizu_ixq ix_qualify_factor(SEXP x) {
+  if (TYPEOF(x) != INTSXP) return MIZU_IXQ_NONE;
+  const R_xlen_t na = ix_attr_count(x);
+  if (na != 2 && na != 3) return MIZU_IXQ_NONE;
   SEXP levels = PROTECT(Rf_getAttrib(x, R_LevelsSymbol));
   mizu_ixq q = MIZU_IXQ_NONE;
-  if (TYPEOF(x) == INTSXP && ix_attr_count(x) == 2 &&
-      TYPEOF(levels) == STRSXP && mizu_interop_names_ok(levels)) {
+  if (TYPEOF(levels) == STRSXP) {
     if (ix_class_is(x, ix_factor_class)) {
-      q = MIZU_IXQ_FACTOR;
+      q = na == 2 ? MIZU_IXQ_FACTOR : MIZU_IXQ_FACTOR_NAMED;
     } else if (ix_class_is(x, ix_ordered_class)) {
-      q = MIZU_IXQ_ORDERED;
+      q = na == 2 ? MIZU_IXQ_ORDERED : MIZU_IXQ_ORDERED_NAMED;
     }
+  }
+  if (q != MIZU_IXQ_NONE) {
+    SEXP names = PROTECT(na == 3 ? Rf_getAttrib(x, R_NamesSymbol) :
+                         R_NilValue);
+    if (!mizu_interop_names_ok(levels) ||
+        (na == 3 && !ix_names_ok(names, XLENGTH(x))))
+      q = MIZU_IXQ_NONE;
+    UNPROTECT(1);
   }
   UNPROTECT(1);
   return q;
@@ -1342,7 +1357,8 @@ static void ixw_attr_dict(mizu_ixw *w, SEXP x, mizu_ixq q, int blob) {
     /* a label position on the {names} shape (a length-1 NA would cross
        as an NA scalar and decline one hop late); the frame's names keep
        the scalar rule (the wire's established form) */
-    if (q == MIZU_IXQ_NAMES || q == MIZU_IXQ_STR_NAMES) {
+    if (q == MIZU_IXQ_NAMES || q == MIZU_IXQ_STR_NAMES ||
+        q == MIZU_IXQ_FACTOR_NAMED || q == MIZU_IXQ_ORDERED_NAMED) {
       ixw_strv_vec(w, names_attr);
     } else {
       ixw_node(w, names_attr);
@@ -1585,10 +1601,13 @@ static void ixw_attr(mizu_ixw *w, SEXP x, mizu_ixq q) {
      the same verdicts for the layout tiers; the blob path routes around
      this function, its admission the filter's upstream. */
   const uint32_t need = ix_q_caps(q) &
-    (MIZU_CAP_LABELED | MIZU_CAP_LABELED_STR | MIZU_CAP_ORDERED) & ~w->caps;
+    (MIZU_CAP_LABELED | MIZU_CAP_LABELED_STR | MIZU_CAP_ORDERED |
+     MIZU_CAP_LABELED_FACTOR) & ~w->caps;
   if (need) {
     ixw_decline(w, need & MIZU_CAP_ORDERED ?
                 "the peer predates the ordered factor capability" :
+                need & MIZU_CAP_LABELED_FACTOR ?
+                "the peer predates the named factor capability" :
                 need & MIZU_CAP_LABELED_STR ?
                 "the peer predates the labeled string attribute capability" :
                 "the peer predates the labeled attribute capability", NULL);
@@ -1599,6 +1618,8 @@ static void ixw_attr(mizu_ixw *w, SEXP x, mizu_ixq q) {
   switch (q) {
   case MIZU_IXQ_FACTOR:
   case MIZU_IXQ_ORDERED:
+  case MIZU_IXQ_FACTOR_NAMED:
+  case MIZU_IXQ_ORDERED_NAMED:
     ixw_atomic_put(w, MIZU_TYPE_INT, x);
     ixw_attr_dict(w, x, q, 0);
     break;
@@ -2560,9 +2581,8 @@ static void ixr_attrs_apply(SEXP value, SEXP attrs) {
 /* The frame shape's shared reader validation: the column names, the
    columns' types and one length, and the row.names forms — the plain
    and extended frames enforce these identically. */
-static void ixr_frame_body_check(SEXP value, SEXP attrs) {
-  SEXP cnames = ix_dict_get(attrs, MIZU_IX_ATTR_NAMES);
-  SEXP rn = ix_dict_get(attrs, MIZU_IX_ATTR_ROWNAMES);
+static void ixr_frame_body_check(SEXP value, SEXP attrs, SEXP cnames,
+                                 SEXP rn) {
   const R_xlen_t nc = XLENGTH(value);
   if (nc < 1 || TYPEOF(cnames) != STRSXP || XLENGTH(cnames) != nc ||
       !mizu_interop_names_ok(cnames))
@@ -2649,18 +2669,22 @@ static SEXP ixr_attrs_validated(SEXP value, SEXP attrs) {
   SEXP rn = ix_dict_get(attrs, MIZU_IX_ATTR_ROWNAMES);
   SEXP tz = ix_dict_get(attrs, MIZU_IX_ATTR_TZONE);
   SEXP units = ix_dict_get(attrs, MIZU_IX_ATTR_UNITS);
+  SEXP fnames = ix_dict_get(attrs, MIZU_IX_ATTR_NAMES);
   const R_xlen_t na = XLENGTH(attrs);
 
   /* factor: value intv; attrs exactly levels, class — the plain scalar
      class or the ordered tier's two-element form (apply-as-is constructs
-     the ordered factor off the class vector). The writer's contract the
-     cursor does not cover — levels unique and non-NA, codes 1..k or NA —
-     enforced here: a malformed factor gets the no-home decline like every
-     other out-of-whitelist shape. */
-  if (TYPEOF(value) == INTSXP && na == 2 && TYPEOF(levels) == STRSXP &&
+     the ordered factor off the class vector) — plus names on the named
+     tier. The writer's contract the cursor does not cover — levels unique
+     and non-NA, codes 1..k or NA — enforced here: a malformed factor gets
+     the no-home decline like every other out-of-whitelist shape. */
+  if (TYPEOF(value) == INTSXP && TYPEOF(levels) == STRSXP &&
+      (na == 2 || (na == 3 && fnames != R_NilValue)) &&
       (ix_strv_is(klass, MIZU_IX_CLASS_FACTOR) ||
        ix_strv_is2(klass, MIZU_IX_CLASS_ORDERED, MIZU_IX_CLASS_FACTOR))) {
     if (!mizu_interop_names_ok(levels)) ixr_stop_no_home(attrs);
+    if (na == 3 && !ix_names_ok(fnames, XLENGTH(value)))
+      ixr_stop_no_home(attrs);
     const R_xlen_t nl = XLENGTH(levels);
     for (R_xlen_t i = 0; i < nl; i++)
       if (STRING_ELT(levels, i) == NA_STRING) ixr_stop_no_home(attrs);
@@ -2676,7 +2700,7 @@ static SEXP ixr_attrs_validated(SEXP value, SEXP attrs) {
      names, class, row.names */
   if (TYPEOF(value) == VECSXP && !ANY_ATTRIB(value) && na == 3 &&
       ix_strv_is(klass, MIZU_IX_CLASS_DATAFRAME) && rn != R_NilValue) {
-    ixr_frame_body_check(value, attrs);
+    ixr_frame_body_check(value, attrs, fnames, rn);
     ixr_attrs_apply(value, attrs);
     return value;
   }
@@ -2720,7 +2744,7 @@ static SEXP ixr_attrs_validated(SEXP value, SEXP attrs) {
   /* a named vector: attrs exactly names — on an atomic or string vector,
      or on a list (the dimnames carrier's names-attributed form, the one
      place that shape is not a 0x0d dict) */
-  if (na == 1 && ix_dict_get(attrs, MIZU_IX_ATTR_NAMES) != R_NilValue) {
+  if (na == 1 && fnames != R_NilValue) {
     switch (TYPEOF(value)) {
     case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP: case RAWSXP:
     case STRSXP: case VECSXP:
@@ -2728,9 +2752,7 @@ static SEXP ixr_attrs_validated(SEXP value, SEXP attrs) {
     default:
       ixr_stop_no_home(attrs);
     }
-    if (!ix_names_ok(ix_dict_get(attrs, MIZU_IX_ATTR_NAMES),
-                     XLENGTH(value)))
-      ixr_stop_no_home(attrs);
+    if (!ix_names_ok(fnames, XLENGTH(value))) ixr_stop_no_home(attrs);
     ixr_attrs_apply(value, attrs);
     return value;
   }
@@ -2769,9 +2791,7 @@ static SEXP ixr_attrs_validated(SEXP value, SEXP attrs) {
       TYPEOF(klass) == STRSXP && XLENGTH(klass) >= 1 &&
       strcmp(CHAR(STRING_ELT(klass, XLENGTH(klass) - 1)),
              MIZU_IX_CLASS_DATAFRAME) == 0) {
-    if (rn == R_NilValue ||
-        ix_dict_get(attrs, MIZU_IX_ATTR_NAMES) == R_NilValue)
-      ixr_stop_no_home(attrs);
+    if (rn == R_NilValue || fnames == R_NilValue) ixr_stop_no_home(attrs);
     SEXP keys = Rf_getAttrib(attrs, R_NamesSymbol);
     for (R_xlen_t i = 0; i < na; i++) {
       const char *nm = CHAR(STRING_ELT(keys, i));
@@ -2785,7 +2805,7 @@ static SEXP ixr_attrs_validated(SEXP value, SEXP attrs) {
       if (!strcmp(nm, "comment") && v != R_NilValue && TYPEOF(v) != STRSXP)
         ixr_stop_no_home(attrs);
     }
-    ixr_frame_body_check(value, attrs);
+    ixr_frame_body_check(value, attrs, fnames, rn);
     ixr_attrs_apply(value, attrs);
     return value;
   }

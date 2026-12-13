@@ -41,6 +41,7 @@ and frame string columns gate like top-level vectors (a latin1 column takes the 
 before that gate they reached the foreign reader marked and failed one hop late.
 An attributed MIZS root or generic MIZL string leaf admits exactly `{names}`, `{dim}`, or `{dim, dimnames}`; the dimnames list may carry exactly `names` for its axes.
 These shapes require `MIZU_CAP_LABELED_STR` in addition to `MIZU_CAP_ATTRS` (and the layout's own bits), independently of the numeric labeled shapes' `MIZU_CAP_LABELED` gate.
+A named factor (`MIZU_IXQ_FACTOR_NAMED` / `MIZU_IXQ_ORDERED_NAMED`: attributes exactly `{names, levels, class}`) is gated the same way on `MIZU_CAP_LABELED_FACTOR`, plus `MIZU_CAP_ORDERED` when ordered, as an MIZH root, an MIZL leaf, the inline form and a REF; a frame column never admits names.
 The inline 'I' writer uses the same verdicts and keeps an attributed length-1 string vector on the `strv` tag; every foreign emission, including REF, declines at send when the peer lacks the bit rather than copying or dropping metadata.
 The REF filter applies the shape, string-encoding and dict-key verdicts recursively through MIZL trees, requires `MIZU_CAP_MIZL_REF` for remote leaves, and falls back to a value write for non-view or S4 leaves.
 R view restore continues to apply the attribute blob as-is, and frame-column admission is unchanged.

@@ -4,11 +4,11 @@ test_that("the attribute verdict table covers every attr corpus case", {
   corpus <- ix_corpus()
   attr_cases <- cases[startsWith(cases$id, "attr-"), ]
 
-  expect_identical(nrow(shapes), 67L)
+  expect_identical(nrow(shapes), 73L)
   expect_identical(anyDuplicated(shapes$id), 0L)
   expect_identical(attr_cases$id, shapes$id)
   expect_setequal(names(corpus)[startsWith(names(corpus), "attr-")], shapes$id)
-  expect_identical(sum(startsWith(names(corpus), "attr-")), 67L)
+  expect_identical(sum(startsWith(names(corpus), "attr-")), 73L)
 
   asymmetric <- shapes[shapes$mizu != shapes$pymizu, ]
   row.names(asymmetric) <- NULL
@@ -16,7 +16,6 @@ test_that("the attribute verdict table covers every attr corpus case", {
     asymmetric,
     data.frame(
       id = c(
-        "attr-factor-levels-duplicate",
         "attr-date-large",
         "attr-posixct-tzone-vector",
         "attr-posixct-tzone-nonstring",
@@ -27,7 +26,6 @@ test_that("the attribute verdict table covers every attr corpus case", {
         "attr-difftime-nonfinite"
       ),
       mizu = c(
-        "reject",
         "accept",
         "reject",
         "reject",
@@ -38,7 +36,6 @@ test_that("the attribute verdict table covers every attr corpus case", {
         "accept"
       ),
       pymizu = c(
-        "accept",
         "reject",
         "accept",
         "accept",
