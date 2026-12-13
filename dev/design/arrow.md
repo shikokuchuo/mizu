@@ -16,6 +16,8 @@ at or under it one 'I' stream is written straight off the Arrow buffers (the cor
 and an insufficient capacity or count mismatch declines before publication) over the INLINE / arena / SHM_RAW tiers, aux keeperless — no convert back, no serialize pass,
 the same-language read paths dispatching the 0x49 first byte to the interop reader (`mizu_stream_read`, as they always did the foreign form).
 Declines convert the held batches to a value and re-enter through the caller's own stage hook.
+A bare date64 stream is the one non-struct exception: its pulled arrays wrap as a one-column `mizu_arrow_open_vector`, and only the core's per-column 'I' Date value crosses, over the INLINE / arena / SHM_RAW tiers rather than as a one-column frame.
+The core validates every valid lane as whole-day milliseconds; a non-midnight decline raises rather than re-entering through nanoarrow's POSIXct conversion, including for a later nested candidate.
 
 ## Provenance pass (remote leaves)
 
@@ -41,7 +43,7 @@ The R-side namespace and helper lookups are cached on first use (`arrow_ns()`).
 ## Nested tables
 
 A nested ArrowTabular (a list element, a task argument, the spliced task expression) instead rides one of the codec's Arrow leaves (`SC_FRAME` for a staged region or the self-contained `SC_IX` stream;
-below).
+below). The SC_IX reader accepts the frame shape or the bare Date value emitted for a nested date64 array.
 Conversion warnings fire after the write half; at a pool publish they fire on the worker and are invisible to the submitter (a documented limit).
 
 ## Receive: `mizu_as_arrow()`

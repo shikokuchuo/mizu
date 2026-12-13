@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="691a0b1a0fa0cd147ef2202dd3e95049841eb03d"  # libmizu: Add labeled string interchange (#44)
+PIN="f614b4b7b6de99c83134b3f4795f9ecbeee00241"  # libmizu: Support whole-day Arrow date64 columns (#45)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

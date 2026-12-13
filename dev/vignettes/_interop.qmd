@@ -151,7 +151,7 @@ mizu_close(ch)
 ```
 
 `mizu_send()` also declines a `POSIXlt` time, an S4 object, a data.table, and a named factor.
-From the Python side, the declined types are nested, decimal, `date64`, `time`, and `interval` Arrow columns.
+From the Python side, the declined types are nested, decimal, `time`, and `interval` Arrow columns.
 
 Live objects are deliberately outside the transport: callables, generators, modules, object proxies, and attribute access would require an RPC dispatcher with liveness and reentrancy rules.
 For remote computation, use `mizu_call()` or `pymizu.call()` specs, including `.source =` tasks; use channels to stream values.
@@ -164,6 +164,8 @@ A tibble's class and extra attributes cross unchanged, so an unmodified round tr
 
 Any Arrow producer is staged directly from its buffers: an `arrow` Table or RecordBatchReader, a struct-typed `nanoarrow_array_stream`, `DBI::dbGetQueryArrow()`, duckdb, or adbc.
 Staging is a single write into the shared region, not a conversion to R values first.
+An Arrow `date64` array or column crosses as `Date` when every non-null value is a whole-day midnight.
+A valid value with a time-of-day component declines rather than rounding or becoming `POSIXct`.
 
 `mizu_as_arrow()` converts a received frame back to Arrow.
 Columns without attributes (double, integer, `integer64`, raw, character) convert without copying.

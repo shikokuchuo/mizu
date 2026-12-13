@@ -463,6 +463,44 @@ ch.send(t)
   expect_true(mizu_close(ch, timeout = 10))
 })
 
+test_that("date64 crosses as Date in both directions", {
+  py <- skip_if_no_pymizu()
+  skip_if_no_pyarrow(py)
+  skip_if_not_installed("arrow")
+  ch <- mizu_channel(
+    "
+import numpy as np
+import pyarrow as pa
+day = 86400000
+values = [0, None, day, 2000000001 * day]
+days = [0, -(2**63), 1, 2000000001]
+x = pa.array(values, type=pa.date64())
+ch.send(x)
+ch.send(pa.table({'d': x}))
+v = ch.recv(30)
+ch.send(v.dtype == np.dtype('datetime64[D]') and
+        v.view(np.int64).tolist() == days)
+f = ch.recv(30)
+t = pa.table(f)
+ch.send(t.column('d').type == pa.date64() and
+        t.column('d').cast(pa.int64()).to_pylist() == values)
+ch.send(t)
+",
+    launcher = mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  )
+  want <- structure(c(0, NA_real_, 1, 2000000001), class = "Date")
+  df <- data.frame(d = want)
+  expect_identical(mizu_recv(ch, 30), want)
+  expect_identical(mizu_recv(ch, 30), df)
+  x <- arrow::Array$create(want)$cast(arrow::date64())
+  mizu_send(ch, nanoarrow::as_nanoarrow_array(x))
+  expect_true(mizu_recv(ch, 30))
+  mizu_send(ch, arrow::Table$create(d = x))
+  expect_true(mizu_recv(ch, 30))
+  expect_identical(mizu_recv(ch, 30), df)
+  expect_true(mizu_close(ch, timeout = 10))
+})
+
 test_that("the built-in ordered-factor datasets echo exactly via Python", {
   py <- skip_if_no_pymizu()
   ch <- mizu_channel(

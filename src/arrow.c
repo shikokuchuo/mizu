@@ -130,6 +130,11 @@ typedef struct {
   ArrowArray *batches;        /* owned pulled batches */
   size_t nbatches;
   int nonstruct;              /* the schema probe declined a struct */
+  int vector;                 /* a bare date64 stream, wrapped for the core */
+  ArrowSchema vector_schema;
+  ArrowSchema *vector_children[1];
+  ArrowArray *vector_batches;
+  ArrowArray **vector_batch_children;
 #ifdef MIZU_DEBUG
   int consumed;
 #endif
@@ -152,6 +157,10 @@ static void arrow_release_pulled(mizu_arrow_held *hd) {
   free(hd->batches);
   hd->batches = NULL;
   hd->nbatches = 0;
+  free(hd->vector_batches);
+  hd->vector_batches = NULL;
+  free(hd->vector_batch_children);
+  hd->vector_batch_children = NULL;
   if (hd->schema.release != NULL) {
     hd->schema.release(&hd->schema);
     hd->schema.release = NULL;
@@ -203,14 +212,18 @@ SEXP mizu_arrow_pull(SEXP x) {
   R_RegisterCFinalizerEx(xp, mizu_arrow_held_finalize, TRUE);
   if (st->get_schema(st, &hd->schema) != 0) arrow_stream_raise(st);
   if (hd->schema.format == NULL || strcmp(hd->schema.format, "+s") != 0) {
-    /* a non-struct stream: the bail converts on the unconsumed stream */
-    if (hd->schema.release != NULL) {
-      hd->schema.release(&hd->schema);
-      hd->schema.release = NULL;
+    hd->vector = hd->schema.format != NULL &&
+      strcmp(hd->schema.format, "tdm") == 0;
+    if (!hd->vector) {
+      /* a non-struct stream: the bail converts on the unconsumed stream */
+      if (hd->schema.release != NULL) {
+        hd->schema.release(&hd->schema);
+        hd->schema.release = NULL;
+      }
+      hd->nonstruct = 1;
+      UNPROTECT(2);
+      return xp;
     }
-    hd->nonstruct = 1;
-    UNPROTECT(2);
-    return xp;
   }
   size_t cap = 0;
   for (;;) {
@@ -241,6 +254,10 @@ SEXP mizu_arrow_pull(SEXP x) {
 
 int mizu_arrow_nonstruct(SEXP xp) {
   return ((mizu_arrow_held *) R_ExternalPtrAddr(xp))->nonstruct;
+}
+
+int mizu_arrow_vector(SEXP xp) {
+  return ((mizu_arrow_held *) R_ExternalPtrAddr(xp))->vector;
 }
 
 /* A plain copy of an atomic ALTREP vector, filled through the read-only
@@ -340,10 +357,45 @@ static arrow_open_rc arrow_open_into(mizu_arrow_held *hd, uint32_t caps,
   hd->bp = (const ArrowArray **)
     malloc((nb > 0 ? nb : 1) * sizeof(ArrowArray *));
   if (hd->bp == NULL) return ARROW_OPEN_NOMEM;
-  for (size_t i = 0; i < nb; i++) hd->bp[i] = &hd->batches[i];
-  const mizu_status st = fsize != NULL
-    ? mizu_arrow_open(&hd->a, &hd->schema, hd->bp, nb, caps)
-    : mizu_arrow_open_lazy(&hd->a, &hd->schema, hd->bp, nb, caps);
+  const ArrowSchema *schema = &hd->schema;
+  if (hd->vector) {
+    if (hd->vector_batches == NULL)
+      hd->vector_batches = calloc(nb > 0 ? nb : 1, sizeof(ArrowArray));
+    if (hd->vector_batch_children == NULL)
+      hd->vector_batch_children =
+        malloc((nb > 0 ? nb : 1) * sizeof(ArrowArray *));
+    if (hd->vector_batches == NULL || hd->vector_batch_children == NULL) {
+      free(hd->bp);
+      hd->bp = NULL;
+      return ARROW_OPEN_NOMEM;
+    }
+    memset(&hd->vector_schema, 0, sizeof(hd->vector_schema));
+    hd->vector_schema.format = "+s";
+    hd->vector_schema.name = "";
+    hd->vector_schema.n_children = 1;
+    hd->vector_schema.children = hd->vector_children;
+    hd->vector_children[0] = &hd->schema;
+    if (hd->schema.name == NULL) hd->schema.name = "";
+    schema = &hd->vector_schema;
+  }
+  for (size_t i = 0; i < nb; i++) {
+    if (!hd->vector) {
+      hd->bp[i] = &hd->batches[i];
+      continue;
+    }
+    ArrowArray *root = &hd->vector_batches[i];
+    root->length = hd->batches[i].length;
+    root->n_buffers = 1;
+    root->n_children = 1;
+    hd->vector_batch_children[i] = &hd->batches[i];
+    root->children = &hd->vector_batch_children[i];
+    hd->bp[i] = root;
+  }
+  const mizu_status st = hd->vector
+    ? mizu_arrow_open_vector(&hd->a, schema, hd->bp, nb, caps)
+    : fsize != NULL
+      ? mizu_arrow_open(&hd->a, schema, hd->bp, nb, caps)
+      : mizu_arrow_open_lazy(&hd->a, schema, hd->bp, nb, caps);
   if (st != MIZU_OK) {
     free(hd->bp);
     hd->bp = NULL;
@@ -359,9 +411,10 @@ NORET static void arrow_open_raise(arrow_open_rc rc) {
 }
 
 arrow_open_rc mizu_arrow_try_open_r(SEXP xp, uint32_t caps, size_t *fsize) {
-  const arrow_open_rc rc =
-    arrow_open_into((mizu_arrow_held *) R_ExternalPtrAddr(xp), caps, fsize);
+  mizu_arrow_held *hd = (mizu_arrow_held *) R_ExternalPtrAddr(xp);
+  const arrow_open_rc rc = arrow_open_into(hd, caps, fsize);
   if (rc == ARROW_OPEN_NOMEM) Rf_error("mizu: allocation failure");
+  if (rc != ARROW_OPEN_OK && hd->vector) arrow_open_raise(rc);
   return rc;
 }
 
@@ -371,13 +424,28 @@ void mizu_arrow_open_r(SEXP xp, uint32_t caps, size_t *fsize) {
   if (rc != ARROW_OPEN_OK) arrow_open_raise(rc);
 }
 
+static size_t arrow_ix_value_write(mizu_arrow *a, int vector, uint8_t *dst,
+                                   size_t cap, mizu_arrow_warn *warn) {
+  if (!vector) return mizu_arrow_write_ix(a, dst, cap, warn);
+  const size_t head = mizu_ix_put_header(NULL);
+  const size_t col = mizu_arrow_write_ix_col(a, 0, NULL, 0, warn);
+  if (col == 0 || col == SIZE_MAX || col > SIZE_MAX - head) return SIZE_MAX;
+  const size_t n = head + col;
+  if (dst == NULL) return n;
+  if (cap < n) return SIZE_MAX;
+  const size_t off = mizu_ix_put_header(dst);
+  if (mizu_arrow_write_ix_col(a, 0, dst + off, cap - off, warn) != col)
+    return SIZE_MAX;
+  return n;
+}
+
 SEXP mizu_arrow_ix_value(SEXP xp, mizu_arrow_warn *warn) {
   mizu_arrow_held *hd = (mizu_arrow_held *) R_ExternalPtrAddr(xp);
-  const size_t n = mizu_arrow_write_ix(hd->a, NULL, 0, warn);
+  const size_t n = arrow_ix_value_write(hd->a, hd->vector, NULL, 0, warn);
   if (n == SIZE_MAX || n > (size_t) R_XLEN_T_MAX)
     Rf_error("mizu: Arrow stream is too large");
   SEXP out = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) n));
-  size_t wrote = mizu_arrow_write_ix(hd->a, RAW(out), n, warn);
+  size_t wrote = arrow_ix_value_write(hd->a, hd->vector, RAW(out), n, warn);
 #ifdef MIZU_TEST_HOOKS
   mizu_test_interop_short_rewrite(&wrote, MIZU_TEST_INTEROP_SHORT_ARROW);
 #endif
@@ -438,12 +506,13 @@ void mizu_arrow_warn_raise(const mizu_arrow_warn *warn) {
 
 typedef struct {
   mizu_arrow *a;
+  int vector;
   mizu_arrow_warn *warn;
 } arrow_ix_writer;
 
 static size_t arrow_ix_write(void *ctx, unsigned char *dst, size_t limit) {
   arrow_ix_writer *w = (arrow_ix_writer *) ctx;
-  size_t wrote = mizu_arrow_write_ix(w->a, dst, limit, w->warn);
+  size_t wrote = arrow_ix_value_write(w->a, w->vector, dst, limit, w->warn);
 #ifdef MIZU_TEST_HOOKS
   mizu_test_interop_short_rewrite(&wrote, MIZU_TEST_INTEROP_SHORT_ARROW);
 #endif
@@ -454,8 +523,8 @@ static size_t arrow_ix_write(void *ctx, unsigned char *dst, size_t limit) {
 static void arrow_stage_ix(mizu_arrow_held *hd, mizu_slot_hdr *hdr,
                            unsigned char *payload, uint32_t inline_max,
                            mizu_handle *h, mizu_arrow_warn *warn) {
-  const size_t n = mizu_arrow_write_ix(hd->a, NULL, 0, warn);
-  arrow_ix_writer writer = { hd->a, warn };
+  const size_t n = arrow_ix_value_write(hd->a, hd->vector, NULL, 0, warn);
+  arrow_ix_writer writer = { hd->a, hd->vector, warn };
   mizu_payload_stage_bytes(hdr, payload, inline_max, n, h, arrow_ix_write,
                            &writer);
   arrow_finish_held(hd);
@@ -482,6 +551,12 @@ void mizu_arrow_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
   const arrow_open_rc orc = arrow_open_into(hd, caps, NULL);
   if (orc != ARROW_OPEN_OK) arrow_open_raise(orc);
   mizu_arrow_warn warn = { 0, 0, 0 };
+  if (hd->vector) {
+    arrow_stage_ix(hd, hdr, payload, inline_max, h, &warn);
+    UNPROTECT(1);
+    mizu_arrow_warn_raise(&warn);
+    return;
+  }
   /* the provenance match runs only where a region stage is on the table
      (the local span past the gate, no churn) and the peer reads remote
      leaves. The open was lazy so that the match comes first wherever the
