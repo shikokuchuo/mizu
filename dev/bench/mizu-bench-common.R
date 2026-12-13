@@ -173,6 +173,40 @@ channel_row <- function(expr, body, ...) {
   }
 }
 
+foreign_channel_pair <- function(caps = 0L) {
+  host <- .Call(
+    mizu:::mizu_channel_create,
+    quote(NULL),
+    64L,
+    256L,
+    4096,
+    FALSE
+  )
+  att <- .Call(
+    mizu:::mizu_channel_attach,
+    .Call(mizu:::mizu_channel_suffix, host),
+    c(mizu:::mizu_consts[["MIZU_LANG_PYTHON"]], as.integer(caps))
+  )
+  peer <- att[[1L]]
+  .Call(mizu:::mizu_channel_ready_set, peer, NULL)
+  if (!.Call(mizu:::mizu_channel_ready_wait, host, 10)) {
+    stop("channel peer not ready")
+  }
+  list(host = host, peer = peer)
+}
+
+foreign_channel_row <- function(caps, body) {
+  function(state) {
+    p <- foreign_channel_pair(caps)
+    teardown <- function() {
+      .Call(mizu:::mizu_channel_close_signal, p[["peer"]])
+      on.exit(.Call(mizu:::mizu_channel_close, p[["peer"]], 5))
+      invisible(.Call(mizu:::mizu_channel_close, p[["host"]], 5))
+    }
+    list(run = guard(teardown, body(p)), teardown = teardown)
+  }
+}
+
 pool_row <- function(workers, body, args = list()) {
   function(state) {
     p <- do.call(mizu_pool, c(list(workers, max_submitters = 2L), args))
@@ -562,6 +596,86 @@ bench_streaming <- function(n = 200000L, k = 10L) {
   report_group(group_streaming(n, k))
 }
 
+foreign_string_row <- function(id, framework, caps, named = FALSE) {
+  size <- 2000000L
+  bench_row(
+    id,
+    "foreign string 2M",
+    framework,
+    "us/send",
+    1L,
+    foreign_channel_row(caps, function(p) {
+      x <- sprintf("str-%08d", seq_len(size))
+      if (named) {
+        names(x) <- sprintf("name-%08d", seq_len(size))
+      }
+      mizu_send(p[["host"]], x)
+      out <- mizu_recv(p[["peer"]], 60)
+      view <- .Call(mizu:::mizu_zc_view_check, out)
+      if (!identical(view, named || caps != 0L)) {
+        stop("foreign string tier mismatch")
+      }
+      if (!identical(out, x)) {
+        stop("foreign string roundtrip mismatch")
+      }
+      function() {
+        mizu_send(p[["host"]], x)
+        out <- mizu_recv(p[["peer"]], 60)
+        if (
+          !identical(out[[size]], x[[size]]) ||
+            (named && !identical(names(out)[[size]], names(x)[[size]]))
+        ) {
+          stop("foreign string roundtrip mismatch")
+        }
+      }
+    }),
+    sprintf(
+      "one-way send of a%s 2M-string character vector to a foreign peer",
+      if (named) " named" else ""
+    ),
+    c("channel", "foreign", "string"),
+    settled = TRUE
+  )
+}
+
+group_foreign_string <- function() {
+  caps <- mizu:::mizu_consts
+  bench_group(
+    "foreign_string",
+    list(
+      foreign_string_row(
+        "foreign.string_inline",
+        "mizu channel (foreign inline)",
+        0L
+      ),
+      foreign_string_row(
+        "foreign.string_mizs",
+        "mizu channel (foreign MIZS)",
+        caps[["MIZU_CAP_MIZS"]]
+      )
+    )
+  )
+}
+
+# Probation: an older base declines the named shape at send time.
+group_foreign_string_labeled <- function() {
+  caps <- mizu:::mizu_consts
+  bench_group(
+    "foreign_string_labeled",
+    list(
+      foreign_string_row(
+        "foreign.string_mizs_named",
+        "mizu channel (foreign labeled MIZS)",
+        bitwOr(
+          caps[["MIZU_CAP_MIZS"]],
+          bitwOr(caps[["MIZU_CAP_ATTRS"]], caps[["MIZU_CAP_LABELED_STR"]])
+        ),
+        named = TRUE
+      )
+    )
+  )
+}
+
 # The four rows share one four-worker pool and run in this order: back-to-back
 # maps hit the workers' cached map contexts, which is part of what they measure.
 group_map <- function(n = 10000L, k = 50L) {
@@ -708,6 +822,8 @@ bench_registry <- function() {
     group_payload(),
     group_fanout(),
     group_streaming(),
+    group_foreign_string(),
+    group_foreign_string_labeled(),
     group_map()
   )
 }

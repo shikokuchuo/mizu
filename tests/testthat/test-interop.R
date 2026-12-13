@@ -277,8 +277,11 @@ test_that("the decline set raises mizu_error_not_portable on a foreign handle", 
 
   e <- tryCatch(mizu_send(p$host, c(a = "x")), error = function(e) e)
   expect_s3_class(e, "mizu_error_not_portable")
-  expect_identical(e$reason, "a named atomic vector has no portable home")
-  expect_identical(e$remedy, "as.list(x)")
+  expect_identical(
+    e$reason,
+    "the peer predates the labeled string attribute capability"
+  )
+  expect_identical(e$remedy, character(0))
 })
 
 test_that("the attr decline names the offending attributes", {
@@ -442,6 +445,41 @@ test_that("the labeled shapes round-trip on a labeled peer", {
   )
 })
 
+test_that("labeled strings round-trip independently of numeric labels", {
+  p <- foreign_pair(caps = caps("ATTRS", "LABELED_STR"))
+  on.exit(channel_end(p))
+
+  x <- c(first = "a", second = NA, third = "c")
+  names(x)[2L] <- NA_character_
+  expect_identical(ix_rt(p, x), x)
+  one <- c(name = "value")
+  expect_identical(ix_rt(p, one), one)
+  m <- matrix(letters[1:6], 2L)
+  expect_identical(ix_rt(p, m), m)
+  dn <- list(c("r1", NA_character_), c("c1", "c2", "c3"))
+  dimnames(m) <- dn
+  expect_identical(ix_rt(p, m), m)
+  names(dimnames(m)) <- c("row", "column")
+  expect_identical(ix_rt(p, m), m)
+  expect_identical(
+    ix_rt(p, list(named = x, matrix = m)),
+    list(named = x, matrix = m)
+  )
+
+  numeric <- foreign_pair(caps = caps("ATTRS", "LABELED"))
+  on.exit(channel_end(numeric), add = TRUE)
+  expect_identical(ix_rt(numeric, c(a = 1, b = 2)), c(a = 1, b = 2))
+})
+
+test_that("character arrays honor the 32-axis limit", {
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "LABELED_STR"))
+  on.exit(channel_end(p))
+  small <- structure("x", dim = rep(1L, 33L))
+  expect_error(mizu_send(p$host, small), class = "mizu_error_not_portable")
+  big <- structure(rep("x", 5000L), dim = c(5000L, rep(1L, 32L)))
+  expect_error(mizu_send(p$host, big), class = "mizu_error_not_portable")
+})
+
 test_that("ordered factors round-trip on an ordered-capable peer", {
   p <- foreign_pair(caps = caps("ATTRS", "ORDERED"))
   on.exit(channel_end(p))
@@ -561,12 +599,21 @@ test_that("an attribute set outside the whitelist and a mismatched frame decline
   expect_snapshot(ix_read(bad), error = TRUE)
 })
 
-test_that("corrupt dim and row.names shapes decline at the writer", {
-  # a zero-length vector's dim product overflows its length mid-walk
-  expect_snapshot(
-    ix_write(structure(integer(0), dim = c(2L, 0L))),
-    error = TRUE
-  )
+test_that("zero-extent arrays cross without an intermediate product overflow", {
+  for (x in list(
+    structure(integer(), dim = c(2L, 0L)),
+    structure(character(), dim = c(2L, 0L)),
+    structure(
+      character(),
+      dim = c(2L, 0L),
+      dimnames = list(c("r1", "r2"), character())
+    )
+  )) {
+    expect_identical(ix_read(ix_write(x)), x)
+  }
+})
+
+test_that("corrupt row.names shapes decline at the writer", {
   df <- data.frame(x = 1:3)
   attr(df, "row.names") <- c(NA_integer_, 7L)
   expect_error(ix_write(df), "not portable")
@@ -2049,9 +2096,9 @@ test_that("the attr shape builder rejects malformed attribute sets", {
     rd(df_shape(list(intv(1:2)), "x", strv("a"))),
     "no portable home"
   )
-  expect_error(
+  expect_identical(
     rd(attr_of(strv(c("a", "b")), i_dict(dim = intv(2L)))),
-    "no portable home"
+    structure(c("a", "b"), dim = 2L)
   )
 })
 
@@ -2083,9 +2130,9 @@ test_that("malformed streams reject at the reader's own checks", {
     .Call(mizu:::mizu_interop_read_call, c(as.raw(c(0x49, 0x01)), bytes))
   }
   expect_error(rd(as.raw(0x7f)), "unsupported interop tag")
-  expect_error(
+  expect_identical(
     rd(attr_of(strv("a"), i_dict(names = strv("x")))),
-    "no portable home"
+    c(x = "a")
   )
   # a dim+dimnames array whose class is not "table"
   expect_error(

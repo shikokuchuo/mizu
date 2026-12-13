@@ -352,8 +352,8 @@ m <- mizu_map(p, faithful$eruptions, mizu_call("numpy.log"), .template = numeric
 
 Vectors, strings, lists (a dict), data frames (a `pymizu.Frame`), factors,
 matrices, dates and Arrow tables cross, zero-copy above a size floor;
-`POSIXlt`, S4 objects, data.tables and named character vectors are declined
-with `mizu_error_not_portable` (fields `path`, `reason`, `remedy`).
+`POSIXlt`, S4 objects, data.tables and named factors are declined with
+`mizu_error_not_portable` (fields `path`, `reason`, `remedy`).
 `mizu_as_arrow()` converts a received frame back to Arrow without copying.
 
 ## Converting from other frameworks

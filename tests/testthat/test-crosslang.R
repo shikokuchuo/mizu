@@ -952,6 +952,66 @@ test_that("dimnames, axis names, and tables round-trip identical via Python", {
   expect_true(mizu_close(ch, timeout = 10))
 })
 
+test_that("labeled strings echo identical inline, in trees, and by REF via Python", {
+  py <- skip_if_no_pymizu()
+  ch <- mizu_channel(
+    py_echo,
+    launcher = mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  )
+  x <- c(first = "a", second = NA, third = "c")
+  names(x)[2L] <- NA_character_
+  mizu_send(ch, x)
+  expect_identical(mizu_recv(ch, 30), x)
+  one <- c(name = "value")
+  mizu_send(ch, one)
+  expect_identical(mizu_recv(ch, 30), one)
+  m <- matrix(letters[1:6], 2L)
+  mizu_send(ch, m)
+  expect_identical(mizu_recv(ch, 30), m)
+  dimnames(m) <- list(c("r1", NA_character_), c("c1", "c2", "c3"))
+  names(dimnames(m)) <- c("row", "column")
+  mizu_send(ch, m)
+  expect_identical(mizu_recv(ch, 30), m)
+
+  n <- zc_floor() %/% 8L + 1L
+  big <- rep("x", n)
+  names(big) <- paste0("n", seq_along(big))
+  mizu_send(ch, big)
+  echoed <- mizu_recv(ch, 30)
+  expect_true(is_view(echoed))
+  expect_all_true(refheld(echoed))
+  expect_identical(echoed[], big)
+
+  bm <- matrix(big, nrow = 1L)
+  dimnames(bm) <- list("row", names(big))
+  names(dimnames(bm)) <- c("axis", "column")
+  nested <- list(labels = big, matrix = bm, tail = runif(70000))
+  mizu_send(ch, nested)
+  expect_identical(mizu_recv(ch, 30), nested)
+  expect_true(mizu_close(ch, timeout = 10))
+})
+
+test_that("invalid frames with labeled string columns decline at send", {
+  py <- skip_if_no_pymizu()
+  ch <- mizu_channel(
+    py_echo,
+    launcher = mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  )
+  n <- zc_floor() %/% 8L + 1L
+  named <- structure(
+    list(x = setNames(rep("x", n), paste0("n", seq_len(n)))),
+    class = "data.frame",
+    row.names = seq_len(n)
+  )
+  mat <- data.frame(x = seq_len(n))
+  mat$x <- matrix(rep("x", n), ncol = 1L)
+  expect_error(mizu_send(ch, named), class = "mizu_error_not_portable")
+  expect_error(mizu_send(ch, mat), class = "mizu_error_not_portable")
+  mizu_send(ch, "open")
+  expect_identical(mizu_recv(ch, 30), "open")
+  expect_true(mizu_close(ch, timeout = 10))
+})
+
 test_that("an ability.cov-shaped list echoes identical via Python", {
   py <- skip_if_no_pymizu()
   ch <- mizu_channel(
@@ -1154,6 +1214,16 @@ test_that("the labeled shapes decline on a caps-less peer but still REF", {
   big <- matrix(runif(20000), 200, 100)
   dimnames(big) <- list(paste0("r", 1:200), paste0("c", 1:100))
   expect_error(mizu_send(p$host, big), class = "mizu_error_not_portable") # SHM_VEC
+  es <- tryCatch(mizu_send(p$host, c(a = "x")), error = function(e) e)
+  expect_s3_class(es, "mizu_error_not_portable")
+  expect_match(es$reason, "labeled string")
+  expect_error(
+    mizu_send(p$host, matrix(letters[1:4], 2L)),
+    class = "mizu_error_not_portable"
+  )
+  sbig <- rep("x", zc_floor() %/% 8L + 1L)
+  names(sbig) <- paste0("n", seq_along(sbig))
+  expect_error(mizu_send(p$host, sbig), class = "mizu_error_not_portable")
   dfr <- data.frame(x = 1:2)
   attr(dfr, "reference") <- "A1.4"
   expect_error(mizu_send(p$host, dfr), class = "mizu_error_not_portable")
@@ -1179,4 +1249,5 @@ test_that("the labeled shapes decline on a caps-less peer but still REF", {
   z2 <- mizu_recv(q$host, 5)
   expect_all_true(refheld(z2))
   expect_identical(z2, big)
+  expect_error(mizu_send(q$host, sbig), class = "mizu_error_not_portable")
 })

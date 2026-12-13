@@ -436,6 +436,24 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
    *_GET_REGION). The string leaves' body sums are recorded in pre-order
    for the presized size pass — the verdict walk measured every one, a
    lazy ALTREP string leaf's true bytes included. */
+static int mizu_zc_names_only_attrs(SEXP x) {
+#if R_VERSION >= R_Version(4, 6, 0)
+  SEXP attrs = PROTECT(R_getAttributes(x));
+  if (attrs == R_NilValue) {
+    UNPROTECT(1);
+    return 1;
+  }
+  SEXP keys = PROTECT(Rf_getAttrib(attrs, R_NamesSymbol));
+  const int ok = XLENGTH(attrs) == 1 && TYPEOF(keys) == STRSXP &&
+    XLENGTH(keys) == 1 && strcmp(CHAR(STRING_ELT(keys, 0)), "names") == 0;
+  UNPROTECT(2);
+  return ok;
+#else
+  return ATTRIB(x) == R_NilValue ||
+    (TAG(ATTRIB(x)) == R_NamesSymbol && CDR(ATTRIB(x)) == R_NilValue);
+#endif
+}
+
 static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
                                    mizu_zc_sums *sums) {
   R_CheckStack();
@@ -462,9 +480,14 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
   case STRSXP: {
     /* a view leaf keeps rejecting on generic trees (remote leaves are the
        frame gate's) */
-    if (ANY_ATTRIB(x) || mizu_view_check(x) || !(caps & MIZU_CAP_MIZS)) {
+    if (Rf_isS4(x) || mizu_view_check(x) || !(caps & MIZU_CAP_MIZS)) {
       *reject = 1;
       return 0;
+    }
+    if (ANY_ATTRIB(x)) {
+      const mizu_ixq q = mizu_interop_attrs_qualify(x);
+      const uint32_t need = ix_q_caps(q);
+      if (need == 0 || (caps & need) != need) { *reject = 1; return 0; }
     }
     size_t bytes = 0;
     if (!mizu_interop_strings_utf8(x, &bytes)) { *reject = 1; return 0; }
@@ -480,6 +503,14 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
   }
   case VECSXP: {
     if (Rf_isS4(x) || mizu_view_check(x)) { *reject = 1; return 0; }
+    if (!mizu_zc_names_only_attrs(x)) {
+      for (R_xlen_t i = 0; i < XLENGTH(x); i++) {
+        SEXP elt = VECTOR_ELT(x, i);
+        if (TYPEOF(elt) != STRSXP || !ANY_ATTRIB(elt)) continue;
+        *reject = 1;
+        return 0;
+      }
+    }
     SEXP names = PROTECT(Rf_getAttrib(x, R_NamesSymbol));
     if (names != R_NilValue &&
         (!(caps & MIZU_CAP_ATTRS) || TYPEOF(names) != STRSXP ||
@@ -512,8 +543,8 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
 
 /* The foreign-handle SHM_VEC filter: a reader is never sent a layout it
    cannot wrap (its identity word's capability mask is the sender's
-   contract), so a value past the floor outside the peer's set takes the
-   interop writer as a copy instead of failing one hop late at receive. */
+   contract). The interop writer copies an ungated value and declines one
+   whose shape capability is absent. */
 int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
                              uint32_t caps, mizu_view_layout_plan *plan) {
   if (plan != NULL) *plan = (mizu_view_layout_plan) { 0 };
@@ -577,8 +608,8 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
   /* a data.frame: ATTRS + MIZL (plus LABELED for the extended form),
      plus MIZS when any column is a string; a generic tree: MIZL, plus
      MIZS for a string leaf and ATTRS for the names blob or a factor
-     leaf — a peer short of any one bit gets the whole value as an attr
-     copy */
+     leaf — a peer short of a layout bit gets the whole value as an attr
+     copy, while a missing labeled-shape bit declines there */
   const mizu_ixq q = mizu_interop_attrs_qualify(x);
   if (q == MIZU_IXQ_FRAME || q == MIZU_IXQ_FRAME_EXT) {
     uint32_t need = MIZU_CAP_ATTRS | MIZU_CAP_MIZL |
