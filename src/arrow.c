@@ -132,6 +132,7 @@ typedef struct {
   int nonstruct;              /* the schema probe declined a struct */
   int vector;                 /* a bare date64 stream, wrapped for the core */
   ArrowSchema vector_schema;
+  ArrowSchema vector_child;
   ArrowSchema *vector_children[1];
   ArrowArray *vector_batches;
   ArrowArray **vector_batch_children;
@@ -256,10 +257,6 @@ int mizu_arrow_nonstruct(SEXP xp) {
   return ((mizu_arrow_held *) R_ExternalPtrAddr(xp))->nonstruct;
 }
 
-int mizu_arrow_vector(SEXP xp) {
-  return ((mizu_arrow_held *) R_ExternalPtrAddr(xp))->vector;
-}
-
 /* A plain copy of an atomic ALTREP vector, filled through the read-only
    accessors — nanoarrow's string conversions are lazy ALTREP, which the
    codec's plain walk declines; below the frame gate the data is small,
@@ -374,8 +371,9 @@ static arrow_open_rc arrow_open_into(mizu_arrow_held *hd, uint32_t caps,
     hd->vector_schema.name = "";
     hd->vector_schema.n_children = 1;
     hd->vector_schema.children = hd->vector_children;
-    hd->vector_children[0] = &hd->schema;
-    if (hd->schema.name == NULL) hd->schema.name = "";
+    hd->vector_child = hd->schema;
+    if (hd->vector_child.name == NULL) hd->vector_child.name = "";
+    hd->vector_children[0] = &hd->vector_child;
     schema = &hd->vector_schema;
   }
   for (size_t i = 0; i < nb; i++) {
@@ -401,7 +399,7 @@ static arrow_open_rc arrow_open_into(mizu_arrow_held *hd, uint32_t caps,
     hd->bp = NULL;
     return ARROW_OPEN_DECLINED;
   }
-  if (fsize != NULL) *fsize = mizu_arrow_size(hd->a);
+  if (fsize != NULL) *fsize = hd->vector ? 0 : mizu_arrow_size(hd->a);
   return ARROW_OPEN_OK;
 }
 
@@ -414,7 +412,9 @@ arrow_open_rc mizu_arrow_try_open_r(SEXP xp, uint32_t caps, size_t *fsize) {
   mizu_arrow_held *hd = (mizu_arrow_held *) R_ExternalPtrAddr(xp);
   const arrow_open_rc rc = arrow_open_into(hd, caps, fsize);
   if (rc == ARROW_OPEN_NOMEM) Rf_error("mizu: allocation failure");
-  if (rc != ARROW_OPEN_OK && hd->vector) arrow_open_raise(rc);
+  if (rc != ARROW_OPEN_OK &&
+      (hd->vector || mizu_last_error_category() == MIZU_ERRCAT_NOT_PORTABLE))
+    arrow_open_raise(rc);
   return rc;
 }
 

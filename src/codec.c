@@ -605,7 +605,7 @@ int mizu_frame_tier(mizu_slot_hdr *hdr, unsigned char *payload,
     if (plan.frame < 0) {
       size_t fsize;
       mizu_arrow_open_r(xp, MIZU_R_CAPS, &fsize);
-      if (fsize > gate && !mizu_arrow_vector(xp)) {
+      if (fsize > gate) {
         plan.frame = i;
         SET_VECTOR_ELT(plan.anchor, plan.ncand, xp);
         UNPROTECT(1);

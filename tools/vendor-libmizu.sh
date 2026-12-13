@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="f614b4b7b6de99c83134b3f4795f9ecbeee00241"  # libmizu: Support whole-day Arrow date64 columns (#45)
+PIN="e8141523ce684f4121e4b05d4f6475d47666f69d"  # libmizu: Classify non-portable Arrow date64 values (#46)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

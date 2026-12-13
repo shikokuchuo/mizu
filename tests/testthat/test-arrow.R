@@ -205,6 +205,14 @@ test_that("date64 columns and bare arrays land as Date", {
   expect_identical(mizu_recv(p$peer, 5), data.frame(d = want))
   mizu_send(p$host, nanoarrow::as_nanoarrow_array(x))
   expect_identical(mizu_recv(p$peer, 5), want)
+  bare <- nanoarrow::as_nanoarrow_array(x)
+  unnamed <- nanoarrow::nanoarrow_schema_modify(
+    nanoarrow::na_date64(),
+    list(name = NULL)
+  )
+  nanoarrow::nanoarrow_array_set_schema(bare, unnamed, validate = FALSE)
+  mizu_send(p$host, bare)
+  expect_identical(mizu_recv(p$peer, 5), want)
 
   big <- as.Date(seq_len(9000), origin = "1970-01-01")
   x <- arrow::Array$create(big)$cast(arrow::date64())
@@ -239,6 +247,14 @@ test_that("non-midnight date64 never falls back to POSIXct", {
   frame <- arrow::arrow_table(data.frame(x = runif(9000)))
   expect_error(
     mizu_send(p$host, list(frame, bad_date64())),
+    "non-midnight date64",
+    class = "mizu_error_not_portable"
+  )
+  bad_table <- arrow::Table$create(
+    d = arrow::Array$create(bit64::as.integer64(500))$cast(arrow::date64())
+  )
+  expect_error(
+    mizu_send(p$host, list(frame, bad_table)),
     "non-midnight date64",
     class = "mizu_error_not_portable"
   )

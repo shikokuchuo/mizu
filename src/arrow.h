@@ -62,22 +62,21 @@ void mizu_arrow_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
    and every batch pull in C off the stream extptr. The pulled structs are
    owned behind a fresh extptr whose finalizer releases them (the bails' R
    calls run while batches are C-owned); a non-struct schema other than
-   date64 marks the extptr instead and keeps the unconsumed stream on its prot. The
-   extptr is returned UNPROTECTED. */
+   date64 marks the extptr instead and keeps the unconsumed stream on its
+   prot. The extptr is returned UNPROTECTED. */
 SEXP mizu_arrow_pull(SEXP x);
 /* 1 when the pull's schema probe declined a struct: the bail converts on
    the prot's unconsumed stream. */
 int mizu_arrow_nonstruct(SEXP xp);
-/* 1 for a bare date64 vector, which writes the bare Date value form. */
-int mizu_arrow_vector(SEXP xp);
 /* The open + size over a pulled candidate at caps: the core handle and the
    batch-pointer array it borrows join the extptr's held struct. *fsize =
-   the frame span (mizu_arrow_size, memoized in the core). An open failure
-   raises not-portable with the core's decline text, as the channel
-   does. */
+   the frame span (mizu_arrow_size, memoized in the core), or 0 for a bare
+   vector, which never selects the frame tier. An open failure raises
+   not-portable with the core's decline text, as the channel does. */
 void mizu_arrow_open_r(SEXP xp, uint32_t caps, size_t *fsize);
 /* The non-raising form for a nested non-selected candidate: the caller can
-   still convert a core decline by value. Allocation failure raises. */
+   still convert an unsupported core decline by value. Allocation failure,
+   bare-vector declines and MIZU_ERRCAT_NOT_PORTABLE raise. */
 arrow_open_rc mizu_arrow_try_open_r(SEXP xp, uint32_t caps, size_t *fsize);
 /* The by-value form of a pulled candidate: arrow_to_value on a non-struct
    stream; a struct the core cannot frame moves its held schema and batches
