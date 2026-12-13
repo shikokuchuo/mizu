@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="691a0b1a0fa0cd147ef2202dd3e95049841eb03d"  # libmizu: Add labeled string interchange (#44)
+PIN="e8141523ce684f4121e4b05d4f6475d47666f69d"  # libmizu: Classify non-portable Arrow date64 values (#46)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

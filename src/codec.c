@@ -789,14 +789,15 @@ static SEXP scr_body(mizu_scr *r, uint32_t tag, unsigned depth) {
     return v;
   }
   if (tag == SC_IX) {
-    /* a complete self-contained 'I' frame, spliced without a codec walk */
+    /* a complete self-contained 'I' frame or bare temporal vector */
     uint64_t n = scr_u64(r);
     if (n > (uint64_t) (r->end - r->p))
       Rf_error("mizu: corrupt payload stream");
     const unsigned char *ix = r->p;
     r->p += (size_t) n;
     SEXP out = PROTECT(mizu_interop_read(ix, (size_t) n));
-    if (TYPEOF(out) != VECSXP || !Rf_inherits(out, "data.frame")) {
+    if ((TYPEOF(out) != VECSXP || !Rf_inherits(out, "data.frame")) &&
+        !Rf_inherits(out, "Date")) {
       UNPROTECT(1);
       Rf_error("mizu: corrupt payload stream");
     }

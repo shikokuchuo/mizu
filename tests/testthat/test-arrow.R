@@ -194,6 +194,74 @@ test_that("a non-struct nanoarrow_array arrives as a vector", {
   expect_identical(mizu_recv(p$peer, 5), f)
 })
 
+test_that("date64 columns and bare arrays land as Date", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  want <- as.Date(c("2024-01-01", NA, "1969-12-31"))
+  x <- arrow::Array$create(want)$cast(arrow::date64())
+  mizu_send(p$host, arrow::Table$create(d = x))
+  expect_identical(mizu_recv(p$peer, 5), data.frame(d = want))
+  mizu_send(p$host, nanoarrow::as_nanoarrow_array(x))
+  expect_identical(mizu_recv(p$peer, 5), want)
+  bare <- nanoarrow::as_nanoarrow_array(x)
+  unnamed <- nanoarrow::nanoarrow_schema_modify(
+    nanoarrow::na_date64(),
+    list(name = NULL)
+  )
+  nanoarrow::nanoarrow_array_set_schema(bare, unnamed, validate = FALSE)
+  mizu_send(p$host, bare)
+  expect_identical(mizu_recv(p$peer, 5), want)
+
+  big <- as.Date(seq_len(9000), origin = "1970-01-01")
+  x <- arrow::Array$create(big)$cast(arrow::date64())
+  mizu_send(p$host, nanoarrow::as_nanoarrow_array(x))
+  expect_identical(mizu_recv(p$peer, 5), big)
+  frame <- arrow::arrow_table(data.frame(x = seq_len(9000)))
+  mizu_send(p$host, list(frame, nanoarrow::as_nanoarrow_array(x)))
+  out <- mizu_recv(p$peer, 5)
+  expect_identical(out[[2]], big)
+})
+
+test_that("non-midnight date64 never falls back to POSIXct", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  skip_if_not_installed("bit64")
+  bad_date64 <- function() {
+    x <- nanoarrow::as_nanoarrow_array(bit64::as.integer64(500))
+    nanoarrow::nanoarrow_array_set_schema(
+      x,
+      nanoarrow::na_date64(),
+      validate = FALSE
+    )
+    x
+  }
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  expect_error(
+    mizu_send(p$host, bad_date64()),
+    "non-midnight date64",
+    class = "mizu_error_not_portable"
+  )
+  frame <- arrow::arrow_table(data.frame(x = runif(9000)))
+  expect_error(
+    mizu_send(p$host, list(frame, bad_date64())),
+    "non-midnight date64",
+    class = "mizu_error_not_portable"
+  )
+  bad_table <- arrow::Table$create(
+    d = arrow::Array$create(bit64::as.integer64(500))$cast(arrow::date64())
+  )
+  expect_error(
+    mizu_send(p$host, list(frame, bad_table)),
+    "non-midnight date64",
+    class = "mizu_error_not_portable"
+  )
+  mizu_send(p$host, 1:5)
+  expect_identical(mizu_recv(p$peer, 5), 1:5)
+})
+
 test_that("non-struct nanoarrow payloads re-enter inside a send batch", {
   skip_on_cran_arrow()
   skip_if_not_installed("nanoarrow")

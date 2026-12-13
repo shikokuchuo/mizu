@@ -38,8 +38,9 @@ int mizu_arrow_check(SEXP x);
    or — at or under the size pre-gate (the region-span proxy) — as one 'I'
    stream written straight off the Arrow buffers (the core's
    mizu_arrow_write_ix) over the INLINE / arena / SHM_RAW tiers. A region-stage
-   decline takes the same by-value form; only a non-struct stream converts to
-   an R value and re-enters through the stage-fn parameter. The writer's open
+   decline takes the same by-value form; other non-struct streams convert to
+   an R value and re-enter through the stage-fn parameter, while a bare date64
+   stream writes the core's bare Date value directly. The writer's open
    declines raise mizu_error_not_portable. caps is the capability word the core's
    conjunction gates on: the channel passes the peer's (rh->peer_caps),
    the pool this build's (MIZU_R_CAPS — a task frame is same-language by
@@ -60,21 +61,22 @@ void mizu_arrow_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
    arrow's own S3 export dominates the pull cost), then the schema probe
    and every batch pull in C off the stream extptr. The pulled structs are
    owned behind a fresh extptr whose finalizer releases them (the bails' R
-   calls run while batches are C-owned); a non-struct schema probe marks
-   the extptr instead and keeps the unconsumed stream on its prot. The
-   extptr is returned UNPROTECTED. */
+   calls run while batches are C-owned); a non-struct schema other than
+   date64 marks the extptr instead and keeps the unconsumed stream on its
+   prot. The extptr is returned UNPROTECTED. */
 SEXP mizu_arrow_pull(SEXP x);
 /* 1 when the pull's schema probe declined a struct: the bail converts on
    the prot's unconsumed stream. */
 int mizu_arrow_nonstruct(SEXP xp);
 /* The open + size over a pulled candidate at caps: the core handle and the
    batch-pointer array it borrows join the extptr's held struct. *fsize =
-   the frame span (mizu_arrow_size, memoized in the core). An open failure
-   raises not-portable with the core's decline text, as the channel
-   does. */
+   the frame span (mizu_arrow_size, memoized in the core), or 0 for a bare
+   vector, which never selects the frame tier. An open failure raises
+   not-portable with the core's decline text, as the channel does. */
 void mizu_arrow_open_r(SEXP xp, uint32_t caps, size_t *fsize);
 /* The non-raising form for a nested non-selected candidate: the caller can
-   still convert a core decline by value. Allocation failure raises. */
+   still convert an unsupported core decline by value. Allocation failure,
+   bare-vector declines and MIZU_ERRCAT_NOT_PORTABLE raise. */
 arrow_open_rc mizu_arrow_try_open_r(SEXP xp, uint32_t caps, size_t *fsize);
 /* The by-value form of a pulled candidate: arrow_to_value on a non-struct
    stream; a struct the core cannot frame moves its held schema and batches
