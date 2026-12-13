@@ -6,6 +6,7 @@
 * `mizu_as_arrow()` now accepts atomic vectors as single Arrow arrays and exports matrices flat in column-major order.
 * `mizu_as_arrow()` now exports map results collected with `.collect = "view"` and received raw vectors without copying.
 * Named character vectors and character matrices now cross between R and Python with all labels intact.
+* Factors now return from Python as factors, with levels, ordering and names intact, instead of as character vectors. Named factors cross in both directions.
 * `mizu_send()` accepts whole-day Arrow `date64` arrays and columns as `Date`, rejecting non-midnight values instead of converting them to `POSIXct`.
 
 ## Improvements
