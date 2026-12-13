@@ -3186,7 +3186,7 @@ test_that("a view name is NULL for a non-view and a foreign-class view", {
   expect_null(.Call(mizu:::mizu_zc_view_name, mori::share(runif(100))))
 })
 
-test_that("attributed string and list views re-send foreign as REF", {
+test_that("an attributed string view declines foreign while a list view REFs", {
   p <- channel_pair()
   on.exit(channel_end(p))
   s <- rep(c("alpha", "beta"), length.out = 70000)
@@ -3200,8 +3200,7 @@ test_that("attributed string and list views re-send foreign as REF", {
   expect_true(is_view(xv))
   p2 <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
   on.exit(channel_end(p2), add = TRUE)
-  mizu_send(p2$host, sv)
-  expect_identical(mizu_recv(p2$peer, 5), s)
+  expect_error(mizu_send(p2$host, sv), class = "mizu_error_not_portable")
   mizu_send(p2$host, xv)
   expect_identical(mizu_recv(p2$peer, 5), x)
 })
@@ -3412,15 +3411,15 @@ test_that("a foreign-class string view takes the foreign copy path", {
   expect_identical(mizu_recv(p$peer, 5), x)
 })
 
-test_that("an attributed string vector stages foreign by exact size", {
-  p <- foreign_pair(caps = caps("MIZS", "ATTRS"))
+test_that("attributed string roots decline past the foreign zero-copy floor", {
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "LABELED"))
   on.exit(channel_end(p))
-  s <- rep(c("alpha", "beta", "héllo ✓"), length.out = 70000)
+  n <- zc_floor() %/% 8L + 1L
+  s <- rep("x", n)
   names(s) <- paste0("n", seq_along(s))
-  mizu_send(p$host, s)
-  out <- mizu_recv(p$peer, 5)
-  expect_true(is_view(out))
-  expect_identical(out[], s)
+  expect_error(mizu_send(p$host, s), class = "mizu_error_not_portable")
+  m <- matrix(rep("x", n), nrow = 1L)
+  expect_error(mizu_send(p$host, m), class = "mizu_error_not_portable")
 })
 
 test_that("the foreign size gate uses the inline budget past the floor", {

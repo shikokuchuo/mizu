@@ -39,6 +39,7 @@ The foreign gate itself (`mizu_interop_strings_utf8`, interop.c) fuses its verdi
 R >= 4.5 reads the ASCII bit first — R clears every mark on pure-ASCII CHARSXPs at creation, so the bit means unmarked native),
 and frame string columns gate like top-level vectors (a latin1 column takes the 'I' copy translated, a bytes-marked one declines at send; REF-able view columns are never walked) —
 before that gate they reached the foreign reader marked and failed one hop late.
+An attributed MIZS root qualifies its attribute shape and required capabilities before SHM_VEC or REF staging; an unsupported shape takes the interop writer's send-time decline instead of reaching the foreign reader.
 The nested foreign walks are fused likewise: the generic-tree caps verdicts and the tree probe are one `mizu_zc_tree_walk_fx` (zc.c — verdict before sum per leaf),
 and the frame branch is one fused column loop, each string leaf's body sum recorded in pre-order and consumed by `mizu_view_layout_size_sums` (view.h —
 a cursor threaded through the vendored `mizu_view_nested_size`, one per STRSXP leaf, a count mismatch returning 0 so the plain size pass is the fallback),

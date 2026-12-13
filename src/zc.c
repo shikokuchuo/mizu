@@ -565,6 +565,9 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
       *out_total = total;
       return 1;
     }
+    const mizu_ixq q = mizu_interop_attrs_qualify(x);
+    const uint32_t need = ix_q_caps(q);
+    if (need == 0 || (caps & need) != need) return 0;
     const size_t exact = mizu_zc_layout_size(x, 1, NULL, 0, plan);
     if (exact == 0) return 0;
     *out_total = exact;
@@ -673,9 +676,11 @@ static int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps) {
     if (!ANY_ATTRIB(x) || mizu_view_is_int64_any(x)) return 1;
     return (caps & MIZU_CAP_ATTRS) != 0;
   case STRSXP: {
-    const uint32_t need = ANY_ATTRIB(x) ?
-      MIZU_CAP_MIZS | MIZU_CAP_ATTRS : MIZU_CAP_MIZS;
-    return (caps & need) == need;
+    if (!(caps & MIZU_CAP_MIZS)) return 0;
+    if (!ANY_ATTRIB(x)) return 1;
+    const mizu_ixq q = mizu_interop_attrs_qualify(x);
+    const uint32_t need = ix_q_caps(q);
+    return need != 0 && (caps & need) == need;
   }
   default: {
     const uint32_t need = ANY_ATTRIB(x) ?
