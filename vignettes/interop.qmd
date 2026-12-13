@@ -112,6 +112,8 @@ identical(echo(days), days)                  # a Date keeps its meaning
 ```
 
 Python sees the natural equivalent throughout: a NumPy array for a vector, a dict for a named list, a `datetime64` array for a `Date`, a `pymizu.Frame` for a data frame.
+Named character vectors and character matrices keep their exact `names`, `dim`, and `dimnames`, including axis names.
+Python homes them as `pymizu.StringVector`, a list subclass with `names`, `dim`, `dimnames`, and `axis_names` attributes; shared-memory string views expose the same metadata lazily.
 
 ## What doesn’t cross
 
@@ -128,8 +130,11 @@ tryCatch(mizu_send(ch, CO2), error = conditionMessage)
 mizu_close(ch)
 ```
 
-`mizu_send()` also declines a `POSIXlt` time, a character matrix, an S4 object, a data.table, and a named character vector or named factor (names ride on the plain atomic vectors only).
+`mizu_send()` also declines a `POSIXlt` time, an S4 object, a data.table, and a named factor.
 From the Python side, the declined types are nested, decimal, `date64`, `time`, and `interval` Arrow columns.
+
+Live objects are deliberately outside the transport: callables, generators, modules, object proxies, and attribute access would require an RPC dispatcher with liveness and reentrancy rules.
+For remote computation, use `mizu_call()` or `pymizu.call()` specs, including `.source =` tasks; use channels to stream values.
 
 ## Data frames and Arrow
 

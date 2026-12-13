@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="0136ffd4279af8c5f0f07ffb5253169bb80dda3c"  # libmizu: Register pymizu payload stream magics (#43)
+PIN="691a0b1a0fa0cd147ef2202dd3e95049841eb03d"  # libmizu: Add labeled string interchange (#44)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

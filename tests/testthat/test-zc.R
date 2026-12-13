@@ -1346,6 +1346,36 @@ test_that("the MIZS string block is Arrow large_utf8-shaped", {
   channel_end(p)
 })
 
+test_that("foreign REFs enforce string and dict-key validity", {
+  skip_on_cran() # latin1 and bytes encoding marks: locale-sensitive
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  f <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
+  on.exit(channel_end(f), add = TRUE)
+
+  lat <- iconv("caf\u00e9", "UTF-8", "latin1")
+  x <- rep(c("abc", lat), length.out = 20000)
+  mizu_send(p$host, x)
+  v <- mizu_recv(p$peer, 5)
+  expect_true(is_view(v))
+  mizu_send(f$host, v)
+  out <- mizu_recv(f$peer, 5)
+  expect_false(is_view(out))
+  expect_identical(out, enc2utf8(x))
+
+  byt <- "\xff\xfe"
+  Encoding(byt) <- "bytes"
+  x <- c(rep("abc", 20000), byt)
+  mizu_send(p$host, x)
+  v <- mizu_recv(p$peer, 5)
+  expect_error(mizu_send(f$host, v), class = "mizu_error_not_portable")
+
+  x <- list(a = runif(40000), a = runif(40000))
+  mizu_send(p$host, x)
+  v <- mizu_recv(p$peer, 5)
+  expect_error(mizu_send(f$host, v), class = "mizu_error_not_portable")
+})
+
 test_that("a string leaf in a list view carries the same string block", {
   p <- channel_pair(arena_size = 0)
   s <- c(paste0("s", 1:20000), NA_character_)
@@ -2898,6 +2928,36 @@ test_that("the foreign tree walk verdicts per leaf shape and caps", {
   expect_error(mizu_send(p2$host, w), class = "mizu_error_not_portable")
 })
 
+test_that("labeled string leaves cross in a foreign generic tree", {
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL", "LABELED_STR"))
+  on.exit(channel_end(p))
+  n <- zc_floor() %/% 8L + 1L
+  leaf <- rep("x", n)
+  names(leaf) <- paste0("n", seq_along(leaf))
+  plain <- matrix(rep("x", n), nrow = 1L)
+  labeled <- plain
+  dimnames(labeled) <- list("row", paste0("c", seq_len(n)))
+  names(dimnames(labeled)) <- c("axis", "column")
+  x <- list(leaf = leaf, plain = plain, labeled = labeled, tail = runif(70000))
+  mizu_send(p$host, x)
+  out <- mizu_recv(p$peer, 5)
+  expect_true(is_view(out))
+  expect_true(is_view(out[["leaf"]]))
+  expect_identical(out[["leaf"]][], leaf)
+  expect_identical(out[["plain"]][], plain)
+  expect_identical(out[["labeled"]][], labeled)
+  expect_identical(out[["tail"]][], x[["tail"]])
+
+  stale <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL", "LABELED"))
+  on.exit(channel_end(stale), add = TRUE)
+  e <- tryCatch(mizu_send(stale$host, x), error = function(e) e)
+  expect_s3_class(e, "mizu_error_not_portable")
+  expect_identical(
+    e$reason,
+    "the peer predates the labeled string attribute capability"
+  )
+})
+
 test_that("a view nested in a foreign tree keeps the tree on the copy tiers", {
   p <- channel_pair()
   on.exit(channel_end(p))
@@ -3186,7 +3246,7 @@ test_that("a view name is NULL for a non-view and a foreign-class view", {
   expect_null(.Call(mizu:::mizu_zc_view_name, mori::share(runif(100))))
 })
 
-test_that("an attributed string view declines foreign while a list view REFs", {
+test_that("an attributed string view REFs only with its labeled-string bit", {
   p <- channel_pair()
   on.exit(channel_end(p))
   s <- rep(c("alpha", "beta"), length.out = 70000)
@@ -3203,6 +3263,80 @@ test_that("an attributed string view declines foreign while a list view REFs", {
   expect_error(mizu_send(p2$host, sv), class = "mizu_error_not_portable")
   mizu_send(p2$host, xv)
   expect_identical(mizu_recv(p2$peer, 5), x)
+
+  capable <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL", "LABELED_STR"))
+  on.exit(channel_end(capable), add = TRUE)
+  mizu_send(capable$host, sv)
+  back <- mizu_recv(capable$peer, 5)
+  expect_true(is_view(back))
+  expect_all_true(refheld(back))
+  expect_identical(back[], s)
+
+  nested <- list(labels = s, tail = runif(70000))
+  mizu_send(p$host, nested)
+  nv <- mizu_recv(p$peer, 5)
+  expect_true(is_view(nv))
+  expect_error(mizu_send(p2$host, nv), class = "mizu_error_not_portable")
+  mizu_send(capable$host, nv)
+  nback <- mizu_recv(capable$peer, 5)
+  expect_true(is_view(nback))
+  expect_all_true(refheld(nback))
+  expect_identical(nback[["labels"]][], s)
+  expect_identical(nback[["tail"]][], nested[["tail"]])
+})
+
+test_that("labeled and ordered atomic views REF only with their capability bits", {
+  values <- list(
+    named = setNames(runif(70000), paste0("n", seq_len(70000))),
+    array = matrix(runif(70000), 70),
+    ordered = ordered(rep(c("a", "b"), length.out = 70000))
+  )
+  dimnames(values[["array"]]) <- list(
+    paste0("r", seq_len(70)),
+    paste0("c", seq_len(1000))
+  )
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  views <- lapply(values, function(x) {
+    mizu_send(p$host, x)
+    mizu_recv(p$peer, 5)
+  })
+  for (v in views) {
+    expect_true(is_view(v))
+  }
+
+  stale <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
+  on.exit(channel_end(stale), add = TRUE)
+  for (v in views) {
+    expect_error(mizu_send(stale$host, v), class = "mizu_error_not_portable")
+  }
+
+  capable <- foreign_pair(
+    caps = caps("MIZS", "ATTRS", "MIZL", "LABELED", "ORDERED", "LABELED_STR")
+  )
+  on.exit(channel_end(capable), add = TRUE)
+  for (i in seq_along(views)) {
+    mizu_send(capable$host, views[[i]])
+    back <- mizu_recv(capable$peer, 5)
+    expect_all_true(refheld(back))
+    expect_identical(back[], values[[i]])
+  }
+
+  unsupported <- structure(runif(70000), foo = "bar")
+  mizu_send(p$host, unsupported)
+  uv <- mizu_recv(p$peer, 5)
+  expect_error(mizu_send(capable$host, uv), class = "mizu_error_not_portable")
+
+  i64 <- structure(runif(70000), class = "integer64")
+  mizu_send(p$host, i64)
+  iv <- mizu_recv(p$peer, 5)
+  baseline <- foreign_pair(caps = 0L)
+  on.exit(channel_end(baseline), add = TRUE)
+  mizu_send(baseline$host, iv)
+  iback <- mizu_recv(baseline$peer, 5)
+  expect_true(is_view(iback))
+  expect_all_true(refheld(iback))
+  expect_identical(iback[], i64)
 })
 
 test_that("a locally re-attributed view re-sends by value, its edit intact", {
@@ -3236,7 +3370,7 @@ test_that("a locally re-attributed view crosses a foreign channel by value", {
   names(x) <- paste0("n", seq_along(x))
   mizu_send(p$host, x)
   v <- mizu_recv(p$peer, 5)
-  p2 <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
+  p2 <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL", "LABELED"))
   on.exit(channel_end(p2), add = TRUE)
   # unmodified: the ref leaf fires, the receiver wraps the same region
   mizu_send(p2$host, v)
@@ -3252,7 +3386,9 @@ test_that("a locally re-attributed view crosses a foreign channel by value", {
   expect_identical(mizu_recv(p2$peer, 5), unname(x))
   # one outside it: a loud decline, never a silent drop
   names(v) <- paste0("m", seq_along(x))
-  expect_error(mizu_send(p2$host, v), class = "mizu_error_not_portable")
+  stale <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
+  on.exit(channel_end(stale), add = TRUE)
+  expect_error(mizu_send(stale$host, v), class = "mizu_error_not_portable")
 })
 
 test_that("a tree view with a remote leaf re-sends by reference (REF loan walk)", {
@@ -3275,6 +3411,24 @@ test_that("a tree view with a remote leaf re-sends by reference (REF loan walk)"
   )
   expect_identical(back[[1]][], x)
   expect_identical(back[[2]][], tree[[2]][])
+
+  stale <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
+  on.exit(channel_end(stale), add = TRUE)
+  mizu_send(stale$host, tree)
+  copy <- mizu_recv(stale$peer, 5)
+  expect_false(is_view(copy))
+  expect_identical(copy[[1]], x)
+
+  capable <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL", "MIZL_REF"))
+  on.exit(channel_end(capable), add = TRUE)
+  mizu_send(capable$host, tree)
+  ref <- mizu_recv(capable$peer, 5)
+  expect_true(is_view(ref))
+  expect_all_true(refheld(ref))
+  expect_identical(
+    .Call(mizu:::mizu_zc_view_name, ref[[1]]),
+    .Call(mizu:::mizu_zc_view_name, v)
+  )
 })
 
 test_that("a remote-leaf descriptor rejects a rewritten root magic", {
@@ -3411,15 +3565,32 @@ test_that("a foreign-class string view takes the foreign copy path", {
   expect_identical(mizu_recv(p$peer, 5), x)
 })
 
-test_that("attributed string roots decline past the foreign zero-copy floor", {
-  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "LABELED"))
+test_that("attributed string roots cross past the foreign zero-copy floor", {
+  p <- foreign_pair(caps = caps("MIZS", "ATTRS", "LABELED_STR"))
   on.exit(channel_end(p))
   n <- zc_floor() %/% 8L + 1L
   s <- rep("x", n)
   names(s) <- paste0("n", seq_along(s))
-  expect_error(mizu_send(p$host, s), class = "mizu_error_not_portable")
+  mizu_send(p$host, s)
+  out <- mizu_recv(p$peer, 5)
+  expect_true(is_view(out))
+  expect_identical(out[], s)
   m <- matrix(rep("x", n), nrow = 1L)
-  expect_error(mizu_send(p$host, m), class = "mizu_error_not_portable")
+  mizu_send(p$host, m)
+  out <- mizu_recv(p$peer, 5)
+  expect_true(is_view(out))
+  expect_identical(out[], m)
+  dimnames(m) <- list("row", paste0("c", seq_len(n)))
+  names(dimnames(m)) <- c("axis", "column")
+  mizu_send(p$host, m)
+  out <- mizu_recv(p$peer, 5)
+  expect_true(is_view(out))
+  expect_identical(out[], m)
+
+  stale <- foreign_pair(caps = caps("MIZS", "ATTRS", "LABELED"))
+  on.exit(channel_end(stale), add = TRUE)
+  expect_error(mizu_send(stale$host, s), class = "mizu_error_not_portable")
+  expect_error(mizu_send(stale$host, m), class = "mizu_error_not_portable")
 })
 
 test_that("the foreign size gate uses the inline budget past the floor", {

@@ -39,7 +39,12 @@ The foreign gate itself (`mizu_interop_strings_utf8`, interop.c) fuses its verdi
 R >= 4.5 reads the ASCII bit first — R clears every mark on pure-ASCII CHARSXPs at creation, so the bit means unmarked native),
 and frame string columns gate like top-level vectors (a latin1 column takes the 'I' copy translated, a bytes-marked one declines at send; REF-able view columns are never walked) —
 before that gate they reached the foreign reader marked and failed one hop late.
-An attributed MIZS root qualifies its attribute shape and required capabilities before SHM_VEC or REF staging; an unsupported shape takes the interop writer's send-time decline instead of reaching the foreign reader.
+An attributed MIZS root or generic MIZL string leaf admits exactly `{names}`, `{dim}`, or `{dim, dimnames}`; the dimnames list may carry exactly `names` for its axes.
+These shapes require `MIZU_CAP_LABELED_STR` in addition to `MIZU_CAP_ATTRS` (and the layout's own bits), independently of the numeric labeled shapes' `MIZU_CAP_LABELED` gate.
+The inline 'I' writer uses the same verdicts and keeps an attributed length-1 string vector on the `strv` tag; every foreign emission, including REF, declines at send when the peer lacks the bit rather than copying or dropping metadata.
+The REF filter applies the shape, string-encoding and dict-key verdicts recursively through MIZL trees, requires `MIZU_CAP_MIZL_REF` for remote leaves, and falls back to a value write for non-view or S4 leaves.
+R view restore continues to apply the attribute blob as-is, and frame-column admission is unchanged.
+A generic VECSXP node with attributes beyond names rejects an attributed string child, so an invalid frame with a labeled string column takes the inline writer's send-time decline instead of reaching a frame reader that cannot home it.
 The nested foreign walks are fused likewise: the generic-tree caps verdicts and the tree probe are one `mizu_zc_tree_walk_fx` (zc.c — verdict before sum per leaf),
 and the frame branch is one fused column loop, each string leaf's body sum recorded in pre-order and consumed by `mizu_view_layout_size_sums` (view.h —
 a cursor threaded through the vendored `mizu_view_nested_size`, one per STRSXP leaf, a count mismatch returning 0 so the plain size pass is the fallback),

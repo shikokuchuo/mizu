@@ -273,6 +273,10 @@ uint32_t ix_q_caps(mizu_ixq q) {
     return MIZU_CAP_ATTRS | MIZU_CAP_LABELED;
   case MIZU_IXQ_ORDERED:
     return MIZU_CAP_ATTRS | MIZU_CAP_ORDERED;
+  case MIZU_IXQ_STR_NAMES:
+  case MIZU_IXQ_STR_DIM:
+  case MIZU_IXQ_STR_DIMNAMES:
+    return MIZU_CAP_ATTRS | MIZU_CAP_LABELED_STR;
   case MIZU_IXQ_NONE:
   case MIZU_IXQ_ENCODABLE:
   default:
@@ -286,14 +290,22 @@ static int ix_dim_ok(SEXP dim, R_xlen_t n) {
   if (TYPEOF(dim) != INTSXP || XLENGTH(dim) < 1 || ALTREP(dim)) return 0;
   const R_xlen_t nd = XLENGTH(dim);
   const int *d = INTEGER(dim);
+  int zero = 0;
+  for (R_xlen_t i = 0; i < nd; i++) {
+    if (d[i] == NA_INTEGER || d[i] < 0) return 0;
+    zero |= d[i] == 0;
+  }
+  if (zero) return n == 0;
   R_xlen_t prod = 1;
   for (R_xlen_t i = 0; i < nd; i++) {
-    if (d[i] == NA_INTEGER || d[i] < 0 ||
-        (d[i] != 0 && prod > n / (R_xlen_t) d[i]))
-      return 0;
+    if (prod > n / (R_xlen_t) d[i]) return 0;
     prod *= d[i];
   }
   return prod == n;
+}
+
+static int ix_str_dim_ok(SEXP dim, R_xlen_t n) {
+  return TYPEOF(dim) == INTSXP && XLENGTH(dim) <= 32 && ix_dim_ok(dim, n);
 }
 
 /* A labels strv (the {names} shape, the dimnames entries and the axis
@@ -443,8 +455,7 @@ static int ix_qualify_dim(SEXP x) {
 
 /* A named vector (MIZU_CAP_LABELED): attributes exactly names (the
    integer64 class riding the 0x0e tag alongside), names a labels strv of
-   length(x). The value is any atomic vector but character — a named
-   character vector keeps declining (list homes carry no labels). */
+   length(x). The value is any atomic vector but character. */
 static int ix_qualify_names(SEXP x) {
   switch (TYPEOF(x)) {
   case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP: case RAWSXP:
@@ -491,6 +502,29 @@ static int ix_qualify_dimnames(SEXP x) {
   const int ok = dn != R_NilValue && ix_dim_ok(dim, XLENGTH(x)) &&
     ix_dimnames_ok(dn, dim);
   UNPROTECT(3);
+  return ok;
+}
+
+static int ix_qualify_str_names(SEXP x) {
+  if (TYPEOF(x) != STRSXP || ix_attr_count(x) != 1) return 0;
+  SEXP names = PROTECT(Rf_getAttrib(x, R_NamesSymbol));
+  const int ok = ix_names_ok(names, XLENGTH(x));
+  UNPROTECT(1);
+  return ok;
+}
+
+static int ix_qualify_str_dim(SEXP x) {
+  return TYPEOF(x) == STRSXP && ix_attr_count(x) == 1 &&
+    ix_str_dim_ok(Rf_getAttrib(x, R_DimSymbol), XLENGTH(x));
+}
+
+static int ix_qualify_str_dimnames(SEXP x) {
+  if (TYPEOF(x) != STRSXP || ix_attr_count(x) != 2) return 0;
+  SEXP dim = PROTECT(Rf_getAttrib(x, R_DimSymbol));
+  SEXP dn = PROTECT(Rf_getAttrib(x, R_DimNamesSymbol));
+  const int ok = dn != R_NilValue && ix_str_dim_ok(dim, XLENGTH(x)) &&
+    ix_dimnames_ok(dn, dim);
+  UNPROTECT(2);
   return ok;
 }
 
@@ -670,9 +704,9 @@ static int ix_qualify_frame_ext(SEXP x) {
    foreign gate consumes — whitelisted required; MIZU_IXQ_ENCODABLE is
    the layout blob's R-peer answer): a (class, attribute set) pair
    is a shape the foreign reader homes, or the attribute set is at least
-   encodable. The six baseline verdicts keep their order (the frame
-   column gates and the zero-copy filters enumerate them); the three
-   labeled shapes try after their plain counterparts. */
+   encodable. The baseline verdicts keep their order (the frame column
+   gates and the zero-copy filters enumerate them); labeled shapes try
+   after their plain counterparts. */
 static mizu_ixq ix_qualify_full(SEXP x) {
   if (Rf_isS4(x) || !ANY_ATTRIB(x)) return MIZU_IXQ_NONE;
   const mizu_ixq fq = ix_qualify_factor(x);
@@ -684,6 +718,9 @@ static mizu_ixq ix_qualify_full(SEXP x) {
   if (ix_qualify_difftime(x)) return MIZU_IXQ_DIFFTIME;
   if (ix_qualify_names(x)) return MIZU_IXQ_NAMES;
   if (ix_qualify_dimnames(x)) return MIZU_IXQ_DIMNAMES;
+  if (ix_qualify_str_names(x)) return MIZU_IXQ_STR_NAMES;
+  if (ix_qualify_str_dim(x)) return MIZU_IXQ_STR_DIM;
+  if (ix_qualify_str_dimnames(x)) return MIZU_IXQ_STR_DIMNAMES;
   if (ix_qualify_frame_ext(x)) return MIZU_IXQ_FRAME_EXT;
   return ix_encodable(x, 0) ? MIZU_IXQ_ENCODABLE : MIZU_IXQ_NONE;
 }
@@ -1286,7 +1323,8 @@ static void ixw_attr_dict(mizu_ixw *w, SEXP x, mizu_ixq q, int blob) {
 
   /* getAttrib synthesizes a 1-D array's names from its dimnames[[1]] —
    the DIMNAMES dict carries the labels once, inside dimnames */
-  const int emit_names = names_attr != R_NilValue && q != MIZU_IXQ_DIMNAMES;
+  const int emit_names = names_attr != R_NilValue &&
+    q != MIZU_IXQ_DIMNAMES && q != MIZU_IXQ_STR_DIMNAMES;
   uint64_t count = (uint64_t) nex;
   if (emit_names) count++;
   if (levels != R_NilValue) count++;
@@ -1304,7 +1342,7 @@ static void ixw_attr_dict(mizu_ixw *w, SEXP x, mizu_ixq q, int blob) {
     /* a label position on the {names} shape (a length-1 NA would cross
        as an NA scalar and decline one hop late); the frame's names keep
        the scalar rule (the wire's established form) */
-    if (q == MIZU_IXQ_NAMES) {
+    if (q == MIZU_IXQ_NAMES || q == MIZU_IXQ_STR_NAMES) {
       ixw_strv_vec(w, names_attr);
     } else {
       ixw_node(w, names_attr);
@@ -1546,11 +1584,13 @@ static void ixw_attr(mizu_ixw *w, SEXP x, mizu_ixq q) {
      decline, never strip (metadata is data). The zero-copy filters gate
      the same verdicts for the layout tiers; the blob path routes around
      this function, its admission the filter's upstream. */
-  const uint32_t need =
-    ix_q_caps(q) & (MIZU_CAP_LABELED | MIZU_CAP_ORDERED) & ~w->caps;
+  const uint32_t need = ix_q_caps(q) &
+    (MIZU_CAP_LABELED | MIZU_CAP_LABELED_STR | MIZU_CAP_ORDERED) & ~w->caps;
   if (need) {
     ixw_decline(w, need & MIZU_CAP_ORDERED ?
                 "the peer predates the ordered factor capability" :
+                need & MIZU_CAP_LABELED_STR ?
+                "the peer predates the labeled string attribute capability" :
                 "the peer predates the labeled attribute capability", NULL);
     w->refs = saved_refs;
     return;
@@ -1578,6 +1618,12 @@ static void ixw_attr(mizu_ixw *w, SEXP x, mizu_ixq q) {
     if (!w->failed) ixw_attr_dict(w, x, q, 0);
     break;
   }
+  case MIZU_IXQ_STR_NAMES:
+  case MIZU_IXQ_STR_DIM:
+  case MIZU_IXQ_STR_DIMNAMES:
+    ixw_strv_vec(w, x);
+    ixw_attr_dict(w, x, q, 0);
+    break;
   case MIZU_IXQ_NAMES:
   case MIZU_IXQ_DIM:
   case MIZU_IXQ_DIMNAMES: {
@@ -2634,17 +2680,19 @@ static SEXP ixr_attrs_validated(SEXP value, SEXP attrs) {
     ixr_attrs_apply(value, attrs);
     return value;
   }
-  /* dim array: attrs exactly dim, product == length, value atomic but
-     character (an integer64 array's class rides the 0x0e value tag, so
-     its dict is {dim} alone here too) */
+  /* dim array: attrs exactly dim, product == length (an integer64 array's
+     class rides the 0x0e value tag, so its dict is {dim} alone here too) */
   if (dim != R_NilValue && na == 1) {
     switch (TYPEOF(value)) {
     case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP: case RAWSXP:
+    case STRSXP:
       break;
     default:
       ixr_stop_no_home(attrs);
     }
-    if (!ix_dim_ok(dim, XLENGTH(value))) ixr_stop_no_home(attrs);
+    const int dim_ok = TYPEOF(value) == STRSXP ?
+      ix_str_dim_ok(dim, XLENGTH(value)) : ix_dim_ok(dim, XLENGTH(value));
+    if (!dim_ok) ixr_stop_no_home(attrs);
     ixr_attrs_apply(value, attrs);
     return value;
   }
@@ -2657,22 +2705,25 @@ static SEXP ixr_attrs_validated(SEXP value, SEXP attrs) {
     switch (TYPEOF(value)) {
     case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP: case RAWSXP:
       break;
+    case STRSXP:
+      if (na == 2) break;
+      ixr_stop_no_home(attrs);
     default:
       ixr_stop_no_home(attrs);
     }
-    if (!ix_dim_ok(dim, XLENGTH(value)) || !ix_dimnames_ok(dn, dim))
-      ixr_stop_no_home(attrs);
+    const int dim_ok = TYPEOF(value) == STRSXP ?
+      ix_str_dim_ok(dim, XLENGTH(value)) : ix_dim_ok(dim, XLENGTH(value));
+    if (!dim_ok || !ix_dimnames_ok(dn, dim)) ixr_stop_no_home(attrs);
     ixr_attrs_apply(value, attrs);
     return value;
   }
-  /* a named vector (MIZU_CAP_LABELED): attrs exactly names — on an
-     atomic non-character, or on a list (the dimnames carrier's
-     names-attributed form, the one place that shape is not a 0x0d
-     dict) */
+  /* a named vector: attrs exactly names — on an atomic or string vector,
+     or on a list (the dimnames carrier's names-attributed form, the one
+     place that shape is not a 0x0d dict) */
   if (na == 1 && ix_dict_get(attrs, MIZU_IX_ATTR_NAMES) != R_NilValue) {
     switch (TYPEOF(value)) {
     case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP: case RAWSXP:
-    case VECSXP:
+    case STRSXP: case VECSXP:
       break;
     default:
       ixr_stop_no_home(attrs);

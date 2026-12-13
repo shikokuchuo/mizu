@@ -62,7 +62,16 @@ jobs:
 
       - name: Install pymizu (cross-language tests)
         if: runner.os != 'Windows' && env.CROSSLANG_PAT != ''
-        run: pip install git+https://x-access-token:${CROSSLANG_PAT}@github.com/shikokuchuo/pymizu.git numpy
+        run: |
+          ref="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-main}}"
+          status=0
+          git ls-remote --exit-code --heads "https://x-access-token:${CROSSLANG_PAT}@github.com/shikokuchuo/pymizu.git" "refs/heads/${ref}" >/dev/null 2>&1 || status=$?
+          if [ "${status}" -eq 2 ]; then
+            ref=main
+          elif [ "${status}" -ne 0 ]; then
+            exit "${status}"
+          fi
+          pip install "git+https://x-access-token:${CROSSLANG_PAT}@github.com/shikokuchuo/pymizu.git@${ref}" numpy
 
       - uses: r-lib/actions/check-r-package@v2
         with:

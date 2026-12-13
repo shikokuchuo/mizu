@@ -4,11 +4,11 @@ test_that("the attribute verdict table covers every attr corpus case", {
   corpus <- ix_corpus()
   attr_cases <- cases[startsWith(cases$id, "attr-"), ]
 
-  expect_identical(nrow(shapes), 47L)
+  expect_identical(nrow(shapes), 67L)
   expect_identical(anyDuplicated(shapes$id), 0L)
   expect_identical(attr_cases$id, shapes$id)
   expect_setequal(names(corpus)[startsWith(names(corpus), "attr-")], shapes$id)
-  expect_identical(sum(startsWith(names(corpus), "attr-")), 47L)
+  expect_identical(sum(startsWith(names(corpus), "attr-")), 67L)
 
   asymmetric <- shapes[shapes$mizu != shapes$pymizu, ]
   row.names(asymmetric) <- NULL
