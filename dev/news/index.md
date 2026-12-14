@@ -29,6 +29,8 @@
 
 - Arrow table sends and re-sends are faster. Tables with missing values
   or factor columns, nested tables, and by-value sends all benefit.
+- Arrow conversion of numeric, temporal, logical and factor columns is
+  faster on macOS.
 - [`mizu_map()`](https://shikokuchuo.net/mizu/dev/reference/mizu_map.md)
   is faster on small and medium inputs, with faster collection and lower
   shared-memory use for non-prepared maps collected by value. Spec-map
