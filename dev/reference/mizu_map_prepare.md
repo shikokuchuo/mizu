@@ -2,14 +2,16 @@
 
 `mizu_map_prepare()` stages a map (`.f`, the constant arguments in
 `...`, and `.x`), serialized once into a shared map region, without
-running it, and returns a prepared-map handle. Each `mizu_map_run()`
-then costs only task submission and collection, with no serialization
-and no region create. Because the region (and its name) stays alive
-across runs, workers that ran a previous run reuse their cached map
-context instead of re-attaching. Repeated stochastic simulation is the
-main use: `mizu_map_run(pm, .seed = i)` varies the RNG streams per run
-at no extra cost, because the seed state rides the runner payloads
-rather than the region.
+running it, and returns a prepared-map handle. Each `mizu_map_run()` on
+an ordinary prepared map then costs only task submission and collection,
+with no serialization and no region create. A prepared streaming spec
+map reuses its window slots, but refilling one copies its next slice and
+a different-shaped slice stages a fresh region. Because the region (and
+its name) stays alive across runs, workers that ran a previous run reuse
+their cached map context instead of re-attaching. Repeated stochastic
+simulation is the main use: `mizu_map_run(pm, .seed = i)` varies the RNG
+streams per run at no extra cost, because the seed state rides the
+runner payloads rather than the region.
 
 ## Usage
 
@@ -157,7 +159,10 @@ different shape or type, a list, a map staged inline) restages
 automatically on the next run. A streaming prepared map keeps `.x` in
 the submitting process, so a replacement `.x` of any shape re-slices on
 the next run. Only a length change under `.template` restages, because
-the output area is sized for the staged length.
+the output area is sized for the staged length. A prepared streaming
+spec map requires raw-section eligible `.x`; a replacement with the same
+wire type and length keeps its window slots, and any other replacement
+restages them.
 
 ## Examples
 

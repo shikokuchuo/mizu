@@ -344,13 +344,16 @@ each chunk pays an ordinary submit's serialization instead of the
 non-streaming map's serialization-free slicing. A streaming map with R
 workers shares one description of the map with every worker, and each worker
 reads that description at most once. A <code><a href="mizu_call.html">mizu_call()</a></code> spec as <code>.f</code> streams
-too, over workers of any language. Each chunk in the window then stages a
-small shared region of its own (the slice plus the task that runs on it, one
-runner task per chunk), removed as soon as the chunk completes. Shared-memory
-use stays bounded by the window plus a small per-worker cache (up to 8 recent
-slices per worker) rather than by the size of <code>.x</code>. Each chunk also writes
-its results separately, so they cannot combine into one view: <code>.collect = "view"</code> errors on a streaming spec map, as does preparing one with
-<code><a href="mizu_map_prepare.html">mizu_map_prepare()</a></code>.</p>
+too, over workers of any language. On a one-shot map, each chunk in the
+window stages a small shared region of its own (the slice plus the task that
+runs on it, one runner task per chunk), removed as soon as the chunk
+completes. A prepared streaming spec map instead keeps one region per window
+slot and refills it between chunks and runs. It requires a raw-section
+eligible <code>.x</code> (a non-ALTREP logical, integer, double, complex or raw vector,
+or class-only integer64); a list or other descriptor-carried input errors at
+preparation. Shared-memory use stays
+bounded by the window rather than by the size of <code>.x</code>. Each chunk also writes
+its results separately, so they cannot combine into one view: <code>.collect = "view"</code> errors on a streaming spec map.</p>
     </div>
     <div class="section level2">
     <h2 id="very-large-x">Very large x<a class="anchor" aria-label="anchor" href="#very-large-x"></a></h2>
