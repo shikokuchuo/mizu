@@ -1541,9 +1541,11 @@ map_stream_refill <- function(pool, st, deadline) {
             wrap <- st[["wraps"]][[s]]
             st[["gens"]][[s]] <- .Call(mizu_map_reset, wrap)
             .Call(
-              mizu_map_swap_x,
+              mizu_map_swap_x_range,
               wrap,
-              .Call(mizu_map_xslice, st[["x"]], lo, st[["hi"]][[next_k]])
+              st[["x"]],
+              lo,
+              st[["hi"]][[next_k]]
             )
           } else {
             sr <- map_stream_stage_spec(st, next_k)

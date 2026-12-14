@@ -305,6 +305,53 @@ test_that("mizu_map_xslice slices every supported shape, names dropped", {
   )
 })
 
+test_that("mizu_map_swap_x_range copies every raw-section shape", {
+  i64 <- numeric(4L)
+  i64[] <- seq_len(4L)
+  class(i64) <- "integer64"
+  xs <- list(
+    c(TRUE, FALSE, FALSE, TRUE),
+    c(1L, 2L, 3L, 4L),
+    c(1, 2, 3, 4),
+    c(1 + 2i, 3 - 1i, 0i, -2 + 1i),
+    as.raw(1:4),
+    i64
+  )
+  check_swap <- function(x) {
+    seed <- .Call(mizu_map_xslice, x, 1, 2)
+    sr <- .Call(mizu_map_stage, list(identity, list()), seed, NULL, 2, NULL, 2)
+    wrap <- sr[[2L]]
+    on.exit(.Call(mizu_map_close, wrap), add = TRUE)
+    .Call(mizu_map_swap_x_range, wrap, x, 3, 4)
+    expect_identical(
+      .Call(mizu_map_slice, wrap, 1, 2),
+      .Call(mizu_map_xslice, x, 3, 4)
+    )
+  }
+  for (x in xs) {
+    check_swap(x)
+  }
+
+  x <- c(1, 2, 3, 4)
+  sr <- .Call(mizu_map_stage, list(identity, list()), x[1:2], NULL, 2, NULL, 2)
+  wrap <- sr[[2L]]
+  on.exit(.Call(mizu_map_close, wrap), add = TRUE)
+  expect_error(.Call(mizu_map_swap_x_range, wrap, x, 0, 2), "slice range")
+  expect_error(.Call(mizu_map_swap_x_range, wrap, x, 2, 5), "slice range")
+  expect_error(
+    .Call(mizu_map_swap_x_range, wrap, x, 2, 2),
+    "must match the staged type and length"
+  )
+  expect_error(
+    .Call(mizu_map_swap_x_range, wrap, as.integer(x), 3, 4),
+    "must match the staged type and length"
+  )
+  expect_error(
+    .Call(mizu_map_swap_x_range, wrap, as.double(1:10^9), 3, 4),
+    "must match the staged type and length"
+  )
+})
+
 test_that("mizu_map_vsplice validates its arguments and writes in place", {
   out <- vector("list", 4L)
   expect_error(
@@ -1469,6 +1516,32 @@ test_that("prepared spec streams reuse slots and same-shape x swaps", {
   st3 <- m3[["st"]]
   expect_false(identical(st3[["names"]][[1L]], name1))
   expect_identical(collect_stream_steps(p, m3), as.list(abs(as.integer(x))))
+})
+
+test_that("prepared spec streams refill class-only integer64 slots", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  x <- numeric(12L)
+  x[] <- seq_len(12L)
+  class(x) <- "integer64"
+  template <- numeric(1L)
+  class(template) <- "integer64"
+  pm <- mizu_map_prepare(
+    p[["ctrl"]],
+    x,
+    mizu_call("base::identity"),
+    .template = template,
+    .stream = TRUE,
+    .n_chunks = 4L
+  )
+  nms <- pm[["st"]][["names"]]
+  expect_identical(collect_stream_steps(p, mizu_map_run(pm)), x)
+  expect_identical(pm[["st"]][["names"]], nms)
+
+  x2 <- x
+  x2[] <- rev(seq_len(12L))
+  expect_identical(collect_stream_steps(p, mizu_map_run(pm, .x = x2)), x2)
+  expect_identical(pm[["st"]][["names"]], nms)
 })
 
 test_that("a shorter prepared tail restages fresh and resets before submit", {
