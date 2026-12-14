@@ -298,6 +298,16 @@ SEXP mizu_map_stage(SEXP desc, SEXP x, SEXP desc_len_sexp, SEXP n_sexp,
                         template_sexp, Rf_asReal(morsel_sexp), 0, 0);
 }
 
+static R_xlen_t map_stream_range(SEXP x, SEXP lo_sexp, SEXP hi_sexp,
+                                 uint64_t *n) {
+  double lo = Rf_asReal(lo_sexp), hi = Rf_asReal(hi_sexp);
+  if (!(lo >= 1) || !(hi >= lo) || lo != floor(lo) || hi != floor(hi) ||
+      hi > (double) XLENGTH(x))
+    Rf_error("mizu: invalid stream slice range");
+  *n = (uint64_t) (hi - lo + 1);
+  return (R_xlen_t) lo - 1;
+}
+
 /* A spec stream's raw-x chunk: stage [lo, hi] straight from the original
    vector, without the owning slice the general xslice helper would allocate.
    ALTREP inputs stay on the descriptor path selected by mizu_map_eligible. */
@@ -309,13 +319,10 @@ SEXP mizu_map_stage_range(SEXP desc, SEXP x, SEXP lo_sexp, SEXP hi_sexp,
   default:
     Rf_error("mizu: x is not eligible for the map raw section");
   }
-  double lo = Rf_asReal(lo_sexp), hi = Rf_asReal(hi_sexp);
-  if (!(lo >= 1) || !(hi >= lo) || lo != floor(lo) || hi != floor(hi) ||
-      hi > (double) XLENGTH(x))
-    Rf_error("mizu: invalid stream slice range");
-  double n = hi - lo + 1;
-  return map_stage_impl(desc, x, R_NilValue, n, template_sexp, n,
-                        (R_xlen_t) lo - 1, 1);
+  uint64_t n;
+  R_xlen_t x0 = map_stream_range(x, lo_sexp, hi_sexp, &n);
+  return map_stage_impl(desc, x, R_NilValue, (double) n, template_sexp,
+                        (double) n, x0, 1);
 }
 
 // Worker-side context -----------------------------------------------------------
@@ -410,7 +417,6 @@ SEXP mizu_map_slice(SEXP xp, SEXP lo_sexp, SEXP hi_sexp) {
    re-applies the class through the wire allocator (the MIZU_TYPE_INT64
    discipline). STRSXP / VECSXP / EXPRSXP slice per element (shallow). */
 SEXP mizu_map_xslice(SEXP x, SEXP lo_sexp, SEXP hi_sexp) {
-  double lo = Rf_asReal(lo_sexp), hi = Rf_asReal(hi_sexp);
   const SEXPTYPE xt = TYPEOF(x);
   /* the type gate ahead of the range gate: a wrong type reports itself,
      not XLENGTH's generic error */
@@ -421,11 +427,9 @@ SEXP mizu_map_xslice(SEXP x, SEXP lo_sexp, SEXP hi_sexp) {
   default:
     Rf_error("mizu: unsupported stream slice type");
   }
-  if (!(lo >= 1) || !(hi >= lo) || lo != floor(lo) || hi != floor(hi) ||
-      hi > (double) XLENGTH(x))
-    Rf_error("mizu: invalid stream slice range");
-  const R_xlen_t l0 = (R_xlen_t) lo - 1;
-  const R_xlen_t len = (R_xlen_t) (hi - lo + 1);
+  uint64_t nr;
+  const R_xlen_t l0 = map_stream_range(x, lo_sexp, hi_sexp, &nr);
+  const R_xlen_t len = (R_xlen_t) nr;
   switch (xt) {
   case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP: case RAWSXP: {
     /* the slice is a fresh owning vector either way, so the ALTREP-
@@ -1410,20 +1414,36 @@ SEXP mizu_map_info(SEXP xp) {
    mapping is writable). Safe because a RAWVEC x is read from the live
    mapping per element and never cached worker-side. Errors on any
    mismatch — the R side restages instead of swapping. */
-SEXP mizu_map_swap_x(SEXP xp, SEXP x) {
-  mizu_map_h *mh = map_h_get(xp);
+static void map_swap_x_impl(mizu_map_h *mh, SEXP x, R_xlen_t x0, uint64_t n) {
   if (mh->h.x_kind != MIZU_MORSEL_X_RAW)
     Rf_error("mizu: map region has no x section");
   /* the staged code is a wire type: class-only integer64 compares as
      MIZU_TYPE_INT64, not REALSXP */
   uint32_t wtype =
     (uint32_t) (mizu_view_is_int64(x) ? MIZU_TYPE_INT64 : (int) TYPEOF(x));
-  if (wtype != mh->h.x_type ||
-      (uint64_t) XLENGTH(x) != mh->h.n ||
-      ALTREP(x) || Rf_isS4(x) || mizu_vec_ptr(x) == NULL)
+  size_t elt = mizu_view_sizeof_elt((int) wtype);
+  if (wtype != mh->h.x_type || elt == 0 || ALTREP(x) || Rf_isS4(x))
     Rf_error("mizu: replacement x must match the staged type and length");
-  memcpy((unsigned char *) mh->shm->addr + mh->h.x_off, mizu_vec_ptr(x),
+  uint64_t xn = (uint64_t) XLENGTH(x);
+  void *x_ptr;
+  if (n != mh->h.n || x0 < 0 || (uint64_t) x0 > xn ||
+      n > xn - (uint64_t) x0 || (x_ptr = mizu_vec_ptr(x)) == NULL)
+    Rf_error("mizu: replacement x must match the staged type and length");
+  memcpy((unsigned char *) mh->shm->addr + mh->h.x_off,
+         (unsigned char *) x_ptr + (size_t) x0 * elt,
          (size_t) mh->h.x_len);
+}
+
+SEXP mizu_map_swap_x(SEXP xp, SEXP x) {
+  map_swap_x_impl(map_h_get(xp), x, 0, (uint64_t) XLENGTH(x));
+  return R_NilValue;
+}
+
+SEXP mizu_map_swap_x_range(SEXP xp, SEXP x, SEXP lo_sexp, SEXP hi_sexp) {
+  mizu_map_h *mh = map_h_get(xp);
+  uint64_t n;
+  R_xlen_t x0 = map_stream_range(x, lo_sexp, hi_sexp, &n);
+  map_swap_x_impl(mh, x, x0, n);
   return R_NilValue;
 }
 

@@ -212,14 +212,17 @@ mono_time <- function() .Call(mizu_now_call)
 #' non-streaming map's serialization-free slicing. A streaming map with R
 #' workers shares one description of the map with every worker, and each worker
 #' reads that description at most once. A [mizu_call()] spec as `.f` streams
-#' too, over workers of any language. Each chunk in the window then stages a
-#' small shared region of its own (the slice plus the task that runs on it, one
-#' runner task per chunk), removed as soon as the chunk completes. Shared-memory
-#' use stays bounded by the window plus a small per-worker cache (up to 8 recent
-#' slices per worker) rather than by the size of `.x`. Each chunk also writes
+#' too, over workers of any language. On a one-shot map, each chunk in the
+#' window stages a small shared region of its own (the slice plus the task that
+#' runs on it, one runner task per chunk), removed as soon as the chunk
+#' completes. A prepared streaming spec map instead keeps one region per window
+#' slot and refills it between chunks and runs. It requires a raw-section
+#' eligible `.x` (a non-ALTREP logical, integer, double, complex or raw vector,
+#' or class-only integer64); a list or other descriptor-carried input errors at
+#' preparation. Shared-memory use stays
+#' bounded by the window rather than by the size of `.x`. Each chunk also writes
 #' its results separately, so they cannot combine into one view: `.collect =
-#' "view"` errors on a streaming spec map, as does preparing one with
-#' [mizu_map_prepare()].
+#' "view"` errors on a streaming spec map.
 #'
 #' @section Very large x:
 #' The serialized runner wrapper needs a little over 200 bytes of entry inline
@@ -478,10 +481,13 @@ map_collect_handle <- function(m, timeout) {
 #'
 #' `mizu_map_prepare()` stages a map (`.f`, the constant arguments in `...`, and
 #' `.x`), serialized once into a shared map region, without running it, and
-#' returns a prepared-map handle. Each `mizu_map_run()` then costs only task
-#' submission and collection, with no serialization and no region create.
-#' Because the region (and its name) stays alive across runs, workers that ran a
-#' previous run reuse their cached map context instead of re-attaching. Repeated
+#' returns a prepared-map handle. Each `mizu_map_run()` on an ordinary prepared
+#' map then costs only task submission and collection, with no serialization and
+#' no region create. A prepared streaming spec map reuses its window slots, but
+#' refilling one copies its next slice and a different-shaped slice stages a
+#' fresh region. Because the region (and its name) stays alive across runs,
+#' workers that ran a previous run reuse their cached map context instead of
+#' re-attaching. Repeated
 #' stochastic simulation is the main use: `mizu_map_run(pm, .seed = i)` varies
 #' the RNG streams per run at no extra cost, because the seed state rides the
 #' runner payloads rather than the region.
@@ -537,13 +543,8 @@ mizu_map_prepare <- function(
   dots <- list(...)
   .f <- map_check_f(.f, dots)
   map_template_check(.template)
-  if (.stream && inherits(.f, "mizu_call")) {
-    stop(
-      "mizu: a prepared map with a mizu_call() spec as '.f' cannot stream ",
-      "\u2014 a spec stream stages its chunk regions at run time, so there ",
-      "is nothing to prepare",
-      call. = FALSE
-    )
+  if (.stream && inherits(.f, "mizu_call") && length(.x) == 0L) {
+    map_stream_spec_x_check(.x)
   }
   pm <- new.env(parent = emptyenv())
   pm[["pool"]] <- .pool
@@ -555,9 +556,21 @@ mizu_map_prepare <- function(
   pm[["stream"]] <- .stream
   if (length(.x) > 0L) {
     pm[["st"]] <- if (.stream) {
-      map_stage_stream(.pool, .x, .f, dots, .template, .n_chunks, ident = ident)
+      map_stage_stream(
+        .pool,
+        .x,
+        .f,
+        dots,
+        .template,
+        .n_chunks,
+        ident = ident,
+        prepared = TRUE
+      )
     } else {
       map_stage(.pool, .x, .f, dots, .template, .n_chunks, ident = ident)
+    }
+    if (.stream && inherits(.f, "mizu_call")) {
+      pm[["W0"]] <- pm[["st"]][["W0"]]
     }
   }
   class(pm) <- "mizu_map_prepared"
@@ -575,7 +588,10 @@ mizu_map_prepare <- function(
 #' map staged inline) restages automatically on the next run. A streaming
 #' prepared map keeps `.x` in the submitting process, so a replacement `.x` of
 #' any shape re-slices on the next run. Only a length change under `.template`
-#' restages, because the output area is sized for the staged length.
+#' restages, because the output area is sized for the staged length. A prepared
+#' streaming spec map requires raw-section eligible `.x`; a replacement with the
+#' same wire type and length keeps its window slots, and any other replacement
+#' restages them.
 #'
 #' @rdname mizu_map_prepare
 #' @param pm a prepared-map handle from [mizu_map_prepare()].
@@ -592,6 +608,15 @@ mizu_map_run <- function(
   }
   map_collect_check(.collect, pm[["template"]])
   stream <- isTRUE(pm[["stream"]])
+  if (
+    stream && inherits(pm[["f"]], "mizu_call") && identical(.collect, "view")
+  ) {
+    stop(
+      "mizu: .collect = \"view\" cannot compose a streaming spec map \u2014 ",
+      "per-chunk output areas cannot compose into one view",
+      call. = FALSE
+    )
+  }
   if (!is.null(.x)) {
     if (stream) map_swap_x_stream(pm, .x) else map_swap_x(pm, .x)
   }
@@ -616,7 +641,9 @@ mizu_map_run <- function(
         pm[["dots"]],
         pm[["template"]],
         pm[["chunks"]],
-        .seed
+        .seed,
+        prepared = inherits(pm[["f"]], "mizu_call"),
+        window = pm[["W0"]]
       )
     } else {
       map_stage(
@@ -628,6 +655,9 @@ mizu_map_run <- function(
         pm[["chunks"]],
         .seed
       )
+    }
+    if (stream && inherits(pm[["f"]], "mizu_call") && is.null(pm[["W0"]])) {
+      pm[["W0"]] <- st[["W0"]]
     }
   } else {
     # a rearm failure (transient slot exhaustion) raises before the reset
@@ -727,6 +757,21 @@ map_swap_x_stream <- function(pm, x) {
     return(invisible(pm))
   }
   n <- length(x)
+  if (isTRUE(st[["spec"]])) {
+    swappable <- isTRUE(st[["prepared"]]) &&
+      map_wire_type(x) == map_wire_type(st[["x"]]) &&
+      n == st[["n"]] &&
+      .Call(mizu_map_eligible, x) >= 0 &&
+      map_x_attrs_ok(x)
+    if (!swappable) {
+      pm[["st"]] <- NULL
+      return(invisible(pm))
+    }
+    st[["x"]] <- x
+    st[["nms"]] <- names(x)
+    st[["primed"]][] <- FALSE
+    return(invisible(pm))
+  }
   if (st[["direct"]] && n != st[["n"]]) {
     pm[["st"]] <- NULL
     return(invisible(pm))
@@ -892,15 +937,34 @@ map_rearm <- function(pool, st, seed) {
   invisible(st)
 }
 
-# Re-arm a staged streaming map for another run: per-run seed state, a
-# fresh window against the live workers, and the O(1) reset that clears
-# the shared state (streaming reads none of it — the cancel word included
-# — but the reset keeps the region indistinguishable from a fresh one).
-# The chunk geometry is inherited from staging or the last swap.
+map_stream_spec_seed <- function(st, seed) {
+  sp <- map_seed_pair(seed)
+  if (!is.null(sp) && sp[[2L]] > 2^53 - (st[["n"]] - 1)) {
+    stop(
+      "mizu: .seed[2] + length(.x) must stay within 2^53, the exact ",
+      "seed offset range",
+      call. = FALSE
+    )
+  }
+  st[["seed_pair"]] <- sp
+  invisible(st)
+}
+
+# Re-arm a staged streaming map for another run: per-run seed state, a fresh
+# window against the live workers, and the native descriptor region's O(1)
+# reset. Prepared spec slots reset individually at their first refill. The
+# chunk geometry is inherited from staging or the last swap.
 map_rearm_stream <- function(pool, st, seed) {
-  st[["seed_state"]] <- map_seed_state(seed)
+  spec <- isTRUE(st[["spec"]])
+  if (spec) {
+    map_stream_spec_seed(st, seed)
+  } else {
+    st[["seed_state"]] <- map_seed_state(seed)
+  }
   caps <- map_caps(pool)
-  .Call(mizu_map_reset, st[["wrap"]])
+  if (!spec) {
+    .Call(mizu_map_reset, st[["wrap"]])
+  }
   map_stream_window(st, caps)
   st[["handles"]] <- vector("list", st[["C"]])
   st[["timed_out"]] <- FALSE
@@ -1216,7 +1280,7 @@ map_stage <- function(
 # the collect -> refill -> claim gap, bounded by C and free result slots and
 # floored at 1 (zero free slots already errored at stage).
 map_stream_window <- function(st, caps) {
-  st[["W"]] <- max(
+  W <- max(
     1L,
     as.integer(min(
       st[["C"]],
@@ -1224,6 +1288,10 @@ map_stream_window <- function(st, caps) {
       caps[["free_rs"]]
     ))
   )
+  if (!is.null(st[["W0"]])) {
+    W <- min(W, st[["W0"]])
+  }
+  st[["W"]] <- W
   invisible(st)
 }
 
@@ -1246,6 +1314,20 @@ map_stream_geometry <- function(st, caps) {
   map_stream_window(st, caps)
 }
 
+map_stream_spec_x_check <- function(
+  x,
+  xraw = .Call(mizu_map_eligible, x) >= 0
+) {
+  if (!xraw || !map_x_attrs_ok(x)) {
+    stop(
+      "mizu: a prepared streaming spec map needs a raw-section '.x' \u2014 ",
+      "a list or other descriptor-carried x cannot reuse a slot",
+      call. = FALSE
+    )
+  }
+  invisible(x)
+}
+
 # Stage a streaming map: x stays submitter-side and feeds fixed slices
 # through ordinary chunk tasks under a sliding submit/collect window, so
 # SHM residency is bounded by window x slice instead of sizeof(x). The
@@ -1254,11 +1336,10 @@ map_stream_geometry <- function(st, caps) {
 # mizu_map_stage with x = NULL: one code path and the worker's ctx cache.
 # Its morsel geometry is inert (no streaming path claims, cursors, or
 # reads the cancel word; fail-fast rides task-level cancellation over the
-# bounded window), so one morsel keeps the header minimal. A spec f
-# cannot ride same-language chunk tasks, so each in-flight chunk stages
-# its own small map region ('I' descriptor + one-morsel geometry) with
-# exactly one kind-2 runner (ordinal 0, generation 0), closed at the
-# chunk's own turn — parallelism and the residency bound are unchanged.
+# bounded window), so one morsel keeps the header minimal. A one-shot spec
+# chunk stages its own region and closes it at its turn; a prepared spec
+# stream instead keeps W raw-x slots, each reset to generation > 0 and
+# refilled by reset + swap (or a fresh restage when its shape differs).
 map_stage_stream <- function(
   pool,
   x,
@@ -1267,7 +1348,9 @@ map_stage_stream <- function(
   template = NULL,
   chunks = NULL,
   seed = NULL,
-  ident = NULL
+  ident = NULL,
+  prepared = FALSE,
+  window = NULL
 ) {
   spec <- inherits(f, "mizu_call")
   if (typeof(f) == "closure") {
@@ -1295,14 +1378,16 @@ map_stage_stream <- function(
   map_stream_geometry(st, caps)
 
   if (spec) {
-    # the cross-language stream: no single region — one per in-flight
-    # chunk, staged at refill time. The chunk's raw x section takes
-    # exactly map_stage's verdicts (a bare, non-ALTREP atomic x — an
-    # ALTREP or attributed x coerces to the element list, the same
-    # values the non-streaming spec map hands f), so the 'I' descriptor
-    # builds once with x nil; a list x's slice rides its own descriptor
+    # The chunk's raw x section takes exactly map_stage's verdicts (a bare,
+    # non-ALTREP atomic x — an ALTREP or attributed x coerces to the element
+    # list, the same values the non-streaming spec map hands f), so the 'I'
+    # descriptor builds once with x nil; a one-shot list x's slice rides its
+    # own descriptor, while a prepared stream admits only reusable raw x.
     xlen <- .Call(mizu_map_eligible, x)
     xraw <- xlen >= 0
+    if (prepared) {
+      map_stream_spec_x_check(x, xraw)
+    }
     if (!xraw) {
       x <- as.list(x)
       st[["x"]] <- x
@@ -1312,22 +1397,35 @@ map_stage_stream <- function(
     st[["xraw"]] <- xraw
     st[["f"]] <- f
     st[["lang"]] <- ident[[1L]]
+    st[["prepared"]] <- prepared
     st[["desc"]] <- if (xraw) {
       .Call(mizu_interop_map_desc_call, f, NULL, ident[[1L]])
     }
-    st[["seed_pair"]] <- map_seed_pair(seed)
-    # the refill composes each chunk's offset as sp[[2]] + lo - 1 in
-    # doubles — exact only to 2^53, where the native path's jump
-    # composition never rounds; decline rather than diverge
-    sp <- st[["seed_pair"]]
-    if (!is.null(sp) && sp[[2L]] > 2^53 - (n - 1)) {
-      stop(
-        "mizu: .seed[2] + length(.x) must stay within 2^53, the exact ",
-        "seed offset range",
-        call. = FALSE
-      )
+    map_stream_spec_seed(st, seed)
+    if (prepared) {
+      st[["W0"]] <- if (is.null(window)) {
+        st[["W"]]
+      } else {
+        min(as.integer(window), st[["C"]])
+      }
+      st[["W"]] <- min(st[["W"]], st[["W0"]])
+      W0 <- st[["W0"]]
+      st[["wraps"]] <- vector("list", W0)
+      st[["names"]] <- character(W0)
+      st[["gens"]] <- numeric(W0)
+      st[["slot_n"]] <- numeric(W0)
+      st[["slot_of"]] <- integer(st[["C"]])
+      st[["primed"]] <- rep(TRUE, W0)
+      for (k in seq_len(W0)) {
+        sr <- map_stream_stage_spec(st, k)
+        st[["wraps"]][[k]] <- sr[[2L]]
+        st[["names"]][[k]] <- sr[[1L]]
+        st[["gens"]][[k]] <- .Call(mizu_map_reset, sr[[2L]])
+        st[["slot_n"]][[k]] <- st[["hi"]][[k]] - st[["lo"]][[k]] + 1
+      }
+    } else {
+      st[["wraps"]] <- vector("list", st[["C"]])
     }
-    st[["wraps"]] <- vector("list", st[["C"]])
     st[["handles"]] <- vector("list", st[["C"]])
     st[["timed_out"]] <- FALSE
     return(st)
@@ -1381,13 +1479,50 @@ map_stream_payload <- function(st, k) {
 # map_submit_stream / map_collect_stream compose them against the map's
 # one deadline.
 
+map_stream_stage_spec <- function(st, k) {
+  lo <- st[["lo"]][[k]]
+  hi <- st[["hi"]][[k]]
+  n_k <- hi - lo + 1
+  desc <- if (st[["xraw"]]) {
+    st[["desc"]]
+  } else {
+    .Call(
+      mizu_interop_map_desc_call,
+      st[["f"]],
+      st[["x"]][lo:hi],
+      st[["lang"]]
+    )
+  }
+  if (st[["xraw"]]) {
+    .Call(
+      mizu_map_stage_range,
+      desc,
+      st[["x"]],
+      lo,
+      hi,
+      if (st[["direct"]]) st[["template"]]
+    )
+  } else {
+    .Call(
+      mizu_map_stage,
+      desc,
+      NULL,
+      NULL,
+      n_k,
+      if (st[["direct"]]) st[["template"]],
+      n_k
+    )
+  }
+}
+
 # Refill the window up to W (or C). FALSE marks the state timed out — the
 # deadline expired before or inside a ring-space wait. The pre-check ahead
 # of each payload build mirrors map_submit's: a nested submit never waits
-# on ring space, so an expired deadline must be caught here. The spec
-# variant stages the chunk's region and submits its one kind-2 runner
-# (ordinal 0, generation 0), the seed pair offset by the chunk base.
-map_stream_refill <- function(pool, st, deadline) {
+# on ring space, so an expired deadline must be caught here. The one-shot spec
+# variant stages a fresh generation-0 region; the prepared variant re-arms its
+# freed slot. Both submit one kind-2 runner, with the seed pair offset by the
+# chunk base.
+map_stream_refill <- function(pool, st, deadline, reuse = NULL) {
   C <- st[["C"]]
   W <- min(st[["W"]], C)
   next_k <- st[["next_k"]]
@@ -1400,46 +1535,47 @@ map_stream_refill <- function(pool, st, deadline) {
     }
     h <- if (spec) {
       lo <- st[["lo"]][[next_k]]
-      hi <- st[["hi"]][[next_k]]
-      n_k <- hi - lo + 1
-      desc <- if (st[["xraw"]]) {
-        st[["desc"]]
+      if (isTRUE(st[["prepared"]])) {
+        s <- if (next_k <= W) next_k else reuse
+        n_k <- st[["hi"]][[next_k]] - lo + 1
+        if (!st[["primed"]][[s]]) {
+          if (st[["slot_n"]][[s]] == n_k) {
+            wrap <- st[["wraps"]][[s]]
+            st[["gens"]][[s]] <- .Call(mizu_map_reset, wrap)
+            .Call(
+              mizu_map_swap_x_range,
+              wrap,
+              st[["x"]],
+              lo,
+              st[["hi"]][[next_k]]
+            )
+          } else {
+            sr <- map_stream_stage_spec(st, next_k)
+            gen <- .Call(mizu_map_reset, sr[[2L]])
+            .Call(mizu_map_close, st[["wraps"]][[s]])
+            st[["wraps"]][[s]] <- sr[[2L]]
+            st[["names"]][[s]] <- sr[[1L]]
+            st[["gens"]][[s]] <- gen
+            st[["slot_n"]][[s]] <- n_k
+          }
+        }
+        st[["primed"]][[s]] <- FALSE
+        st[["slot_of"]][[next_k]] <- s
+        name <- st[["names"]][[s]]
+        gen <- st[["gens"]][[s]]
       } else {
-        .Call(
-          mizu_interop_map_desc_call,
-          st[["f"]],
-          st[["x"]][lo:hi],
-          st[["lang"]]
-        )
+        sr <- map_stream_stage_spec(st, next_k)
+        st[["wraps"]][[next_k]] <- sr[[2L]]
+        name <- sr[[1L]]
+        gen <- 0
       }
-      sr <- if (st[["xraw"]]) {
-        .Call(
-          mizu_map_stage_range,
-          desc,
-          st[["x"]],
-          lo,
-          hi,
-          if (st[["direct"]]) st[["template"]]
-        )
-      } else {
-        .Call(
-          mizu_map_stage,
-          desc,
-          NULL,
-          NULL,
-          n_k,
-          if (st[["direct"]]) st[["template"]],
-          n_k
-        )
-      }
-      st[["wraps"]][[next_k]] <- sr[[2L]]
       sp <- st[["seed_pair"]]
       .Call(
         mizu_pool_submit_map_runner,
         pool,
-        sr[[1L]],
+        name,
         0,
-        0,
+        gen,
         if (is.null(sp)) NULL else c(sp[[1L]], sp[[2L]] + lo - 1),
         deadline
       )
@@ -1606,8 +1742,12 @@ map_stream_turn <- function(pool, st, deadline) {
   if (spec) {
     lo <- st[["lo"]][[k]]
     hi <- st[["hi"]][[k]]
-    wrap <- st[["wraps"]][[k]]
-    st[["wraps"]][k] <- list(NULL)
+    prepared <- isTRUE(st[["prepared"]])
+    s <- if (prepared) st[["slot_of"]][[k]] else k
+    wrap <- st[["wraps"]][[s]]
+    if (!prepared) {
+      st[["wraps"]][k] <- list(NULL)
+    }
     if (st[["direct"]]) {
       # rows [lo, hi] gather straight into the flat n x m accumulator
       .Call(mizu_map_gather_into, wrap, st[["out"]], (lo - 1) * st[["m"]])
@@ -1625,7 +1765,9 @@ map_stream_turn <- function(pool, st, deadline) {
         1
       )
     }
-    .Call(mizu_map_close, wrap)
+    if (!prepared) {
+      .Call(mizu_map_close, wrap)
+    }
   } else if (!st[["direct"]]) {
     # the splice is one C pass (the region path's assembly discipline): an
     # R-level `[<-` would dispatch per element, per chunk
@@ -1637,7 +1779,12 @@ map_stream_turn <- function(pool, st, deadline) {
       if (st[["char_flat"]]) length(st[["template"]]) else 1
     )
   }
-  map_stream_refill(pool, st, deadline)
+  map_stream_refill(
+    pool,
+    st,
+    deadline,
+    if (spec && isTRUE(st[["prepared"]])) s
+  )
   invisible()
 }
 
@@ -2192,8 +2339,8 @@ map_stream_chunk <- function(n, r, x, s = NULL) {
 # (correctly lost), one completed just before a cancel-triggered NULL is
 # (never falsely lost) — and the history rides the runner's single
 # ordinary result publish: list(batch starts, batch sizes, per-batch
-# value lists | NULL on the template path). A single-morsel miss is private
-# to this runner and closes on exit; other contexts stay cache-owned.
+# value lists | NULL on the template path). A generation-0 single-morsel miss
+# is private to this runner and closes on exit; other contexts stay cache-owned.
 # Template histories merge
 # contiguous batches (no values to keep aligned), so they usually
 # collapse to one range and stay inside any slot's inline budget.
@@ -2323,10 +2470,9 @@ map_runner <- function(n, a, s = NULL, ctx = NULL) {
 # region until some later GC. A miss attaches the region — writable always: every runner
 # CASes the shared morsel state, not just the template path's output area
 # — no-populate, validates the header, and unserializes the descriptor.
-# Runner misses on one-morsel regions instead return private contexts:
-# spec-stream chunk names never repeat, so caching them only retains dead
-# mappings. The runner closes these on exit. Native stream chunks keep the
-# cache, which serves the same region's next chunk.
+# Runner misses on one-morsel regions return private contexts when the caller
+# selects the generation-0 one-shot policy. The runner closes these on exit.
+# Native stream chunks and generation-positive spec slots keep the cache.
 map_ctx <- function(pool, name, private_single = FALSE) {
   cache <- .Call(mizu_pool_map_cache, pool)
   ctx <- get0(name, envir = cache, inherits = FALSE)
@@ -2337,7 +2483,7 @@ map_ctx <- function(pool, name, private_single = FALSE) {
       ok <- FALSE
       on.exit(if (!ok) .Call(mizu_map_close, xp), add = TRUE)
     }
-    if (!private && length(ls(cache)) >= map_ctx_cache_max) {
+    if (!private && length(cache) >= map_ctx_cache_max) {
       rm(list = ls(cache), envir = cache)
     }
     d <- .Call(mizu_map_desc, xp)
@@ -2388,6 +2534,6 @@ map_ctx <- function(pool, name, private_single = FALSE) {
 # native loop, deriving this language's own seed state from the neutral pair.
 map_runner_ix <- function(n, ordinal, generation, sd) {
   s <- if (!is.null(sd)) map_seed_state(sd)
-  ctx <- map_ctx(mizu_current_pool(), n, private_single = TRUE)
+  ctx <- map_ctx(mizu_current_pool(), n, private_single = generation == 0)
   map_runner(n, runner_pack(ordinal, generation, ctx[["tmpl"]]), s, ctx)
 }

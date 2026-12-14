@@ -403,6 +403,7 @@ static const R_CallMethodDef CallEntries[] = {
   MIZU_CALL_ENTRY("mizu_map_cancel_get", mizu_map_cancel_get, 1),
   MIZU_CALL_ENTRY("mizu_map_reset", mizu_map_reset, 1),
   MIZU_CALL_ENTRY("mizu_map_swap_x", mizu_map_swap_x, 2),
+  MIZU_CALL_ENTRY("mizu_map_swap_x_range", mizu_map_swap_x_range, 4),
   MIZU_CALL_ENTRY("mizu_map_info", mizu_map_info, 1),
   MIZU_CALL_ENTRY("mizu_map_claim_state", mizu_map_claim_state, 2),
   MIZU_CALL_ENTRY("mizu_map_timeout_call", mizu_map_timeout_call, 0),

@@ -1101,6 +1101,7 @@ void mizu_map_sweep(void *);
 SEXP mizu_map_cancel_get(SEXP);
 SEXP mizu_map_reset(SEXP);
 SEXP mizu_map_swap_x(SEXP, SEXP);
+SEXP mizu_map_swap_x_range(SEXP, SEXP, SEXP, SEXP);
 SEXP mizu_map_info(SEXP);
 SEXP mizu_map_claim_state(SEXP, SEXP);
 int mizu_map_runners_done(SEXP wrap, mizu_pool *p, const uint64_t *words,

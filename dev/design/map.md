@@ -61,3 +61,15 @@ The exec hook dispatches kind 2 (`pool_task_runner` → `map_runner_ix`, so the 
 source kind a closure whose `...` carries the positional args so `..N` resolves, the element its formal `x`), and the runner result publishes under the foreign result policy (`pool_result_gate`).
 A foreign collect normalizes the worker language's runner shape: pymizu's (element-range, values) pairs via the C `mizu_map_splice_ix` / `map_hist_ix` (`st[["pymap"]]`),
 a remote error's element index read off `mizu_error_remote`'s `index` field (`map_err_index`); the err writer's local mode stamps a runner's `mizu_map_index` as the err index.
+
+## Prepared streaming spec maps and worker contexts
+
+Generation selects the kind-2 worker-context policy: a one-shot chunk submits generation 0, so its one-morsel miss is private and closes at runner exit; a prepared slot is reset before every submission, including its initial prime, and its generation > 0 miss uses the existing 8-entry name-keyed cache.
+Cache overflow still clears the whole cache, and the worker idle sweep still closes every tracked cached mapping, so a parked worker retains no map regions or view-x loans; a later run re-attaches.
+Native runner policy and pymizu's immutable source-artifact cache are independent of this selection.
+
+A prepared streaming spec map requires a raw-section x and stages W slot regions with the first window at prepare time, W fixed from the prepare-time caps. An empty prepared handle stages nothing and latches W at its first non-empty staging instead.
+Each refill resets the freed slot, swaps a same-shape raw slice into its live x section and submits the slot generation; a shorter chunk restages that slot under a fresh monotonic name and resets it before submission.
+The per-run window only narrows from W against current caps.
+Clean runs retain the slots; cancellation, unclean runs and replacement with a different wire type or length drop them.
+One-shot chunks keep their per-turn close, and list x remains one-shot only because its descriptor-carried slice cannot be replaced independently of the cached context.

@@ -771,6 +771,77 @@ group_map <- function(n = 10000L, k = 50L) {
   )
 }
 
+group_map_spec_stream <- function(k = 16L) {
+  bench_group(
+    "mapspecstream",
+    list(
+      bench_row(
+        "map.spec_stream_prepared",
+        "map spec stream 256",
+        "mizu_map prepared / one-shot",
+        "us/map",
+        k,
+        function(state) {
+          p <- state[["p"]]
+          x <- state[["x"]]
+          fn <- mizu_call("base::abs")
+          pm <- tryCatch(
+            mizu_map_prepare(
+              p,
+              x,
+              fn,
+              .stream = TRUE,
+              .n_chunks = 256L
+            ),
+            error = function(e) {
+              if (!grepl("cannot stream", conditionMessage(e), fixed = TRUE)) {
+                stop(e)
+              }
+              NULL
+            }
+          )
+          if (is.null(pm)) {
+            invisible(mizu_collect(mizu_map(
+              p,
+              x,
+              fn,
+              .stream = TRUE,
+              .n_chunks = 256L
+            )))
+            run <- function() {
+              for (j in seq_len(k)) {
+                invisible(mizu_collect(mizu_map(
+                  p,
+                  x,
+                  fn,
+                  .stream = TRUE,
+                  .n_chunks = 256L
+                )))
+              }
+            }
+          } else {
+            invisible(mizu_collect(mizu_map_run(pm)))
+            run <- function() {
+              for (j in seq_len(k)) {
+                invisible(mizu_collect(mizu_map_run(pm)))
+              }
+            }
+          }
+          list(run = run, teardown = function() NULL)
+        },
+        "four workers, repeated raw-x spec streams; prepared when supported, one-shot on older bases",
+        c("map", "spec", "stream")
+      )
+    ),
+    open = function() {
+      x <- numeric(2048L)
+      x[] <- seq_len(2048L)
+      list(p = mizu_pool(4L, max_submitters = 2L), x = x)
+    },
+    close = function(state) invisible(mizu_pool_stop(state[["p"]]))
+  )
+}
+
 bench_map_trivial <- function(
   extra_template = NULL,
   extra_after = NULL,
@@ -824,7 +895,8 @@ bench_registry <- function() {
     group_streaming(),
     group_foreign_string(),
     group_foreign_string_labeled(),
-    group_map()
+    group_map(),
+    group_map_spec_stream()
   )
 }
 

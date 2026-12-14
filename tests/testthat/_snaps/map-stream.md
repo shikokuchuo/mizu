@@ -18,8 +18,8 @@
 ---
 
     Code
-      mizu_map_prepare(p[["ctrl"]], 1:4, mizu_call("base::abs"), .stream = TRUE)
+      mizu_map_prepare(p[["ctrl"]], list(1, 2), mizu_call("base::abs"), .stream = TRUE)
     Condition
       Error:
-      ! mizu: a prepared map with a mizu_call() spec as '.f' cannot stream — a spec stream stages its chunk regions at run time, so there is nothing to prepare
+      ! mizu: a prepared streaming spec map needs a raw-section '.x' — a list or other descriptor-carried x cannot reuse a slot
 

@@ -1433,7 +1433,7 @@ test_that("a nested stale single-morsel runner resolves its context once", {
   expect_identical(collect30(p[["ctrl"]], st), list(list(0L, 6L)))
   expect_identical(seen$calls, 2L)
   expect_identical(seen$misses, 2L)
-  expect_length(ls(.Call(mizu:::mizu_pool_map_cache, p[["wk"]])), 0L)
+  expect_length(ls(.Call(mizu:::mizu_pool_map_cache, p[["wk"]])), 1L)
   closed <- vapply(
     seen$contexts,
     function(ctx) {
@@ -1447,7 +1447,7 @@ test_that("a nested stale single-morsel runner resolves its context once", {
     },
     character(1)
   )
-  expect_all_equal(closed, "mizu: map handle is closed")
+  expect_identical(closed, c("mizu: map handle is closed", ""))
 })
 
 test_that("a single-morsel runner error cancels before its context closes", {
