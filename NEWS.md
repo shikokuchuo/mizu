@@ -12,6 +12,7 @@
 ## Improvements
 
 * Arrow table sends and re-sends are faster. Tables with missing values or factor columns, nested tables, and by-value sends all benefit.
+* Arrow conversion of numeric, temporal, logical and factor columns is faster on macOS.
 * `mizu_map()` is faster on small and medium inputs, with faster collection and lower shared-memory use for non-prepared maps collected by value. Spec-map runner submission is also faster.
 * Large-payload sends and first reads of large zero-copy views on Linux are faster.
 * Asynchronous channel receives and pool task promise resolution are faster, especially with many pending operations.
