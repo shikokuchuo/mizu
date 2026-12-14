@@ -1055,31 +1055,22 @@ static int holder_own(mizu_arrow_holder *hd, void *p) {
 
 /* The sentinel-derived validity of a fixed-width column with no tail
    bitmap: an owned bitmap (0xFF-prefilled — the unused high bits read
-   valid) when any element is NA, NULL when none is. The prefill covers the
-   known-valid prefix, so the build resumes after the first NA at its bit
-   offset. 0 on allocation failure. */
+   valid) when any element is NA, NULL when none is. 0 on allocation failure. */
 static int holder_sentinel_valid(mizu_arrow_holder *hd, int32_t tag,
                                  const void *data, int64_t length,
                                  const void **valid, int64_t *nulls) {
-  const uint64_t n = (uint64_t) length;
-  uint64_t first = 0;
-  while (first < n && !mizu_ext_na_at(tag, data, first)) first++;
-  if (first == n) {
-    *valid = NULL;
-    *nulls = 0;
-    return 1;
-  }
   const size_t nbytes = ((size_t) length + 7) / 8;
-  uint8_t *bmp = (uint8_t *) malloc(nbytes);
+  uint8_t *bmp = (uint8_t *) malloc(nbytes != 0 ? nbytes : 1);
   if (bmp == NULL) return 0;
   memset(bmp, 0xFF, nbytes);
-  bmp[first >> 3] &= (uint8_t) ~(1u << (first & 7));
-  const size_t elt = mizu_type_elt_size(tag);
-  const void *suffix =
-    (const unsigned char *) data + (first + 1) * elt;
-  *nulls = 1 + (int64_t) mizu_na_build(
-    tag, bmp, suffix, n - first - 1, first + 1
+  *nulls = (int64_t) mizu_na_build(
+    tag, bmp, data, (uint64_t) length, 0
   );
+  if (*nulls == 0) {
+    free(bmp);
+    *valid = NULL;
+    return 1;
+  }
   *valid = bmp;
   return holder_own(hd, bmp);
 }
