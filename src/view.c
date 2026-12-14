@@ -1661,7 +1661,6 @@ typedef struct {
 static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
                                     mizu_view_sump *sp,
                                     mizu_view_layout_plan *plan);
-static int mizu_view_na_present(int type, const void *src, uint64_t n);
 static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
                                      SEXP x, int foreign, int clear_header,
                                      mizu_view_layout_plan *plan);
@@ -1999,15 +1998,12 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
       }
       const size_t bitmap = (size_t) entry.length / 8 +
         ((entry.length & 7) != 0);
-      int has_na = mizu_view_na_present(
-        tag, base + entry.data_offset, (uint64_t) entry.length);
-      if (has_na && (off > capacity || bitmap > capacity - off)) {
+      if (off > capacity || bitmap > capacity - off) {
         free(tab);
         Rf_error("mizu: layout write exceeds destination capacity");
       }
-      int64_t nulls = has_na ?
-        (int64_t) mizu_na_build(tag, base + off, base + entry.data_offset,
-                                (uint64_t) entry.length, 0) : 0;
+      int64_t nulls = (int64_t) mizu_na_build(
+        tag, base + off, base + entry.data_offset, (uint64_t) entry.length, 0);
       if (nulls > 0) {
         tab[2 * i] = (int64_t) off;
         tab[2 * i + 1] = nulls;
@@ -2109,48 +2105,6 @@ static size_t mizh_size(SEXP x, int foreign, mizu_view_layout_plan *plan) {
   return total <= INT64_MAX ? total : 0;
 }
 
-/* The validity section's cheap gate: any NA at all (early exit). Most
-   vectors are NA-free — the bitmap build's per-element read-modify-write
-   then collapses to the {0, -1} stamp, and the gate is a plain read scan
-   the compiler vectorizes where the build could not. Only a vector that
-   carries an NA pays the build. */
-static int mizu_view_na_present(int type, const void *src, uint64_t n) {
-  switch (type) {
-  case LGLSXP:
-  case INTSXP: {
-    const int32_t *v = (const int32_t *) src;
-    for (uint64_t i = 0; i < n; i++)
-      if (v[i] == MIZU_NA_INT32) return 1;
-    return 0;
-  }
-  case REALSXP: {
-    const uint64_t *v = (const uint64_t *) src;
-    for (uint64_t i = 0; i < n; i++)
-      /* shift + mask + compare in the hot loop, sign-masked exactly as
-         mizu_ext_na_real_bits: a NaN or Inf exponent of either sign
-         (-NA_real_ flips the sign bit) gates the precise payload test */
-      if (((v[i] >> 52) & 0x7FF) == 0x7FF && mizu_ext_na_real_bits(v[i]))
-        return 1;
-    return 0;
-  }
-  case CPLXSXP: {
-    const uint64_t *v = (const uint64_t *) src;
-    for (uint64_t i = 0; i < 2 * n; i++)
-      if (((v[i] >> 52) & 0x7FF) == 0x7FF && mizu_ext_na_real_bits(v[i]))
-        return 1;
-    return 0;
-  }
-  case MIZU_VIEW_TYPE_INT64: {
-    const int64_t *v = (const int64_t *) src;
-    for (uint64_t i = 0; i < n; i++)
-      if (v[i] == MIZU_NA_INT64) return 1;
-    return 0;
-  }
-  default:
-    return 0;
-  }
-}
-
 /* MIZH write: header (reserved bytes zeroed) + bare data + attrs, then
    the foreign staging mode's validity section — the bitmap built from
    the just-written data, spent only when NAs are present (a clean vector
@@ -2222,12 +2176,10 @@ static size_t mizh_write(unsigned char *base, size_t capacity, SEXP x,
     if (!mizu_view_size_align(total, &off))
       Rf_error("mizu: validity geometry overflow");
     const size_t bitmap = (size_t) n / 8 + ((n & 7) != 0);
-    int has_na = mizu_view_na_present(
-      int64 ? MIZU_TYPE_INT64 : type, base + MIZU_HEADER_SIZE, (uint64_t) n);
-    if (has_na) mizu_view_need(capacity, off, bitmap);
-    uint64_t nulls = has_na ?
-      mizu_na_build(int64 ? MIZU_TYPE_INT64 : type, base + off,
-                    base + MIZU_HEADER_SIZE, (uint64_t) n, 0) : 0;
+    mizu_view_need(capacity, off, bitmap);
+    uint64_t nulls = mizu_na_build(
+      int64 ? MIZU_TYPE_INT64 : type, base + off, base + MIZU_HEADER_SIZE,
+      (uint64_t) n, 0);
     if (nulls > 0) {
       mizu_mizh_validity_set(base, (int64_t) off, (int64_t) nulls);
       if (!mizu_view_size_add(off, bitmap, &total))

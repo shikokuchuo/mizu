@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="b7855743ba150b95c5e52378e555eed7ba1f5de8"  # libmizu: Unblock Arrow conversion vectorization (#48)
+PIN="481f6bf5e023c743537c6a7863fb43368dece05f"  # libmizu: Build NA validity bitmaps word-wise (#49)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
