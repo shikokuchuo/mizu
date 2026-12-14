@@ -1518,6 +1518,41 @@ test_that("prepared spec streams reuse slots and same-shape x swaps", {
   expect_identical(collect_stream_steps(p, m3), as.list(abs(as.integer(x))))
 })
 
+test_that("prepared spec refills reuse the collected slot out of order", {
+  p <- pool_pair(workers = 2L)
+  on.exit(pool_end(p))
+  x <- numeric(8L)
+  x[] <- 1:8
+  f <- mizu_call(.source = "runif(1)")
+  pm <- mizu_map_prepare(
+    p[["ctrl"]],
+    x,
+    f,
+    .stream = TRUE,
+    .n_chunks = 8L
+  )
+  st <- pm[["st"]]
+  expect_length(st[["wraps"]], 4L)
+  m <- mizu_map_run(pm, .seed = 7L)
+  expect_identical(pool_pull(p, 4L), 4L)
+  expect_identical(pool_step(p), 1L)
+  mizu:::map_stream_turn(p[["ctrl"]], st, Inf)
+  expect_identical(st[["oi"]], c(1L, 2L, 3L, 5L))
+  expect_identical(st[["slot_of"]][1:5], c(1L, 2L, 3L, 4L, 4L))
+  expect_identical(st[["gens"]], c(1, 1, 1, 2))
+  got <- collect_stream_steps(p, m)
+
+  one_shot <- mizu:::map_stage_stream(
+    p[["ctrl"]],
+    x,
+    f,
+    list(),
+    chunks = 8L,
+    seed = 7L
+  )
+  expect_identical(run_stream(p, one_shot), got)
+})
+
 test_that("prepared spec streams refill class-only integer64 slots", {
   p <- pool_pair()
   on.exit(pool_end(p))

@@ -1414,8 +1414,7 @@ SEXP mizu_map_info(SEXP xp) {
    mapping is writable). Safe because a RAWVEC x is read from the live
    mapping per element and never cached worker-side. Errors on any
    mismatch — the R side restages instead of swapping. */
-static void map_swap_x_impl(mizu_map_h *mh, SEXP x, R_xlen_t x0, uint64_t n,
-                            int ranged) {
+static void map_swap_x_impl(mizu_map_h *mh, SEXP x, R_xlen_t x0, uint64_t n) {
   if (mh->h.x_kind != MIZU_MORSEL_X_RAW)
     Rf_error("mizu: map region has no x section");
   /* the staged code is a wire type: class-only integer64 compares as
@@ -1426,7 +1425,6 @@ static void map_swap_x_impl(mizu_map_h *mh, SEXP x, R_xlen_t x0, uint64_t n,
   if (wtype != mh->h.x_type || elt == 0 || ALTREP(x) || Rf_isS4(x))
     Rf_error("mizu: replacement x must match the staged type and length");
   uint64_t xn = (uint64_t) XLENGTH(x);
-  if (!ranged) n = xn;
   void *x_ptr;
   if (n != mh->h.n || x0 < 0 || (uint64_t) x0 > xn ||
       n > xn - (uint64_t) x0 || (x_ptr = mizu_vec_ptr(x)) == NULL)
@@ -1437,7 +1435,7 @@ static void map_swap_x_impl(mizu_map_h *mh, SEXP x, R_xlen_t x0, uint64_t n,
 }
 
 SEXP mizu_map_swap_x(SEXP xp, SEXP x) {
-  map_swap_x_impl(map_h_get(xp), x, 0, 0, 0);
+  map_swap_x_impl(map_h_get(xp), x, 0, (uint64_t) XLENGTH(x));
   return R_NilValue;
 }
 
@@ -1445,7 +1443,7 @@ SEXP mizu_map_swap_x_range(SEXP xp, SEXP x, SEXP lo_sexp, SEXP hi_sexp) {
   mizu_map_h *mh = map_h_get(xp);
   uint64_t n;
   R_xlen_t x0 = map_stream_range(x, lo_sexp, hi_sexp, &n);
-  map_swap_x_impl(mh, x, x0, n, 1);
+  map_swap_x_impl(mh, x, x0, n);
   return R_NilValue;
 }
 

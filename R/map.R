@@ -1314,8 +1314,11 @@ map_stream_geometry <- function(st, caps) {
   map_stream_window(st, caps)
 }
 
-map_stream_spec_x_check <- function(x) {
-  if (.Call(mizu_map_eligible, x) < 0 || !map_x_attrs_ok(x)) {
+map_stream_spec_x_check <- function(
+  x,
+  xraw = .Call(mizu_map_eligible, x) >= 0
+) {
+  if (!xraw || !map_x_attrs_ok(x)) {
     stop(
       "mizu: a prepared streaming spec map needs a raw-section '.x' \u2014 ",
       "a list or other descriptor-carried x cannot reuse a slot",
@@ -1383,7 +1386,7 @@ map_stage_stream <- function(
     xlen <- .Call(mizu_map_eligible, x)
     xraw <- xlen >= 0
     if (prepared) {
-      map_stream_spec_x_check(x)
+      map_stream_spec_x_check(x, xraw)
     }
     if (!xraw) {
       x <- as.list(x)
@@ -1519,7 +1522,7 @@ map_stream_stage_spec <- function(st, k) {
 # variant stages a fresh generation-0 region; the prepared variant re-arms its
 # freed slot. Both submit one kind-2 runner, with the seed pair offset by the
 # chunk base.
-map_stream_refill <- function(pool, st, deadline) {
+map_stream_refill <- function(pool, st, deadline, reuse = NULL) {
   C <- st[["C"]]
   W <- min(st[["W"]], C)
   next_k <- st[["next_k"]]
@@ -1533,8 +1536,7 @@ map_stream_refill <- function(pool, st, deadline) {
     h <- if (spec) {
       lo <- st[["lo"]][[next_k]]
       if (isTRUE(st[["prepared"]])) {
-        s <- st[["free_slots"]][[1L]]
-        st[["free_slots"]] <- st[["free_slots"]][-1L]
+        s <- if (next_k <= W) next_k else reuse
         n_k <- st[["hi"]][[next_k]] - lo + 1
         if (!st[["primed"]][[s]]) {
           if (st[["slot_n"]][[s]] == n_k) {
@@ -1615,9 +1617,6 @@ map_stream_prime <- function(pool, st, deadline) {
   }
   st[["oi"]] <- integer(0L)
   st[["next_k"]] <- 1L
-  if (isTRUE(st[["spec"]]) && isTRUE(st[["prepared"]])) {
-    st[["free_slots"]] <- seq_len(st[["W"]])
-  }
   map_stream_refill(pool, st, deadline)
 }
 
@@ -1766,9 +1765,7 @@ map_stream_turn <- function(pool, st, deadline) {
         1
       )
     }
-    if (prepared) {
-      st[["free_slots"]] <- c(st[["free_slots"]], s)
-    } else {
+    if (!prepared) {
       .Call(mizu_map_close, wrap)
     }
   } else if (!st[["direct"]]) {
@@ -1782,7 +1779,12 @@ map_stream_turn <- function(pool, st, deadline) {
       if (st[["char_flat"]]) length(st[["template"]]) else 1
     )
   }
-  map_stream_refill(pool, st, deadline)
+  map_stream_refill(
+    pool,
+    st,
+    deadline,
+    if (spec && isTRUE(st[["prepared"]])) s
+  )
   invisible()
 }
 
@@ -2481,7 +2483,7 @@ map_ctx <- function(pool, name, private_single = FALSE) {
       ok <- FALSE
       on.exit(if (!ok) .Call(mizu_map_close, xp), add = TRUE)
     }
-    if (!private && length(ls(cache)) >= map_ctx_cache_max) {
+    if (!private && length(cache) >= map_ctx_cache_max) {
       rm(list = ls(cache), envir = cache)
     }
     d <- .Call(mizu_map_desc, xp)
