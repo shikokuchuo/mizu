@@ -27,6 +27,9 @@
 
 ### Improvements
 
+- Faster
+  [`mizu_as_arrow()`](https://shikokuchuo.net/mizu/dev/reference/mizu_as_arrow.md)
+  exports and sends of atomic vectors and data frames to Python.
 - Arrow table sends and re-sends are faster. Tables with missing values
   or factor columns, nested tables, and by-value sends all benefit.
 - Arrow conversion of numeric, temporal, logical and factor columns is
