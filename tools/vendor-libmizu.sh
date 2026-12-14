@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="4ce592028fe48ddf8691cd501a85d53a766dffc2"  # libmizu: Support named factors (#47)
+PIN="b7855743ba150b95c5e52378e555eed7ba1f5de8"  # libmizu: Unblock Arrow conversion vectorization (#48)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
