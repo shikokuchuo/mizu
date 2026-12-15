@@ -69,7 +69,7 @@
 </ul></div>
 <div class="section level3">
 <h3 id="improvements-development-version">Improvements<a class="anchor" aria-label="anchor" href="#improvements-development-version"></a></h3>
-<ul><li>Faster <code><a href="../reference/mizu_collect_any.html">mizu_collect_any()</a></code> and <code><a href="../reference/mizu_collect_all.html">mizu_collect_all()</a></code> on already-terminal task sets.</li>
+<ul><li>Faster <code><a href="../reference/mizu_collect_any.html">mizu_collect_any()</a></code> when any task has finished and <code><a href="../reference/mizu_collect_all.html">mizu_collect_all()</a></code> when every task has finished.</li>
 <li>Faster <code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> exports and sends of atomic vectors and data frames to Python.</li>
 <li>Arrow table sends and re-sends are faster. Tables with missing values or factor columns, nested tables, and by-value sends all benefit.</li>
 <li>Arrow conversion of numeric, temporal, logical and factor columns is faster on macOS.</li>
@@ -82,7 +82,8 @@
 </ul></div>
 <div class="section level3">
 <h3 id="fixes-development-version">Fixes<a class="anchor" aria-label="anchor" href="#fixes-development-version"></a></h3>
-<ul><li>A peer’s message edits during a read no longer corrupt <code><a href="../reference/mizu_send.html">mizu_recv()</a></code> or <code><a href="../reference/mizu_submit.html">mizu_collect()</a></code> results. Zero-copy views also reject more corrupt shared-memory layouts.</li>
+<ul><li>Indefinite channel and pool waits no longer time out after one hour on POSIX.</li>
+<li>A peer’s message edits during a read no longer corrupt <code><a href="../reference/mizu_send.html">mizu_recv()</a></code> or <code><a href="../reference/mizu_submit.html">mizu_collect()</a></code> results. Zero-copy views also reject more corrupt shared-memory layouts.</li>
 <li>
 <code><a href="../reference/mizu_send.html">mizu_send()</a></code> now verifies that Python peers can read re-sent views, including their labels, ordered-factor metadata, and nested list elements. Unsupported views fail at send time or cross by value instead of failing in the peer.</li>
 <li>Failed payload writes no longer publish partial channel messages or pool tasks. Later sends and submissions proceed normally.</li>

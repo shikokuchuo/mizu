@@ -29,9 +29,9 @@
 
 - Faster
   [`mizu_collect_any()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_any.md)
-  and
+  when any task has finished and
   [`mizu_collect_all()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_all.md)
-  on already-terminal task sets.
+  when every task has finished.
 - Faster
   [`mizu_as_arrow()`](https://shikokuchuo.net/mizu/dev/reference/mizu_as_arrow.md)
   exports and sends of atomic vectors and data frames to Python.
@@ -52,6 +52,8 @@
 
 ### Fixes
 
+- Indefinite channel and pool waits no longer time out after one hour on
+  POSIX.
 - A peer’s message edits during a read no longer corrupt
   [`mizu_recv()`](https://shikokuchuo.net/mizu/dev/reference/mizu_send.md)
   or
