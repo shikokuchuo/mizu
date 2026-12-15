@@ -11,6 +11,7 @@
 
 ## Improvements
 
+* Faster `mizu_collect_any()` and `mizu_collect_all()` on already-terminal task sets.
 * Faster `mizu_as_arrow()` exports and sends of atomic vectors and data frames to Python.
 * Arrow table sends and re-sends are faster. Tables with missing values or factor columns, nested tables, and by-value sends all benefit.
 * Arrow conversion of numeric, temporal, logical and factor columns is faster on macOS.

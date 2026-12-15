@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="481f6bf5e023c743537c6a7863fb43368dece05f"  # libmizu: Build NA validity bitmaps word-wise (#49)
+PIN="f3b46ec1f59863059709e5291662ae0410f9adc3"  # libmizu: Reuse collect-set resolution verdicts (#50)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
