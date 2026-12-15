@@ -11,7 +11,7 @@
 
 ## Improvements
 
-* Faster `mizu_collect_any()` and `mizu_collect_all()` on already-terminal task sets.
+* Faster `mizu_collect_any()` when any task has finished and `mizu_collect_all()` when every task has finished.
 * Faster `mizu_as_arrow()` exports and sends of atomic vectors and data frames to Python.
 * Arrow table sends and re-sends are faster. Tables with missing values or factor columns, nested tables, and by-value sends all benefit.
 * Arrow conversion of numeric, temporal, logical and factor columns is faster on macOS.
@@ -23,6 +23,7 @@
 
 ## Fixes
 
+* Indefinite channel and pool waits no longer time out after one hour on POSIX.
 * A peer's message edits during a read no longer corrupt `mizu_recv()` or `mizu_collect()` results. Zero-copy views also reject more corrupt shared-memory layouts.
 * `mizu_send()` now verifies that Python peers can read re-sent views, including their labels, ordered-factor metadata, and nested list elements. Unsupported views fail at send time or cross by value instead of failing in the peer.
 * Failed payload writes no longer publish partial channel messages or pool tasks. Later sends and submissions proceed normally.

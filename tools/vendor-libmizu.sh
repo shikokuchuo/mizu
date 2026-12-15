@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="f3b46ec1f59863059709e5291662ae0410f9adc3"  # libmizu: Reuse collect-set resolution verdicts (#50)
+PIN="6476a50274a37cb852c5d47aabfefef4b920834e"  # libmizu: Retry indefinite POSIX parks after nominal timeouts
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
