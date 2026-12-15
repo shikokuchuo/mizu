@@ -21,8 +21,9 @@ test_that("`[` subsets a view straight off the region, identical to plain", {
     expect_identical(y[c(2.7, 1)], x[c(2.7, 1)])
 
     # real-path index: only reached with an element above INT_MAX
-    ridx <- c(2.7, NA, Inf, n + 0.5, 2^31)
+    ridx <- c(2.7, n + 0.5, 2^31)
     expect_identical(y[ridx], x[ridx])
+    expect_identical(y[c(NA_real_, Inf, 2^31)], x[rep(NA_integer_, 3L)])
 
     # edge shapes that still reach the hook
     expect_identical(y[integer(0)], x[integer(0)])
@@ -60,8 +61,9 @@ test_that("`[` subsets a materialized (post-COW) view, identical to plain", {
 
     idx <- c(sample(1000), NA_integer_, n + 1L)
     expect_identical(y[idx], x[idx])
-    ridx <- c(2.7, NA, Inf, n + 0.5, 2^31)
+    ridx <- c(2.7, n + 0.5, 2^31)
     expect_identical(y[ridx], x[ridx])
+    expect_identical(y[c(NA_real_, Inf, 2^31)], x[rep(NA_integer_, 3L)])
     expect_false(is_view(y[idx]))
     rm(y)
     invisible(gc())
