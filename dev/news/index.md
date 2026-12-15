@@ -28,6 +28,11 @@
 ### Improvements
 
 - Faster
+  [`mizu_collect_any()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_any.md)
+  and
+  [`mizu_collect_all()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_all.md)
+  on already-terminal task sets.
+- Faster
   [`mizu_as_arrow()`](https://shikokuchuo.net/mizu/dev/reference/mizu_as_arrow.md)
   exports and sends of atomic vectors and data frames to Python.
 - Arrow table sends and re-sends are faster. Tables with missing values

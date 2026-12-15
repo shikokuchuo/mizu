@@ -69,7 +69,8 @@
 </ul></div>
 <div class="section level3">
 <h3 id="improvements-development-version">Improvements<a class="anchor" aria-label="anchor" href="#improvements-development-version"></a></h3>
-<ul><li>Faster <code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> exports and sends of atomic vectors and data frames to Python.</li>
+<ul><li>Faster <code><a href="../reference/mizu_collect_any.html">mizu_collect_any()</a></code> and <code><a href="../reference/mizu_collect_all.html">mizu_collect_all()</a></code> on already-terminal task sets.</li>
+<li>Faster <code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> exports and sends of atomic vectors and data frames to Python.</li>
 <li>Arrow table sends and re-sends are faster. Tables with missing values or factor columns, nested tables, and by-value sends all benefit.</li>
 <li>Arrow conversion of numeric, temporal, logical and factor columns is faster on macOS.</li>
 <li>
