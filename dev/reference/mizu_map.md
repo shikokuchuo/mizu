@@ -337,7 +337,7 @@ a region per runner, so keep the default `slot_size` on pools meant for
 seeded maps. For a very large `.x`, two paths avoid materializing it on
 every worker. If the shared-memory use is acceptable, share it first: a
 zero-copy view received from a channel or a pool result, or a
-[`mori::share()`](https://rdrr.io/pkg/mori/man/share.html)d vector,
+[`mori::share()`](https://mori.r-lib.org/reference/share.html)d vector,
 reduces to its 30-byte identifier inside the staged descriptor, and
 workers read elements directly off the shared pages with OS demand
 paging, so no worker copies any part of `.x` (`mizu_map()` itself never

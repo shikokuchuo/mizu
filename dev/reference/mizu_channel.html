@@ -155,7 +155,7 @@ fresh environment whose parent is the child's global environment, with <code>ch<
 expression must load any packages it needs. When the expression returns or
 errors, the peer signals an orderly close and exits. An error message goes to
 the child's standard error.</p>
-<p>Payloads interoperate with mori. A <code><a href="https://rdrr.io/pkg/mori/man/share.html" class="external-link">mori::share()</a></code>d object anywhere inside a
+<p>Payloads interoperate with mori. A <code><a href="https://mori.r-lib.org/reference/share.html" class="external-link">mori::share()</a></code>d object anywhere inside a
 payload is serialized as its short identifier through the mori hooks, and is
 mapped zero-copy on the other side.</p>
 <p>The channel's two liveness lock files, which detect the death of either side,

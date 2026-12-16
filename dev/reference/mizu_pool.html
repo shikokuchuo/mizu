@@ -167,7 +167,7 @@ handle directly with <code><a href="mizu_submit.html">mizu_submit()</a></code> a
 join as submitters through <code><a href="mizu_pool_attach.html">mizu_pool_attach()</a></code>. Dropping the handle (or
 exiting R) shuts the pool down as <code><a href="mizu_pool_stop.html">mizu_pool_stop()</a></code> does, but without
 waiting for the workers.</p>
-<p>Payloads interoperate with mori. A <code><a href="https://rdrr.io/pkg/mori/man/share.html" class="external-link">mori::share()</a></code>d object anywhere in a
+<p>Payloads interoperate with mori. A <code><a href="https://mori.r-lib.org/reference/share.html" class="external-link">mori::share()</a></code>d object anywhere in a
 task's arguments or result crosses as a short identifier, and is mapped
 zero-copy on the other side.</p>
 <p>The pool's liveness lock files, which detect the death of a participant, are

@@ -366,7 +366,7 @@ The exception is <code>.seed</code>: its 6-word RNG state pushes the wrapper to 
 keep the default <code>slot_size</code> on pools meant for seeded maps. For a very large
 <code>.x</code>, two paths avoid materializing it on every worker. If the shared-memory
 use is acceptable, share it first: a zero-copy view received from a channel
-or a pool result, or a <code><a href="https://rdrr.io/pkg/mori/man/share.html" class="external-link">mori::share()</a></code>d vector, reduces to its 30-byte
+or a pool result, or a <code><a href="https://mori.r-lib.org/reference/share.html" class="external-link">mori::share()</a></code>d vector, reduces to its 30-byte
 identifier inside the staged descriptor, and workers read elements directly
 off the shared pages with OS demand paging, so no worker copies any part of
 <code>.x</code> (<code>mizu_map()</code> itself never calls mori). If <code>.x</code> must not be staged

@@ -36,10 +36,10 @@ mizu_submit_batch(.pool, .exprs, ..., .timeout = Inf)
 
   named values bound in the evaluation environment. The values are
   serialized.
-  [`mori::share()`](https://rdrr.io/pkg/mori/man/share.html)d objects
-  reduce to identifiers and map zero-copy on the worker. The formals
-  ahead of `...` are dot-prefixed, so a name you pass through `...` can
-  never collide with them.
+  [`mori::share()`](https://mori.r-lib.org/reference/share.html)d
+  objects reduce to identifiers and map zero-copy on the worker. The
+  formals ahead of `...` are dot-prefixed, so a name you pass through
+  `...` can never collide with them.
 
 - .timeout:
 

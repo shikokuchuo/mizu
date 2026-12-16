@@ -52,8 +52,6 @@
 
 ### Fixes
 
-- Indefinite channel and pool waits no longer time out after one hour on
-  POSIX.
 - A peer’s message edits during a read no longer corrupt
   [`mizu_recv()`](https://shikokuchuo.net/mizu/dev/reference/mizu_send.md)
   or

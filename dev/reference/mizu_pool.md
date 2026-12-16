@@ -103,7 +103,7 @@ Dropping the handle (or exiting R) shuts the pool down as
 does, but without waiting for the workers.
 
 Payloads interoperate with mori. A
-[`mori::share()`](https://rdrr.io/pkg/mori/man/share.html)d object
+[`mori::share()`](https://mori.r-lib.org/reference/share.html)d object
 anywhere in a task's arguments or result crosses as a short identifier,
 and is mapped zero-copy on the other side.
 

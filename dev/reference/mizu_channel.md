@@ -97,7 +97,7 @@ returns or errors, the peer signals an orderly close and exits. An error
 message goes to the child's standard error.
 
 Payloads interoperate with mori. A
-[`mori::share()`](https://rdrr.io/pkg/mori/man/share.html)d object
+[`mori::share()`](https://mori.r-lib.org/reference/share.html)d object
 anywhere inside a payload is serialized as its short identifier through
 the mori hooks, and is mapped zero-copy on the other side.
 

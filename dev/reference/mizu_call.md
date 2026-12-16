@@ -82,7 +82,7 @@ Large arguments cross to foreign workers by reference rather than by
 copy. A fresh value past the zero-copy floor is written once into a
 shared region, and the worker reads a view over it. An argument that is
 already a shared view (received from a channel, a pool result, or a
-[`mori::share()`](https://rdrr.io/pkg/mori/man/share.html)d vector)
+[`mori::share()`](https://mori.r-lib.org/reference/share.html)d vector)
 crosses as its identifier alone, with no payload bytes. On a pool whose
 workers are too old to read a reference, such a task fails at submit
 with an error naming the fix.

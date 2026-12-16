@@ -101,7 +101,7 @@
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://shikokuchuo.net/mizu/">mizu</a></span><span class="op">)</span></span>
 <span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://mirai.r-lib.org" class="external-link">mirai</a></span><span class="op">)</span></span>
 <span></span>
-<span><span class="fu">daemons</span><span class="op">(</span><span class="fl">4L</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://mirai.r-lib.org/reference/daemons.html" class="external-link">daemons</a></span><span class="op">(</span><span class="fl">4L</span><span class="op">)</span></span>
 <span><span class="va">p</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/mizu_pool.html">mizu_pool</a></span><span class="op">(</span>n_workers <span class="op">=</span> <span class="fl">4L</span><span class="op">)</span></span>
 <span><span class="va">diamonds</span> <span class="op">&lt;-</span> <span class="fu">ggplot2</span><span class="fu">::</span><span class="va">diamonds</span></span>
 <span></span>
@@ -124,7 +124,7 @@
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">roundtrip</span> <span class="op">&lt;-</span> <span class="fu">bench</span><span class="fu">::</span><span class="fu">mark</span><span class="op">(</span></span>
 <span>  mizu <span class="op">=</span> <span class="fu"><a href="../reference/mizu_submit.html">mizu_collect</a></span><span class="op">(</span><span class="fu"><a href="../reference/mizu_submit.html">mizu_submit</a></span><span class="op">(</span><span class="va">p</span>, <span class="fu">enrich</span><span class="op">(</span><span class="va">dat</span><span class="op">)</span>, dat <span class="op">=</span> <span class="va">diamonds</span>, enrich <span class="op">=</span> <span class="va">enrich</span><span class="op">)</span><span class="op">)</span>,</span>
-<span>  mirai <span class="op">=</span> <span class="fu">collect_mirai</span><span class="op">(</span><span class="fu">mirai</span><span class="op">(</span><span class="fu">enrich</span><span class="op">(</span><span class="va">dat</span><span class="op">)</span>, dat <span class="op">=</span> <span class="va">diamonds</span>, enrich <span class="op">=</span> <span class="va">enrich</span><span class="op">)</span><span class="op">)</span></span>
+<span>  mirai <span class="op">=</span> <span class="fu"><a href="https://mirai.r-lib.org/reference/collect_mirai.html" class="external-link">collect_mirai</a></span><span class="op">(</span><span class="fu"><a href="https://mirai.r-lib.org/reference/mirai.html" class="external-link">mirai</a></span><span class="op">(</span><span class="fu">enrich</span><span class="op">(</span><span class="va">dat</span><span class="op">)</span>, dat <span class="op">=</span> <span class="va">diamonds</span>, enrich <span class="op">=</span> <span class="va">enrich</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span><span class="va">roundtrip</span></span>
 <span><span class="co">#&gt; # A tibble: 2 × 6</span></span>
@@ -150,7 +150,7 @@
 <span><span class="va">tasks</span> <span class="op">&lt;-</span> <span class="fu">bench</span><span class="fu">::</span><span class="fu">mark</span><span class="op">(</span></span>
 <span>  serial <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">5000</span>, <span class="va">winsum</span><span class="op">)</span>,</span>
 <span>  mizu <span class="op">=</span> <span class="fu"><a href="../reference/mizu_submit.html">mizu_collect</a></span><span class="op">(</span><span class="fu"><a href="../reference/mizu_map.html">mizu_map</a></span><span class="op">(</span><span class="va">p</span>, <span class="fl">1</span><span class="op">:</span><span class="fl">5000</span>, <span class="va">winsum</span><span class="op">)</span><span class="op">)</span>,</span>
-<span>  mirai <span class="op">=</span> <span class="fu">collect_mirai</span><span class="op">(</span><span class="fu">mirai_map</span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">5000</span>, <span class="va">winsum</span><span class="op">)</span><span class="op">)</span></span>
+<span>  mirai <span class="op">=</span> <span class="fu"><a href="https://mirai.r-lib.org/reference/collect_mirai.html" class="external-link">collect_mirai</a></span><span class="op">(</span><span class="fu"><a href="https://mirai.r-lib.org/reference/mirai_map.html" class="external-link">mirai_map</a></span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">5000</span>, <span class="va">winsum</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span><span class="co">#&gt; Warning: Some expressions had a GC in every iteration; so filtering is</span></span>
 <span><span class="co">#&gt; disabled.</span></span>
@@ -163,7 +163,7 @@
 <span><span class="co">#&gt; 3 mirai       532.6ms  532.6ms      1.88    47.4MB     3.76</span></span></code></pre></div>
 <p>With four workers, mizu is <strong>4.2x</strong> faster than the serial loop and <strong>37x</strong> faster than mirai (median).</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu">daemons</span><span class="op">(</span><span class="fl">0L</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="fu"><a href="https://mirai.r-lib.org/reference/daemons.html" class="external-link">daemons</a></span><span class="op">(</span><span class="fl">0L</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/mizu_pool_stop.html">mizu_pool_stop</a></span><span class="op">(</span><span class="va">p</span><span class="op">)</span></span></code></pre></div>
 <p>mirai is the general solution. It scales across machines, where serialization through sockets is unavoidable. On one machine, mizu removes that cost: data movement is an order of magnitude cheaper, and the per-task overhead is low enough that even microsecond-scale tasks benefit from parallelism.</p>
 </section><section class="level2"><h2 id="how-mizu-compares">How mizu compares<a class="anchor" aria-label="anchor" href="#how-mizu-compares"></a>
