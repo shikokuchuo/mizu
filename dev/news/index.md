@@ -27,6 +27,9 @@
 
 ### Improvements
 
+- [`mizu_send()`](https://shikokuchuo.net/mizu/dev/reference/mizu_send.md)
+  no longer requires nanoarrow for Arrow tables and record batch readers
+  with supported column types.
 - Faster
   [`mizu_collect_any()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_any.md)
   when any task has finished and

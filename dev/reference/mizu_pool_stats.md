@@ -57,15 +57,15 @@ reset when a new joiner reuses a slot.
 p <- mizu_pool()
 t <- mizu_submit(p, runif(5))
 mizu_collect(t)
-#> [1] 0.9398845 0.8203005 0.2456447 0.2007794 0.6299094
+#> [1] 0.0003691241 0.1013850935 0.8020623366 0.8571384232 0.9387684297
 mizu_pool_stats(p)
 #> $workers
 #>   slot status  pid tasks steals injections parks helps deque
-#> 1    0   live 9041     1      0          1     1     0     0
+#> 1    0   live 8850     1      0          1     1     0     0
 #> 
 #> $submitters
 #>   slot status  pid injected claimed spills spill_reuse queued
-#> 1    0   live 7624        1       1      0           0      0
+#> 1    0   live 7431        1       1      0           0      0
 #> 2    1   free    0        0       0      0           0      0
 #> 3    2   free    0        0       0      0           0      0
 #> 4    3   free    0        0       0      0           0      0
