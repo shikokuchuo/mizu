@@ -43,7 +43,7 @@ test_that("a frame stages as one region past the gate, views at receive", {
   expect_identical(out, df)
 })
 
-test_that("the Arrow send path errors plainly without nanoarrow", {
+test_that("the nanoarrow conversion gate errors plainly without nanoarrow", {
   skip_on_covr()
   skip_if_no_child_mizu()
   # Real absence, not a mock: the child prunes every library carrying
@@ -78,6 +78,62 @@ test_that("the Arrow send path errors plainly without nanoarrow", {
     "the 'nanoarrow' package is required to send Arrow data",
     fixed = TRUE
   )
+})
+
+test_that("Arrow producers send without a loadable nanoarrow", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  skip_if_no_child_mizu()
+  lib <- tempfile("mizu-arrow-only-")
+  shadow <- file.path(lib, "nanoarrow")
+  dir.create(shadow, recursive = TRUE)
+  on.exit(unlink(lib, recursive = TRUE), add = TRUE)
+  # An unsatisfied import masks every later nanoarrow, including .Library.
+  writeLines(
+    c(
+      "Package: nanoarrow",
+      "Version: 0.0.0",
+      "Imports: mizu.definitely.not.installed"
+    ),
+    file.path(shadow, "DESCRIPTION")
+  )
+  f <- tfile()
+  on.exit(unlink(f), add = TRUE)
+  expr <- sprintf(
+    paste0(
+      ".libPaths(c(%s, .libPaths()));",
+      "library(mizu);",
+      "run <- function() {",
+      "stopifnot(!requireNamespace('nanoarrow', quietly = TRUE));",
+      "df <- data.frame(x = runif(6000), ",
+      "s = rep(c('alpha', 'beta', NA), length.out = 6000));",
+      "small <- data.frame(x = 1:3);",
+      "ch <- mizu_channel(quote(repeat {",
+      "x <- mizu_recv(ch, timeout = 30);",
+      "if (inherits(x, 'mizu_sentinel')) break;",
+      "mizu_send(ch, x)",
+      "}));",
+      "on.exit(mizu_close(ch, 30));",
+      "mizu_send(ch, arrow::arrow_table(df));",
+      "large <- mizu_recv(ch, timeout = 30);",
+      "mizu_send(ch, arrow::arrow_table(small));",
+      "small_table <- mizu_recv(ch, timeout = 30);",
+      "reader <- arrow::RecordBatchReader$create(arrow::record_batch(small));",
+      "mizu_send(ch, reader);",
+      "small_reader <- mizu_recv(ch, timeout = 30);",
+      "identical(large, df) && identical(small_table, small) && ",
+      "identical(small_reader, small)",
+      "};",
+      "result <- tryCatch(run(), error = conditionMessage);",
+      "writeLines(if (isTRUE(result)) 'OK' else if (is.character(result)) ",
+      "result else 'MISMATCH', %s)"
+    ),
+    deparse(lib),
+    deparse(f)
+  )
+  mizu:::mizu_spawn(expr)
+  expect_all_true(wait_for_file(f, 60))
+  expect_identical(readLines(f), "OK")
 })
 
 test_that("the mapped families round-trip with NAs", {

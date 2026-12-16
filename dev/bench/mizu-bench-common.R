@@ -596,6 +596,47 @@ bench_streaming <- function(n = 200000L, k = 10L) {
   report_group(group_streaming(n, k))
 }
 
+group_arrow <- function(n = 1000L) {
+  bench_group(
+    "arrow",
+    list(
+      bench_row(
+        "arrow.table_send",
+        "Arrow table 100 x 3",
+        "mizu channel",
+        "us/send",
+        n,
+        channel_row(
+          quote(
+            repeat {
+              x <- mizu_recv(ch, timeout = 30)
+              if (inherits(x, "mizu_sentinel")) {
+                break
+              }
+            }
+          ),
+          function(ch) {
+            tab <- arrow::arrow_table(data.frame(
+              x = runif(100),
+              i = seq_len(100),
+              s = rep(c("alpha", "beta", NA), length.out = 100)
+            ))
+            warmup(function() mizu_send(ch, tab))
+            function() {
+              for (i in seq_len(n)) {
+                mizu_send(ch, tab)
+              }
+            }
+          }
+        ),
+        "one-way send of a 100-row, three-column Arrow table",
+        c("channel", "arrow"),
+        settled = TRUE
+      )
+    )
+  )
+}
+
 foreign_string_row <- function(id, framework, caps, named = FALSE) {
   size <- 2000000L
   bench_row(
@@ -893,6 +934,7 @@ bench_registry <- function() {
     group_payload(),
     group_fanout(),
     group_streaming(),
+    group_arrow(),
     group_foreign_string(),
     group_foreign_string_labeled(),
     group_map(),

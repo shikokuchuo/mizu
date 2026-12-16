@@ -59,7 +59,7 @@ python3 ../libmizu/tools/bench.py lint
   Choose a count for a sample of at least 20 ms on the primary host. The runner only reports `min_ms`; the driver applies the 5 ms floor, and the fix for a row under it is a larger count in the row's definition.
 - `tools/bench-arm.sh` — the arm adapter (`list`, `build <source-dir> <arm-dir>`, `run <arm-dir> <runner-arguments>`); the driver calls a runner only through it.
   An arm is one fresh `R CMD INSTALL` into its own library under the checked `dev/bench/arm/Makevars` (R's own optimisation level, `-O2` as CRAN builds a package, with `-flto` added on the compile and link lines), with an empty site Makevars and empty user profile and environ files.
-  It removes ambient compiler, linker, make and search-path variables and the package's debug and hook switches, fails an arm with a compile line that lacks `-flto`, and puts the arm first in `R_LIBS` for every runner, followed by the library that holds `bench`.
+  It removes ambient compiler, linker, make and search-path variables and the package's debug and hook switches, fails an arm with a compile line that lacks `-flto`, and puts the arm first in `R_LIBS` for every runner, followed by the libraries that hold `bench` and, when installed, `arrow` for the optional Arrow row.
   Every arm of mizu, pymizu and libmizu is a link-time-optimised build, so the three sets of records describe one build profile; a default `R CMD INSTALL`, as CRAN builds it, has no LTO.
   `bench` is declared in the Config/Needs/bench field of `DESCRIPTION`, not in Suggests: `dev/` is build-ignored and the built package never uses it.
 - `dev/bench/records/<id>.json` — one record file per platform, and the generated tables in `dev/bench/notes.md`. Only the driver writes either.
@@ -107,7 +107,7 @@ To add one from scratch:
 
 1. **Requirements.** macOS or Linux on a 64-bit machine.
    `git`, `python3` for the driver (stdlib-only), and R with the toolchain it builds packages with.
-   Install the R package `bench` (the Config/Needs/bench field of `DESCRIPTION`) into R's own library or the user library; mizu has no other dependency.
+   Install the R package `bench` (the Config/Needs/bench field of `DESCRIPTION`) into R's own library or the user library; mizu has no other dependency. The optional Arrow row additionally needs `arrow`.
    An arm is built with `R CMD INSTALL`, so mizu itself need not be installed.
    Arms and results live under the user cache (`~/Library/Caches/mizu-bench` on macOS, `$XDG_CACHE_HOME/mizu-bench` or `~/.cache/mizu-bench` on Linux; `MIZU_BENCH_CACHE` overrides it), never in the checkout.
 2. **Checkout.** Clone this repository at `main` with its release tags (`git fetch --tags`), and libmizu beside it as `../libmizu`.

@@ -418,6 +418,7 @@ static const R_CallMethodDef CallEntries[] = {
   MIZU_CALL_ENTRY("mizu_zc_armed_bytes", mizu_zc_armed_bytes_call, 0),
   MIZU_CALL_ENTRY("mizu_zc_gc_boundary_set", mizu_zc_gc_boundary_set_call, 1),
   MIZU_CALL_ENTRY("mizu_pool_zc_info", mizu_pool_zc_info, 1),
+  MIZU_CALL_ENTRY("mizu_arrow_stream_alloc", mizu_arrow_stream_alloc, 0),
   MIZU_CALL_ENTRY("mizu_arrow_export", mizu_arrow_export_call, 3),
 #ifdef MIZU_TEST_HOOKS
   MIZU_CALL_ENTRY("mizu_test_notify_longjmp", mizu_test_notify_longjmp, 1),

@@ -11,6 +11,7 @@
 
 ## Improvements
 
+* `mizu_send()` no longer requires nanoarrow for Arrow tables and record batch readers with supported column types.
 * Faster `mizu_collect_any()` when any task has finished and `mizu_collect_all()` when every task has finished.
 * Faster `mizu_as_arrow()` exports and sends of atomic vectors and data frames to Python.
 * Arrow table sends and re-sends are faster. Tables with missing values or factor columns, nested tables, and by-value sends all benefit.

@@ -1,6 +1,6 @@
 /* The Arrow frame paths (arrow.c): the send side a thin gate over the
    core's Arrow frame writer (the vendored mizu_arrow_* ext surface), with
-   nanoarrow as the R-level source of the ABI structs (R/arrow.R's
+   Arrow's direct C export or nanoarrow supplying the ABI structs (R/arrow.R's
    helpers); the receive side the fused decide-and-fill behind
    mizu_as_arrow(). Channels and pools. */
 
@@ -57,9 +57,13 @@ void mizu_arrow_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
                         mizu_r_handle *ctx, uint32_t caps,
                         mizu_stage_fn reenter);
 
-/* The pull: as_nanoarrow_array_stream(x) at R level (the one R call left —
-   arrow's own S3 export dominates the pull cost), then the schema probe
-   and every batch pull in C off the stream extptr. The pulled structs are
+/* A fresh empty ArrowArrayStream behind an extptr finalizer. */
+SEXP mizu_arrow_stream_alloc(void);
+
+/* The pull: Arrow's direct C export for ArrowTabular / RecordBatchReader,
+   as_nanoarrow_array_stream(x) for nanoarrow objects (one R call), then the
+   schema probe and every batch pull in C off the stream extptr. The pulled
+   structs are
    owned behind a fresh extptr whose finalizer releases them (the bails' R
    calls run while batches are C-owned); a non-struct schema other than
    date64 marks the extptr instead and keeps the unconsumed stream on its

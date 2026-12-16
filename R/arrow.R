@@ -1,13 +1,13 @@
-# The Arrow send path's R half (called from src/arrow.c): nanoarrow is the
-# hub. The pull (mizu_arrow_pull) keeps the one R call
-# (as_nanoarrow_array_stream — arrow's own S3 export) and reads the schema
-# and batches off the stream extptr in C. Struct streams the core can frame
-# write straight off those batches; non-struct streams other than bare date64
-# and unsupported nested tables convert through the bails below. Neither bail
-# re-streams x: a released stream errors on a re-read, a consumed-but-unreleased
-# one yields zero batches,
-# and a re-streamed RecordBatchReader likewise (nanoarrow 0.9.0 behaviour)
-# — the bails hold the pulled batches or the unconsumed stream.
+# The Arrow send path's R half (called from src/arrow.c): Arrow producers
+# export straight into a mizu-owned stream; nanoarrow objects use nanoarrow's
+# stream adapter. The pull (mizu_arrow_pull) keeps the one R call and reads the
+# schema and batches off the stream extptr in C. Struct streams the core can
+# frame write straight off those batches; non-struct streams other than bare
+# date64 and unsupported nested tables convert through the bails below. Neither
+# bail re-streams x: a released stream errors on a re-read, a
+# consumed-but-unreleased one yields zero batches, and a re-streamed
+# RecordBatchReader likewise (nanoarrow 0.9.0 behaviour) — the bails hold the
+# pulled batches or the unconsumed stream.
 
 nano <- new.env(parent = emptyenv())
 
@@ -21,6 +21,13 @@ arrow_kind <- c(
   raw = 6L,
   double_copy = 7L
 )
+
+arrow_producer_stream <- function(x) {
+  stream <- .Call(mizu_arrow_stream_alloc)
+  reader <- arrow::as_record_batch_reader(x)
+  reader$export_to_c(stream)
+  stream
+}
 
 arrow_ns <- function() {
   ns <- nano$ns
