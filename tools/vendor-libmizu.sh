@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="6476a50274a37cb852c5d47aabfefef4b920834e"  # libmizu: Retry indefinite POSIX parks after nominal timeouts
+PIN="1ce6a23744bcb671892286700f110385762ef704"  # libmizu: Fix indefinite park test race and add CI job timeouts (#52)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
