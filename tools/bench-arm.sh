@@ -54,10 +54,13 @@ build)
   [ $# -eq 2 ] || usage
   src=$1
   arm=$2
-  # The dependency library is wherever this R finds `bench`, read before the
-  # user library is pinned away. It follows the arm on every runner's path.
+  # The dependency libraries are wherever this R finds `bench` and the
+  # optional Arrow row's producer, read before the user library is pinned away.
   deps=$(Rscript --vanilla -e \
-    'cat(dirname(find.package("bench", quiet = TRUE)))') || deps=
+    'bench <- find.package("bench", quiet = TRUE)
+    if (!length(bench)) quit(status = 1)
+    arrow <- find.package("arrow", quiet = TRUE)
+    cat(paste(unique(dirname(c(bench, arrow))), collapse = ":"))') || deps=
   if [ -z "$deps" ]; then
     echo "bench-arm.sh: the R package 'bench' is not installed" \
       "(Config/Needs/bench in DESCRIPTION)" >&2

@@ -49,23 +49,26 @@ int mizu_arrow_check(SEXP x) {
 /* The R helpers, cached on first use on the precious root (they do not
    exist when R_init_mizu runs — the namespace's R code loads after the
    DLL — and the lookups otherwise repeat per send); the namespace itself
-   rides the shared memo mizu_r_ns(). The nanoarrow namespace and its
-   entry points sit behind the requireNamespace gate (mizu:::arrow_ns),
-   cached by nano_gate on the first pull. */
+   rides the shared memo mizu_r_ns(). Nanoarrow's namespace and entry
+   points sit behind its requireNamespace gate, cached by nano_gate only
+   for nanoarrow-native inputs. */
 static void arrow_ns(void) {
   /* The guard is this path's own slot: verbs_pool.c's map_collect_fn
      populates the namespace memo without the Arrow helpers. */
   if (mizu_priv(MIZU_PRIV_FN_ARROW_NS) != R_NilValue) return;
   SEXP mizu_ns = PROTECT(mizu_r_ns());
   SEXP fn_arrow_ns = PROTECT(Rf_findFun(Rf_install("arrow_ns"), mizu_ns));
+  SEXP fn_arrow_stream =
+    PROTECT(Rf_findFun(Rf_install("arrow_producer_stream"), mizu_ns));
   SEXP fn_arrow_to_value =
     PROTECT(Rf_findFun(Rf_install("arrow_to_value"), mizu_ns));
   SEXP fn_batches_to_value =
     PROTECT(Rf_findFun(Rf_install("arrow_batches_to_value"), mizu_ns));
   mizu_priv_set(MIZU_PRIV_FN_ARROW_NS, fn_arrow_ns);
+  mizu_priv_set(MIZU_PRIV_FN_ARROW_STREAM, fn_arrow_stream);
   mizu_priv_set(MIZU_PRIV_FN_ARROW_TO_VALUE, fn_arrow_to_value);
   mizu_priv_set(MIZU_PRIV_FN_BATCHES_TO_VALUE, fn_batches_to_value);
-  UNPROTECT(4);
+  UNPROTECT(5);
 }
 
 /* fn() in the mizu namespace, the fresh result returned UNPROTECTED. */
@@ -92,7 +95,7 @@ static SEXP arrow_call2(SEXP fn, SEXP arg1, SEXP arg2) {
   return out;
 }
 
-/* The requireNamespace gate: the first pull evals mizu:::arrow_ns() (its
+/* Nanoarrow-native inputs: the first pull evals mizu:::arrow_ns() (its
    error is the "nanoarrow required" text) and caches the namespace and
    entry points it returns. */
 static void nano_gate(void) {
@@ -197,12 +200,40 @@ NORET static void arrow_stream_raise(ArrowArrayStream *st) {
   );
 }
 
+static void arrow_stream_finalize(SEXP xp) {
+  ArrowArrayStream *st = (ArrowArrayStream *) R_ExternalPtrAddr(xp);
+  if (st == NULL) return;
+  if (st->release != NULL) st->release(st);
+  free(st);
+  R_ClearExternalPtr(xp);
+}
+
+SEXP mizu_arrow_stream_alloc(void) {
+  SEXP xp = PROTECT(
+    R_MakeExternalPtr(NULL, Rf_install("mizu_arrow_stream"), R_NilValue)
+  );
+  ArrowArrayStream *st = (ArrowArrayStream *) calloc(1, sizeof *st);
+  if (st == NULL) Rf_error("mizu: allocation failure");
+  R_SetExternalPtrAddr(xp, st);
+  R_RegisterCFinalizerEx(xp, arrow_stream_finalize, TRUE);
+  UNPROTECT(1);
+  return xp;
+}
+
+static SEXP arrow_source_stream(SEXP x) {
+  if (TYPEOF(x) == ENVSXP) {
+    arrow_ns();
+    return arrow_call1(mizu_priv(MIZU_PRIV_FN_ARROW_STREAM), x);
+  }
+  nano_gate();
+  return arrow_call1(mizu_priv(MIZU_PRIV_FN_AS_STREAM), x);
+}
+
 /* Sending a stream consumes it: a streaming RecordBatchReader is fully
    materialized at send, source bytes and region resident at once (inherent
    to the one-region design). */
 SEXP mizu_arrow_pull(SEXP x) {
-  nano_gate();
-  SEXP stream = PROTECT(arrow_call1(mizu_priv(MIZU_PRIV_FN_AS_STREAM), x));
+  SEXP stream = PROTECT(arrow_source_stream(x));
   ArrowArrayStream *st = (ArrowArrayStream *) R_ExternalPtrAddr(stream);
   SEXP xp = PROTECT(
     R_MakeExternalPtr(NULL, Rf_install("mizu_arrow_held"), stream)
@@ -242,8 +273,8 @@ SEXP mizu_arrow_pull(SEXP x) {
     if (a->release == NULL) break;    /* the end of the stream */
     hd->nbatches++;
   }
-  /* the stream is consumed: release it C-side (nanoarrow's finalizer
-     no-ops on a NULL release) and drop the husk from the prot */
+  /* the stream is consumed: release it C-side (its finalizer no-ops on a
+     NULL release) and drop the husk from the prot */
   if (st->release != NULL) {
     st->release(st);
     st->release = NULL;

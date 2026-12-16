@@ -867,6 +867,7 @@ enum {
                                   (borrowed there) */
   MIZU_PRIV_MIZU_NS,           /* the mizu namespace memo (mizu_r_ns) */
   MIZU_PRIV_FN_ARROW_NS,
+  MIZU_PRIV_FN_ARROW_STREAM,
   MIZU_PRIV_FN_ARROW_TO_VALUE,
   MIZU_PRIV_FN_BATCHES_TO_VALUE,
   MIZU_PRIV_NANO_NS,           /* arrow.c: the nanoarrow namespace */

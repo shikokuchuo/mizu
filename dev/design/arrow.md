@@ -10,8 +10,7 @@ Keep this file current in the same change that alters the behaviour it describes
 Arrow data is its own path, not the value tiers: the vendored core's `arrow.c` writes the Arrow C Data Interface → MIZL frame (shared with pymizu as the byte-identity proof).
 The send gate lives on both stage hooks (`mizu_r_stage_channel` and, same-language only, `mizu_r_stage_pool` — the foreign result policy stays byte-identical; on the pool it serves task results,
 a submitted table being always nested): `mizu_arrow_check` (two TYPEOF compares ahead of any `inherits`) routes to `mizu_arrow_stage_r`,
-which pulls the ABI structs through nanoarrow (`src/arrow.c`'s `mizu_arrow_pull`: the `as_nanoarrow_array_stream(x)` export at R level,
-then the schema probe and every batch pull in C off the stream extptr; a stream is fully materialized at send) and size-pre-gates: past the gate it calls the core's `mizu_arrow_stage`,
+which pulls the ABI structs through the producer's C export (`src/arrow.c`'s `mizu_arrow_pull`: ArrowTabular / RecordBatchReader inputs export straight into a mizu-owned stream through `arrow::as_record_batch_reader()` and `export_to_c()`, nanoarrow inputs through `as_nanoarrow_array_stream(x)`; then the schema probe and every batch pull run in C off the stream extptr, and a stream is fully materialized at send) and size-pre-gates: past the gate it calls the core's `mizu_arrow_stage`,
 at or under it one 'I' stream is written straight off the Arrow buffers (the core's capacity-taking `mizu_arrow_write_ix`: NULL sizing ignores capacity, each write gets the reservation's exact `n`,
 and an insufficient capacity or count mismatch declines before publication) over the INLINE / arena / SHM_RAW tiers, aux keeperless — no convert back, no serialize pass,
 the same-language read paths dispatching the 0x49 first byte to the interop reader (`mizu_stream_read`, as they always did the foreign form).
