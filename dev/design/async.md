@@ -57,7 +57,7 @@ and a word the batch left live (the DIED take-back) keeps its entry enrolled; th
 the single collect's unprotected-product discipline not surviving a batch; the pool arm is sticky:
 it survives the registry emptying (a settle or a timeout detach never disarms) and drops only on a wake that finds nothing enrolled,
 the scan's `worked` flag telling that spurious first scan from the drain's own closing scan; `mizu_pool_notify_remove` (a timeout) and `mizu_pool_notify_find` (the cached-promise lookup).
-The map kind's verdict is `mizu_map_runners_done` (map.c: terminal or abandonable per runner).
+The map kind's verdict is `mizu_map_runners_done` (map.c: terminal or abandonable per runner). Its all-workers-gone watchdog cancels and drains a region map; for an inline map, whose pending chunks cannot be abandoned through a region, it removes the waiter and settles directly through the fixed-chunk collector's death verdict.
 The blocking collect verbs' refusal ("one consumer per result") is `mizu_r_notify_refuse` inside the C veneers — one pointer test when nothing is enrolled, so the sync rows pay nothing.
 The task kind settles the scan's preset `value` (a `mizu_caught` box rejects; the call-site settle of an already-terminal task falls back to `mizu_pool_collect_settle` — every failure boxed,
 no handler frame per task); the collective forms keep one tryCatch per collection.

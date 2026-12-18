@@ -425,6 +425,42 @@ test_that("a map queued behind a doomed worker fails as died, not a hang", {
   expect_true(mizu_pool_stop(p, timeout = 10))
 })
 
+test_that("queued inline and streaming maps fail as died, not a timeout", {
+  skip_if_no_child_mizu()
+  check <- function(kind) {
+    p <- parked_pool(1L)
+    on.exit(mizu_pool_stop(p, timeout = 10))
+    blocker <- mizu_submit(p, {
+      Sys.sleep(30)
+      1
+    })
+    expect_true(wait_until(
+      mizu_pool_dump(p)[["workers"]][["in_flight"]][1L] != -1L
+    ))
+    f <- if (kind == "spec") mizu_call("base::identity") else identity
+    m <- mizu_map(
+      p,
+      1:4,
+      f,
+      .n_chunks = 2L,
+      .stream = kind != "inline"
+    )
+    if (kind == "inline") {
+      expect_type(m[["st"]][["blob"]], "raw")
+    }
+    pid <- mizu_pool_dump(p)[["workers"]][["pid"]][1L]
+    kill_hard(pid)
+    e <- tryCatch(mizu_collect(m, timeout = 3), error = identity)
+    expect_s3_class(e, "mizu_error_worker_died")
+    expect_identical(e[["slot"]], NA_integer_)
+    expect_identical(e[["pid"]], NA)
+    expect_identical(e[["lost"]], cbind(lo = c(1, 3), hi = c(2, 4)))
+  }
+  for (kind in c("inline", "native", "spec")) {
+    check(kind)
+  }
+})
+
 test_that("a runner's announce lost to a help beat still fails as died", {
   skip_if_no_child_mizu()
   # a help beat's nested claim overwrites the runner's announce and its

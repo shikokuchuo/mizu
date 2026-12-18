@@ -480,6 +480,42 @@ SEXP mizu_map_xslice(SEXP x, SEXP lo_sexp, SEXP hi_sexp) {
   }
 }
 
+SEXP mizu_map_xlist_slice(SEXP x, SEXP lo_sexp, SEXP hi_sexp) {
+  const SEXPTYPE xt = TYPEOF(x);
+  switch (xt) {
+  case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP: case RAWSXP:
+  case STRSXP: case VECSXP: case EXPRSXP:
+    break;
+  default:
+    Rf_error("mizu: unsupported stream slice type");
+  }
+  uint64_t nr;
+  const R_xlen_t l0 = map_stream_range(x, lo_sexp, hi_sexp, &nr);
+  const R_xlen_t len = (R_xlen_t) nr;
+  const int i64 = xt == REALSXP && mizu_view_is_int64_any(x);
+  SEXP out = PROTECT(Rf_allocVector(VECSXP, len));
+  for (R_xlen_t i = 0; i < len; i++) {
+    const R_xlen_t idx = l0 + i;
+    SEXP elt;
+    switch (xt) {
+    case VECSXP: case EXPRSXP:
+      elt = VECTOR_ELT(x, idx);
+      break;
+    case LGLSXP:  elt = Rf_ScalarLogical(LOGICAL_ELT(x, idx)); break;
+    case INTSXP:  elt = Rf_ScalarInteger(INTEGER_ELT(x, idx)); break;
+    case REALSXP: elt = Rf_ScalarReal(REAL_ELT(x, idx)); break;
+    case CPLXSXP: elt = Rf_ScalarComplex(COMPLEX_ELT(x, idx)); break;
+    case RAWSXP:  elt = Rf_ScalarRaw(RAW_ELT(x, idx)); break;
+    case STRSXP:  elt = Rf_ScalarString(STRING_ELT(x, idx)); break;
+    default:      Rf_error("mizu: unsupported stream slice type");
+    }
+    SET_VECTOR_ELT(out, i, elt);
+    if (i64) Rf_classgets(elt, mizu_view_int64_class);
+  }
+  UNPROTECT(1);
+  return out;
+}
+
 /* Template-path write of element e's value at its disjoint output-area
    offset. "Like vapply" means exactly vapply, coercions included: exact
    type memcpys, an upward coercion (logical -> integer -> double ->

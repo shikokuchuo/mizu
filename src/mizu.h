@@ -1081,6 +1081,7 @@ SEXP mizu_map_is_template(SEXP);
 SEXP mizu_map_n_morsels(SEXP);
 SEXP mizu_map_slice(SEXP, SEXP, SEXP);
 SEXP mizu_map_xslice(SEXP, SEXP, SEXP);
+SEXP mizu_map_xlist_slice(SEXP, SEXP, SEXP);
 SEXP mizu_map_write(SEXP, SEXP, SEXP);
 SEXP mizu_map_gather(SEXP);
 SEXP mizu_map_gather_into(SEXP, SEXP, SEXP);

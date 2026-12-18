@@ -385,6 +385,7 @@ static const R_CallMethodDef CallEntries[] = {
   MIZU_CALL_ENTRY("mizu_map_n_morsels", mizu_map_n_morsels, 1),
   MIZU_CALL_ENTRY("mizu_map_slice", mizu_map_slice, 3),
   MIZU_CALL_ENTRY("mizu_map_xslice", mizu_map_xslice, 3),
+  MIZU_CALL_ENTRY("mizu_map_xlist_slice", mizu_map_xlist_slice, 3),
   MIZU_CALL_ENTRY("mizu_map_write", mizu_map_write, 3),
   MIZU_CALL_ENTRY("mizu_map_gather", mizu_map_gather, 1),
   MIZU_CALL_ENTRY("mizu_map_gather_into", mizu_map_gather_into, 3),

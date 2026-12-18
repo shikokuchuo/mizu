@@ -234,6 +234,53 @@ test_that("a spec map streams over foreign workers", {
   }
 })
 
+test_that("foreign spec streams match whole descriptor-carried inputs", {
+  py <- skip_if_no_pymizu()
+  launcher <- mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  p <- mizu_pool(2L, launcher = launcher)
+  on.exit(mizu_pool_stop(p))
+  cp <- channel_pair()
+  on.exit(channel_end(cp), add = TRUE)
+
+  f <- mizu_call(.source = "x")
+  i64 <- structure(
+    rep(c(1, -2, 2^53 + 2, 42), length.out = 10000L),
+    class = "integer64"
+  )
+  mizu_send(cp[["host"]], i64)
+  v <- mizu_recv(cp[["peer"]], 5)
+  whole <- mizu_collect(mizu_map(p, v, f))
+  plain <- function(x) {
+    lapply(x, function(elt) {
+      if (inherits(elt, "integer64")) unclass(elt) else elt
+    })
+  }
+  for (chunks in c(1L, 7L, 100L)) {
+    got <- mizu_collect(mizu_map(
+      p,
+      v,
+      f,
+      .stream = TRUE,
+      .n_chunks = chunks
+    ))
+    expect_identical(plain(got), plain(whole))
+    expect_identical(lapply(got, class), lapply(whole, class))
+  }
+
+  x <- setNames(as.list(letters[1:20]), letters[1:20])
+  whole <- mizu_collect(mizu_map(p, x, mizu_call("builtins.str")))
+  expect_identical(
+    mizu_collect(mizu_map(
+      p,
+      x,
+      mizu_call("builtins.str"),
+      .stream = TRUE,
+      .n_chunks = 7L
+    )),
+    whole
+  )
+})
+
 test_that("a streaming spec map keeps seed invariance across chunkings", {
   py <- skip_if_no_pymizu()
   launcher <- mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)

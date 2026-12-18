@@ -212,11 +212,12 @@ mono_time <- function() .Call(mizu_now_call)
 #' non-streaming map's serialization-free slicing. A streaming map with R
 #' workers shares one description of the map with every worker, and each worker
 #' reads that description at most once. A [mizu_call()] spec as `.f` streams
-#' too, over workers of any language. On a one-shot map, each chunk in the
-#' window stages a small shared region of its own (the slice plus the task that
-#' runs on it, one runner task per chunk), removed as soon as the chunk
-#' completes. A prepared streaming spec map instead keeps one region per window
-#' slot and refills it between chunks and runs. It requires a raw-section
+#' too, over workers of any language. Descriptor-carried inputs are sliced one
+#' chunk at a time without first expanding the whole input. A one-shot raw-x
+#' map reuses one small shared region per window slot within the call and closes
+#' every slot when the call ends; descriptor-carried chunks instead close their
+#' region as each chunk completes. A prepared streaming spec map keeps its slots
+#' between runs. It requires a raw-section
 #' eligible `.x` (a non-ALTREP logical, integer, double, complex or raw vector,
 #' or class-only integer64); a list or other descriptor-carried input errors at
 #' preparation. Shared-memory use stays
@@ -420,10 +421,19 @@ map_cond_cancelled <- function() {
   )
 }
 
+map_close_wraps <- function(st) {
+  if (!is.null(st[["wraps"]])) {
+    for (w in st[["wraps"]]) {
+      if (!is.null(w)) .Call(mizu_map_close, w)
+    }
+    st[["wraps"]] <- vector("list", length(st[["wraps"]]))
+  }
+  invisible()
+}
+
 # Finish a clean collect: a prepared handle gets its state back (unless a
-# view consumed the region); a one-shot non-view region has no owner left,
-# so unlink it now rather than leaving its x copy and output area to a
-# later GC. Blob and spec-stream maps have no main region to close.
+# view consumed the region); one-shot regions and transient stream slots
+# close now rather than waiting for GC.
 map_collect_clean <- function(m, st) {
   if (isTRUE(st[["consumed"]])) {
     return(invisible())
@@ -431,8 +441,13 @@ map_collect_clean <- function(m, st) {
   pm <- m[["pm"]]
   if (!is.null(pm)) {
     pm[["st"]] <- st
-  } else if (!is.null(st[["wrap"]])) {
-    .Call(mizu_map_close, st[["wrap"]])
+  } else {
+    if (!is.null(st[["wrap"]])) {
+      .Call(mizu_map_close, st[["wrap"]])
+    }
+    if (isTRUE(st[["stream"]]) && isTRUE(st[["spec"]])) {
+      map_close_wraps(st)
+    }
   }
   invisible()
 }
@@ -924,11 +939,11 @@ map_rearm <- function(pool, st, seed) {
   } else {
     st[["seed_state"]] <- map_seed_state(seed)
   }
+  caps <- map_caps(pool)
+  st[["live0"]] <- caps[["live"]]
   if (is.null(st[["blob"]])) {
-    caps <- map_caps(pool)
     st[["gen"]] <- .Call(mizu_map_reset, st[["wrap"]])
     st[["R"]] <- map_runner_count(caps, st[["nm"]])
-    st[["live0"]] <- caps[["live"]]
     st[["handles"]] <- vector("list", st[["R"]])
   } else {
     st[["handles"]] <- vector("list", st[["C"]])
@@ -962,6 +977,7 @@ map_rearm_stream <- function(pool, st, seed) {
     st[["seed_state"]] <- map_seed_state(seed)
   }
   caps <- map_caps(pool)
+  st[["live0"]] <- caps[["live"]]
   if (!spec) {
     .Call(mizu_map_reset, st[["wrap"]])
   }
@@ -1198,6 +1214,7 @@ map_stage <- function(
     )
     st[["C"]] <- max(1L, as.integer(C))
     map_set_ranges(st, n)
+    st[["live0"]] <- caps[["live"]]
     st[["handles"]] <- vector("list", st[["C"]])
   } else {
     # region path: x rides its own bare-byte section when the gate admits
@@ -1336,10 +1353,11 @@ map_stream_spec_x_check <- function(
 # mizu_map_stage with x = NULL: one code path and the worker's ctx cache.
 # Its morsel geometry is inert (no streaming path claims, cursors, or
 # reads the cancel word; fail-fast rides task-level cancellation over the
-# bounded window), so one morsel keeps the header minimal. A one-shot spec
-# chunk stages its own region and closes it at its turn; a prepared spec
-# stream instead keeps W raw-x slots, each reset to generation > 0 and
-# refilled by reset + swap (or a fresh restage when its shape differs).
+# bounded window), so one morsel keeps the header minimal. Raw-x spec
+# streams keep W slots, reset and swapped after their first use (or fresh
+# restaged when the shape differs). One-shot slots close with the call;
+# prepared slots stay with the handle. Descriptor-x chunks stage generation
+# zero and close at their turn.
 map_stage_stream <- function(
   pool,
   x,
@@ -1376,6 +1394,7 @@ map_stage_stream <- function(
   chunks <- map_check_chunks(chunks)
   st[["chunks"]] <- chunks
   map_stream_geometry(st, caps)
+  st[["live0"]] <- caps[["live"]]
 
   if (spec) {
     # The chunk's raw x section takes exactly map_stage's verdicts (a bare,
@@ -1388,13 +1407,10 @@ map_stage_stream <- function(
     if (prepared) {
       map_stream_spec_x_check(x, xraw)
     }
-    if (!xraw) {
-      x <- as.list(x)
-      st[["x"]] <- x
-    }
     ident <- if (is.null(ident)) .Call(mizu_pool_ident, pool) else ident
     st[["pymap"]] <- ident[[1L]] != lang_r
     st[["xraw"]] <- xraw
+    st[["slot_reuse"]] <- xraw
     st[["f"]] <- f
     st[["lang"]] <- ident[[1L]]
     st[["prepared"]] <- prepared
@@ -1423,6 +1439,13 @@ map_stage_stream <- function(
         st[["gens"]][[k]] <- .Call(mizu_map_reset, sr[[2L]])
         st[["slot_n"]][[k]] <- st[["hi"]][[k]] - st[["lo"]][[k]] + 1
       }
+    } else if (xraw) {
+      st[["wraps"]] <- vector("list", st[["W"]])
+      st[["names"]] <- character(st[["W"]])
+      st[["gens"]] <- numeric(st[["W"]])
+      st[["slot_n"]] <- numeric(st[["W"]])
+      st[["slot_of"]] <- integer(st[["C"]])
+      st[["primed"]] <- rep(FALSE, st[["W"]])
     } else {
       st[["wraps"]] <- vector("list", st[["C"]])
     }
@@ -1489,7 +1512,7 @@ map_stream_stage_spec <- function(st, k) {
     .Call(
       mizu_interop_map_desc_call,
       st[["f"]],
-      st[["x"]][lo:hi],
+      .Call(mizu_map_xlist_slice, st[["x"]], lo, hi),
       st[["lang"]]
     )
   }
@@ -1518,10 +1541,9 @@ map_stream_stage_spec <- function(st, k) {
 # Refill the window up to W (or C). FALSE marks the state timed out — the
 # deadline expired before or inside a ring-space wait. The pre-check ahead
 # of each payload build mirrors map_submit's: a nested submit never waits
-# on ring space, so an expired deadline must be caught here. The one-shot spec
-# variant stages a fresh generation-0 region; the prepared variant re-arms its
-# freed slot. Both submit one kind-2 runner, with the seed pair offset by the
-# chunk base.
+# on ring space, so an expired deadline must be caught here. Raw-x slots
+# stage lazily, then re-arm after collection; descriptor-x chunks stage
+# generation 0 each time. Every runner's seed pair offsets by the chunk base.
 map_stream_refill <- function(pool, st, deadline, reuse = NULL) {
   C <- st[["C"]]
   W <- min(st[["W"]], C)
@@ -1535,10 +1557,16 @@ map_stream_refill <- function(pool, st, deadline, reuse = NULL) {
     }
     h <- if (spec) {
       lo <- st[["lo"]][[next_k]]
-      if (isTRUE(st[["prepared"]])) {
+      if (isTRUE(st[["slot_reuse"]])) {
         s <- if (next_k <= W) next_k else reuse
         n_k <- st[["hi"]][[next_k]] - lo + 1
-        if (!st[["primed"]][[s]]) {
+        if (is.null(st[["wraps"]][[s]])) {
+          sr <- map_stream_stage_spec(st, next_k)
+          st[["wraps"]][[s]] <- sr[[2L]]
+          st[["names"]][[s]] <- sr[[1L]]
+          st[["gens"]][[s]] <- 0
+          st[["slot_n"]][[s]] <- n_k
+        } else if (!st[["primed"]][[s]]) {
           if (st[["slot_n"]][[s]] == n_k) {
             wrap <- st[["wraps"]][[s]]
             st[["gens"]][[s]] <- .Call(mizu_map_reset, wrap)
@@ -1707,24 +1735,64 @@ map_stream_fail <- function(st, v, k, spec) {
   stop(errs[[which.min(idx)]])
 }
 
+map_fixed_died <- function(st, outstanding) {
+  lost <- outstanding[vapply(
+    outstanding,
+    function(k) {
+      h <- st[["handles"]][[k]]
+      !is.null(h) &&
+        .Call(mizu_pool_task_state, h) %in%
+          c("pending", "running", "died")
+    },
+    logical(1L)
+  )]
+  map_cancel(st)
+  stop_worker_died(
+    NA_integer_,
+    NA,
+    cbind(lo = st[["lo"]][lost], hi = st[["hi"]][lost])
+  )
+}
+
 # One streaming turn: collect the next completed chunk (parking on
 # collect_any against the remaining deadline), splice generic results into
 # place (template results are already in the region's output area; the
 # chunk's NULL result is drained and dropped), and refill.
 map_stream_turn <- function(pool, st, deadline) {
   oi <- st[["oi"]]
-  remaining <- deadline - mono_time()
-  v <- if (remaining > 0) {
-    tryCatch(
-      .Call(mizu_pool_collect_any, st[["handles"]][oi], remaining),
-      error = identity
-    )
-  } else {
-    .Call(mizu_map_timeout_call)
-  }
-  if (inherits(v, "mizu_timeout")) {
-    st[["timed_out"]] <- TRUE
-    return(invisible())
+  last_live_scan <- -Inf
+  repeat {
+    remaining <- deadline - mono_time()
+    v <- if (remaining > 0) {
+      tryCatch(
+        .Call(
+          mizu_pool_collect_any,
+          st[["handles"]][oi],
+          min(remaining, 0.05)
+        ),
+        error = identity
+      )
+    } else {
+      .Call(mizu_map_timeout_call)
+    }
+    if (!inherits(v, "mizu_timeout")) {
+      break
+    }
+    now <- mono_time()
+    if (now >= deadline) {
+      st[["timed_out"]] <- TRUE
+      return(invisible())
+    }
+    if (
+      st[["live0"]] > 0L &&
+        now - last_live_scan >= 1 &&
+        {
+          last_live_scan <- now
+          map_workers_gone(pool)
+        }
+    ) {
+      map_fixed_died(st, oi)
+    }
   }
   # an infrastructure error from collect_any (pool stopped, owner dead)
   # carries no position stamp — fail with it, not a subscript error
@@ -1742,10 +1810,10 @@ map_stream_turn <- function(pool, st, deadline) {
   if (spec) {
     lo <- st[["lo"]][[k]]
     hi <- st[["hi"]][[k]]
-    prepared <- isTRUE(st[["prepared"]])
-    s <- if (prepared) st[["slot_of"]][[k]] else k
+    reusable <- isTRUE(st[["slot_reuse"]])
+    s <- if (reusable) st[["slot_of"]][[k]] else k
     wrap <- st[["wraps"]][[s]]
-    if (!prepared) {
+    if (!reusable) {
       st[["wraps"]][k] <- list(NULL)
     }
     if (st[["direct"]]) {
@@ -1765,7 +1833,7 @@ map_stream_turn <- function(pool, st, deadline) {
         1
       )
     }
-    if (!prepared) {
+    if (!reusable) {
       .Call(mizu_map_close, wrap)
     }
   } else if (!st[["direct"]]) {
@@ -1783,7 +1851,7 @@ map_stream_turn <- function(pool, st, deadline) {
     pool,
     st,
     deadline,
-    if (spec && isTRUE(st[["prepared"]])) s
+    if (spec && isTRUE(st[["slot_reuse"]])) s
   )
   invisible()
 }
@@ -1937,28 +2005,55 @@ map_collect <- function(
     }
   }
   if (!is.null(st[["blob"]])) {
-    for (k in seq_len(st[["C"]])) {
+    if (doomed0) {
+      map_fixed_died(st, seq_len(st[["C"]]))
+    }
+    last_live_scan <- -Inf
+    k <- 1L
+    while (k <= st[["C"]]) {
+      now <- mono_time()
+      if (now >= deadline) {
+        map_cancel(st)
+        return(.Call(mizu_map_timeout_call))
+      }
       # terminal outcomes come back mizu_caught-boxed (only C boxes, so an
       # OK result that is itself a condition stays bare) — no handler frame
-      v <- .Call(mizu_pool_collect_try, st[["handles"]][[k]], deadline)
-      # terminal outcomes are all classed; a bare value skips every check
-      if (is.object(v)) {
-        if (inherits(v, "mizu_caught")) {
-          v <- v[[1L]]
-          map_cancel(st)
-          if (inherits(v, "mizu_error_worker_died")) {
-            elts <- cbind(lo = st[["lo"]][[k]], hi = st[["hi"]][[k]])
-            stop_worker_died(v[["slot"]], v[["pid"]], elts)
-          }
-          stop(v)
-        }
-        if (inherits(v, "mizu_timeout")) {
+      v <- .Call(
+        mizu_pool_collect_try,
+        st[["handles"]][[k]],
+        min(deadline, now + 0.05)
+      )
+      if (inherits(v, "mizu_timeout")) {
+        now <- mono_time()
+        if (now >= deadline) {
           map_cancel(st)
           return(v)
         }
+        if (
+          st[["live0"]] > 0L &&
+            now - last_live_scan >= 1 &&
+            {
+              last_live_scan <- now
+              map_workers_gone(st[["pool"]])
+            }
+        ) {
+          map_fixed_died(st, k:st[["C"]])
+        }
+        next
+      }
+      # terminal outcomes are all classed; a bare value skips every check
+      if (is.object(v) && inherits(v, "mizu_caught")) {
+        v <- v[[1L]]
+        map_cancel(st)
+        if (inherits(v, "mizu_error_worker_died")) {
+          elts <- cbind(lo = st[["lo"]][[k]], hi = st[["hi"]][[k]])
+          stop_worker_died(v[["slot"]], v[["pid"]], elts)
+        }
+        stop(v)
       }
       st[["handles"]][k] <- list(NULL)
       .Call(mizu_map_vsplice, out, st[["lo"]][[k]], v, 1)
+      k <- k + 1L
     }
   } else {
     # Region path: collect the R runner handles under the exhausted-runner
@@ -2222,12 +2317,7 @@ map_cancel <- function(st) {
     if (!is.null(h)) .Call(mizu_pool_cancel, h)
   }
   st[["handles"]] <- vector("list", length(st[["handles"]]))
-  if (!is.null(st[["wraps"]])) {
-    for (w in st[["wraps"]]) {
-      if (!is.null(w)) .Call(mizu_map_close, w)
-    }
-    st[["wraps"]] <- vector("list", length(st[["wraps"]]))
-  }
+  map_close_wraps(st)
   invisible()
 }
 

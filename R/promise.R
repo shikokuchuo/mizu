@@ -872,10 +872,16 @@ as.promise.mizu_map <- function(x) {
             map_workers_gone(st[["pool"]])
         ) {
           w[["doomed"]] <- TRUE
-          if (!is.null(st[["wrap"]])) {
+          if (is.null(st[["wrap"]])) {
+            if (.Call(mizu_pool_notify_remove, pool, w)) {
+              settle_waiter(w)
+            } else {
+              pool_drain(state)
+            }
+          } else {
             .Call(mizu_map_cancel_set, st[["wrap"]])
+            pool_drain(state)
           }
-          pool_drain(state)
         } else {
           arm_watchdog()
         }

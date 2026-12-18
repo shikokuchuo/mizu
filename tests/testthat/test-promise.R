@@ -1846,6 +1846,32 @@ test_that("a map promise rejects when every worker dies before any claim", {
   expect_s3_class(o$error, "mizu_error_worker_died")
 })
 
+test_that("an inline map promise rejects when its queued worker dies", {
+  skip_if_no_promises()
+  skip_if_no_child_mizu()
+  p <- mizu_pool(n_workers = 1L)
+  on.exit(mizu_pool_stop(p), add = TRUE)
+  expect_true(wait_until(mizu_pool_info(p)[["parked"]] == 1L))
+  blocker <- mizu_submit(p, {
+    Sys.sleep(30)
+    1
+  })
+  expect_true(wait_until(
+    mizu_pool_dump(p)[["workers"]][["in_flight"]][1L] != -1L
+  ))
+  m <- mizu_map(p, 1:4, identity, .n_chunks = 2L)
+  expect_type(m[["st"]][["blob"]], "raw")
+  o <- observe(promises::as.promise(m))
+  pid <- mizu_pool_dump(p)[["workers"]][["pid"]][1L]
+  kill_hard(pid)
+  expect_true(pump_until(function() settled(o), 10))
+  expect_s3_class(o$error, "mizu_error_worker_died")
+  expect_identical(o$error[["lost"]], cbind(lo = c(1, 3), hi = c(2, 4)))
+  expect_true(m[["done"]])
+  expect_true(m[["settled"]])
+  expect_equal(.Call(mizu:::mizu_pool_notify_count, p), 0L)
+})
+
 test_that("a hard-killed armed consumer's .ntfy socket file survives mizu_prune()", {
   skip_if_no_promises()
   skip_if_no_child_mizu()
