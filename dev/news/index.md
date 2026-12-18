@@ -27,6 +27,9 @@
 
 ### Improvements
 
+- Faster one-shot streaming
+  [`mizu_call()`](https://shikokuchuo.net/mizu/dev/reference/mizu_call.md)
+  maps over ordinary atomic vectors.
 - [`mizu_send()`](https://shikokuchuo.net/mizu/dev/reference/mizu_send.md)
   no longer requires nanoarrow for Arrow tables and record batch readers
   with supported column types.
@@ -55,6 +58,17 @@
 
 ### Fixes
 
+- Queued inline and streaming
+  [`mizu_map()`](https://shikokuchuo.net/mizu/dev/reference/mizu_map.md)
+  calls now report worker death instead of timing out or waiting
+  indefinitely. Promise-armed inline maps reject likewise.
+- Streaming
+  [`mizu_call()`](https://shikokuchuo.net/mizu/dev/reference/mizu_call.md)
+  maps preserve `integer64` elements without bit64 and no longer expand
+  the complete input while slicing compact or shared-memory vectors.
+- A worker death no longer strands queued
+  [`mizu_map()`](https://shikokuchuo.net/mizu/dev/reference/mizu_map.md)
+  work when another worker remains alive.
 - A peer’s message edits during a read no longer corrupt
   [`mizu_recv()`](https://shikokuchuo.net/mizu/dev/reference/mizu_send.md)
   or

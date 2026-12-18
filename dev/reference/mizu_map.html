@@ -344,11 +344,12 @@ each chunk pays an ordinary submit's serialization instead of the
 non-streaming map's serialization-free slicing. A streaming map with R
 workers shares one description of the map with every worker, and each worker
 reads that description at most once. A <code><a href="mizu_call.html">mizu_call()</a></code> spec as <code>.f</code> streams
-too, over workers of any language. On a one-shot map, each chunk in the
-window stages a small shared region of its own (the slice plus the task that
-runs on it, one runner task per chunk), removed as soon as the chunk
-completes. A prepared streaming spec map instead keeps one region per window
-slot and refills it between chunks and runs. It requires a raw-section
+too, over workers of any language. Descriptor-carried inputs are sliced one
+chunk at a time without first expanding the whole input. A one-shot raw-x
+map reuses one small shared region per window slot within the call and closes
+every slot when the call ends; descriptor-carried chunks instead close their
+region as each chunk completes. A prepared streaming spec map keeps its slots
+between runs. It requires a raw-section
 eligible <code>.x</code> (a non-ALTREP logical, integer, double, complex or raw vector,
 or class-only integer64); a list or other descriptor-carried input errors at
 preparation. Shared-memory use stays

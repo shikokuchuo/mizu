@@ -95,9 +95,9 @@ mizu_as_arrow(c(1.5, NA, NaN))$get_next()
 #>  $ length    : int 3
 #>  $ null_count: int 1
 #>  $ offset    : int 0
-#>  $ buffers   :List of 2
-#>   ..$ :<nanoarrow_buffer validity<bool>[8][1 b]> `TRUE FALSE TRUE T...`
-#>   ..$ :<nanoarrow_buffer data<double>[3][24 b]> `1.5 NA NaN`
+#>  $ buffers   : List of 2
+#>   ..$ : <nanoarrow_buffer validity<bool>[8][1 b]> `TRUE FALSE TRUE T...`
+#>   ..$ : <nanoarrow_buffer data<double>[3][24 b]> `1.5 NA NaN`
 #>  $ dictionary: NULL
 #>  $ children  : list()
 ```
