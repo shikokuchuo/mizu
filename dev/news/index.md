@@ -27,6 +27,7 @@
 
 ### Improvements
 
+- Faster pool operations with self-contained payloads.
 - Faster one-shot streaming
   [`mizu_call()`](https://shikokuchuo.net/mizu/dev/reference/mizu_call.md)
   maps over ordinary atomic vectors.

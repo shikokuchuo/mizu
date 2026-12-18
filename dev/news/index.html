@@ -69,7 +69,8 @@
 </ul></div>
 <div class="section level3">
 <h3 id="improvements-development-version">Improvements<a class="anchor" aria-label="anchor" href="#improvements-development-version"></a></h3>
-<ul><li>Faster one-shot streaming <code><a href="../reference/mizu_call.html">mizu_call()</a></code> maps over ordinary atomic vectors.</li>
+<ul><li>Faster pool operations with self-contained payloads.</li>
+<li>Faster one-shot streaming <code><a href="../reference/mizu_call.html">mizu_call()</a></code> maps over ordinary atomic vectors.</li>
 <li>
 <code><a href="../reference/mizu_send.html">mizu_send()</a></code> no longer requires nanoarrow for Arrow tables and record batch readers with supported column types.</li>
 <li>Faster <code><a href="../reference/mizu_collect_any.html">mizu_collect_any()</a></code> when any task has finished and <code><a href="../reference/mizu_collect_all.html">mizu_collect_all()</a></code> when every task has finished.</li>
