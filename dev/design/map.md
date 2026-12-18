@@ -30,11 +30,17 @@ The stages (`map_stage`/`map_submit`/`map_collect`) stay composable so the `pool
 Workers cache map contexts on their handle's prot[2], cleared whole by the idle sweep.
 The x section admits class-only integer64 (`map_x_attrs_ok()` gates the attribute shape on the R side; the `as.list()` coercion keeps every other object) — slices arrive classed,
 and `mizu_map_batch` re-classes the per-element scalars it hands to f.
+A one-shot spec stream retains descriptor-carried x in its original vector or list form and materializes only each chunk's `VECSXP` slice (`mizu_map_xlist_slice`): per-element reads avoid compact-ALTREP expansion and view COW, and class-only integer64 scalars keep their class without bit64.
 An integer64 `.template` stamps the output area `MIZU_TYPE_INT64`: results must be exact integer64 of the template's length (int64 joins no widening lattice),
 copy collect routes through `mizu_wire_alloc`, view collect inherits the class from the vec wrap, and `map_swap_x` compares the mapped wire type (int64 and double share typeof).
 `.seed` derives per-element L'Ecuyer-CMRG streams (the jump kernel is package-local `src/rng.c`, with RngStreams attribution —
 see LICENSE.note) and accepts `c(seed, offset)` to shift every element's stream by `offset`;
 results are batching- and steal-order-invariant. f is srcref-stripped at stage time by the C-level `mizu_strip_srcref` (`src/map.c` — the package has no Imports), and result assembly runs in C.
+
+## Collection death verdicts
+
+Every staged run records the workers live at submission. Region maps keep the pending-runner registry fallback; fixed-chunk inline and streaming collectors park in 50 ms slices and apply the same no-progress registry check at most once a second. A registry verdict cancels outstanding work and raises `mizu_error_worker_died` with `NA` claimant fields and only the pending/running/died ranges, excluding already-successful chunks. A zero-live-worker submission retains the future-join wait.
+An inline map promise's watchdog detaches its waiter and settles through the same collector with the verdict seeded; region promises retain the cancel-and-drain path.
 
 ## Core morsel protocol
 
@@ -64,7 +70,7 @@ a remote error's element index read off `mizu_error_remote`'s `index` field (`ma
 
 ## Prepared streaming spec maps and worker contexts
 
-Generation selects the kind-2 worker-context policy: a one-shot chunk submits generation 0, so its one-morsel miss is private and closes at runner exit; a prepared slot is reset before every submission, including its initial prime, and its generation > 0 miss uses the existing 8-entry name-keyed cache.
+Generation selects the kind-2 worker-context policy: a descriptor-x one-shot chunk and each raw slot's initial submission use generation 0, so its one-morsel miss is private and closes at runner exit; a reused or prepared slot is reset before submission and its generation > 0 miss uses the existing 8-entry name-keyed cache.
 Cache overflow still clears the whole cache, and the worker idle sweep still closes every tracked cached mapping, so a parked worker retains no map regions or view-x loans; a later run re-attaches.
 Native runner policy and pymizu's immutable source-artifact cache are independent of this selection.
 
@@ -72,4 +78,5 @@ A prepared streaming spec map requires a raw-section x and stages W slot regions
 Each refill resets the freed slot, swaps a same-shape raw slice into its live x section and submits the slot generation; a shorter chunk restages that slot under a fresh monotonic name and resets it before submission.
 The per-run window only narrows from W against current caps.
 Clean runs retain the slots; cancellation, unclean runs and replacement with a different wire type or length drop them.
-One-shot chunks keep their per-turn close, and list x remains one-shot only because its descriptor-carried slice cannot be replaced independently of the cached context.
+One-shot raw-x streams lazily stage W slots and use the same reset/swap/restage machinery within the call, closing every slot on clean collection as well as cancellation or error. Worker-cached contexts still close at the idle sweep, not synchronously with the submitter's clean return.
+Descriptor-x chunks keep their per-turn generation-0 close because the slice cannot be replaced independently of the cached context.

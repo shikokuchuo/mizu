@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="1ce6a23744bcb671892286700f110385762ef704"  # libmizu: Fix indefinite park test race and add CI job timeouts (#52)
+PIN="4ee3e55ac854b54ed8275d5cc87a2cc3851686ec"  # libmizu: Fix pool re-home death handoff (#53)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

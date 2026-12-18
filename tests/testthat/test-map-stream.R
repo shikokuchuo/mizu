@@ -141,6 +141,44 @@ test_that("a spec .f streams over R workers (the same-language shape)", {
   pool_end(p)
 })
 
+test_that("spec streams retain compact and classed inputs until slicing", {
+  skip_on_cran()
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  x <- 1:1000000L
+  st <- mizu:::map_stage_stream(
+    p[["ctrl"]],
+    x,
+    mizu_call("base::identity"),
+    list(),
+    chunks = 7L
+  )
+  expect_identical(st[["x"]], x)
+  expect_identical(run_stream(p, st), as.list(x))
+
+  cp <- channel_pair()
+  on.exit(channel_end(cp), add = TRUE)
+  i64 <- structure(
+    rep(c(1, -2, 2^53 + 2, 42), length.out = 10000L),
+    class = "integer64"
+  )
+  mizu_send(cp[["host"]], i64)
+  v <- mizu_recv(cp[["peer"]], 5)
+  expect_true(.Call(mizu:::mizu_zc_view_check, v))
+  st64 <- mizu:::map_stage_stream(
+    p[["ctrl"]],
+    v,
+    mizu_call("base::identity"),
+    list(),
+    chunks = 7L
+  )
+  expect_identical(st64[["x"]], v)
+  want <- lapply(unclass(i64), function(x) structure(x, class = "integer64"))
+  got <- run_stream(p, st64)
+  expect_identical(lapply(got, unclass), lapply(want, unclass))
+  expect_identical(unique(lapply(got, class)), list("integer64"))
+})
+
 test_that("a streaming spec map keeps seed invariance over R workers", {
   p <- pool_pair(workers = 2L)
   f <- mizu_call(.source = "runif(1)")
@@ -157,6 +195,17 @@ test_that("a streaming spec map keeps seed invariance over R workers", {
     )
     expect_identical(run_stream(p, st2), want)
   }
+  x <- numeric(30L)
+  x[] <- 1:30
+  m <- mizu_map(
+    p[["ctrl"]],
+    x,
+    f,
+    .seed = 42,
+    .stream = TRUE,
+    .n_chunks = 7L
+  )
+  expect_identical(collect_stream_steps(p, m), want)
   pool_end(p)
 })
 
@@ -303,6 +352,26 @@ test_that("mizu_map_xslice slices every supported shape, names dropped", {
     .Call(mizu:::mizu_map_xslice, quote(x), 1, 1),
     "unsupported stream slice type"
   )
+  expect_identical(
+    .Call(mizu:::mizu_map_xlist_slice, x, 3, 7),
+    as.list(unname(x[3:7]))
+  )
+  expect_identical(
+    .Call(mizu:::mizu_map_xlist_slice, lx, 1, 2),
+    as.list(unname(lx[1:2]))
+  )
+  expect_identical(
+    .Call(mizu:::mizu_map_xlist_slice, ex, 1, 2),
+    as.list(unname(ex[1:2]))
+  )
+  expect_identical(
+    .Call(mizu:::mizu_map_xlist_slice, cx, 2, 4),
+    as.list(cx[2:4])
+  )
+  expect_identical(
+    .Call(mizu:::mizu_map_xlist_slice, 1:10^9, 5, 8),
+    as.list(5:8)
+  )
 })
 
 test_that("mizu_map_swap_x_range copies every raw-section shape", {
@@ -381,10 +450,13 @@ test_that("mizu_map_vsplice validates its arguments and writes in place", {
   expect_identical(cout, c("", "", "a", "b", "c", "d", "", ""))
 })
 
-test_that("mizu_map_xslice re-classes class-only integer64", {
+test_that("map stream slicers re-class class-only integer64", {
   x <- structure(c(1, -2, 2^53 + 2, 42), class = "integer64")
   s <- .Call(mizu:::mizu_map_xslice, x, 2, 4)
   expect_identical(s, structure(c(-2, 2^53 + 2, 42), class = "integer64"))
+  sl <- .Call(mizu:::mizu_map_xlist_slice, x, 2, 4)
+  expect_identical(lapply(sl, unclass), as.list(c(-2, 2^53 + 2, 42)))
+  expect_identical(lapply(sl, class), rep(list("integer64"), 3L))
 })
 
 test_that("a received view slices read-only through DATAPTR_OR_NULL", {
@@ -1304,14 +1376,17 @@ test_that("a worker death in a streaming spec map fails with its range", {
   p <- mizu_pool(n_workers = 2L)
   on.exit(mizu_pool_stop(p))
   expect_true(wait_until(mizu_pool_info(p)[["parked"]] == 2L))
+  x <- numeric(8L)
+  x[] <- 1:8
   st <- mizu:::map_stage_stream(
     p,
-    1:8,
+    x,
     mizu_call(.source = "if (x %in% 3:4) Sys.sleep(30) else x"),
     list(),
     chunks = 4
   )
   mizu:::map_stream_prime(p, st, Inf)
+  wraps <- st[["wraps"]]
   victim <- -1
   expect_true(wait_until(
     {
@@ -1343,6 +1418,9 @@ test_that("a worker death in a streaming spec map fails with its range", {
     error = function(e) e
   )
   expect_s3_class(e, "mizu_error_worker_died")
+  for (wrap in wraps) {
+    expect_error(.Call(mizu:::mizu_map_info, wrap), "map handle is closed")
+  }
 })
 
 test_that("a death drained beside an error takes the death verdict", {
@@ -1603,10 +1681,62 @@ test_that("a shorter prepared tail restages fresh and resets before submit", {
   expect_identical(collect_stream_steps(p, m), x)
 })
 
-test_that("one-shot spec chunks keep generation zero and private contexts", {
+test_that("one-shot raw spec streams reuse and close transient slots", {
   p <- pool_pair()
   on.exit(pool_end(p))
-  x <- c(1, 2, 3, 4)
+  x <- numeric(8L)
+  x[] <- 1:8
+  m <- mizu_map(
+    p[["ctrl"]],
+    x,
+    mizu_call("base::abs"),
+    .stream = TRUE,
+    .n_chunks = 4L
+  )
+  st <- m[["st"]]
+  expect_length(st[["wraps"]], 2L)
+  expect_all_equal(st[["gens"]], 0)
+  name1 <- st[["names"]][[1L]]
+  wrap1 <- st[["wraps"]][[1L]]
+  expect_identical(pool_step(p), 1L)
+  mizu:::map_stream_turn(p[["ctrl"]], st, Inf)
+  expect_identical(st[["names"]][[1L]], name1)
+  expect_identical(st[["wraps"]][[1L]], wrap1)
+  expect_identical(st[["gens"]], c(1, 0))
+  wraps <- st[["wraps"]]
+  expect_identical(collect_stream_steps(p, m), as.list(x))
+  expect_identical(st[["wraps"]], list(NULL, NULL))
+  for (wrap in wraps) {
+    expect_error(.Call(mizu:::mizu_map_info, wrap), "map handle is closed")
+  }
+
+  x2 <- numeric(5L)
+  x2[] <- 1:5
+  m2 <- mizu_map(
+    p[["ctrl"]],
+    x2,
+    mizu_call("base::abs"),
+    .template = numeric(1),
+    .stream = TRUE,
+    .n_chunks = 3L
+  )
+  st2 <- m2[["st"]]
+  old_name <- st2[["names"]][[1L]]
+  expect_identical(pool_step(p), 1L)
+  mizu:::map_stream_turn(p[["ctrl"]], st2, Inf)
+  expect_false(identical(st2[["names"]][[1L]], old_name))
+  expect_identical(st2[["gens"]][[1L]], 1)
+  wraps2 <- st2[["wraps"]]
+  expect_identical(collect_stream_steps(p, m2), x2)
+  for (wrap in wraps2) {
+    expect_error(.Call(mizu:::mizu_map_info, wrap), "map handle is closed")
+  }
+})
+
+test_that("one-shot descriptor spec chunks keep private contexts", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  x <- as.list(c(1, 2, 3, 4))
   st <- mizu:::map_stage_stream(
     p[["ctrl"]],
     x,
@@ -1625,7 +1755,43 @@ test_that("one-shot spec chunks keep generation zero and private contexts", {
   expect_identical(pool_step(p), 1L)
   expect_length(ls(cache), 0L)
   mizu:::map_stream_turn(p[["ctrl"]], st, Inf)
-  expect_identical(mizu:::map_assemble(st, st[["out"]]), as.list(x))
+  expect_identical(mizu:::map_assemble(st, st[["out"]]), x)
+  for (wrap in st[["wraps"]]) {
+    expect_null(wrap)
+  }
+})
+
+test_that("one-shot raw spec failures close transient slots", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  x <- numeric(8L)
+  x[] <- 1:8
+  m <- mizu_map(
+    p[["ctrl"]],
+    x,
+    mizu_call(.source = 'if (x == 8) stop("boom") else x'),
+    .stream = TRUE,
+    .n_chunks = 4L
+  )
+  wraps <- m[["st"]][["wraps"]]
+  e <- tryCatch(collect_stream_steps(p, m), error = identity)
+  expect_match(conditionMessage(e), "boom")
+  for (wrap in wraps) {
+    expect_error(.Call(mizu:::mizu_map_info, wrap), "map handle is closed")
+  }
+
+  m2 <- mizu_map(
+    p[["ctrl"]],
+    x,
+    mizu_call("base::abs"),
+    .stream = TRUE,
+    .n_chunks = 4L
+  )
+  wraps2 <- m2[["st"]][["wraps"]]
+  expect_s3_class(mizu_collect(m2, timeout = 0), "mizu_timeout")
+  for (wrap in wraps2) {
+    expect_error(.Call(mizu:::mizu_map_info, wrap), "map handle is closed")
+  }
 })
 
 test_that("an unclean prepared spec run closes slots and restages", {

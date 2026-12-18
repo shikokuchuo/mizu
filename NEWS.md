@@ -11,6 +11,7 @@
 
 ## Improvements
 
+* Faster one-shot streaming `mizu_call()` maps over ordinary atomic vectors.
 * `mizu_send()` no longer requires nanoarrow for Arrow tables and record batch readers with supported column types.
 * Faster `mizu_collect_any()` when any task has finished and `mizu_collect_all()` when every task has finished.
 * Faster `mizu_as_arrow()` exports and sends of atomic vectors and data frames to Python.
@@ -24,6 +25,9 @@
 
 ## Fixes
 
+* Queued inline and streaming `mizu_map()` calls now report worker death instead of timing out or waiting indefinitely. Promise-armed inline maps reject likewise.
+* Streaming `mizu_call()` maps preserve `integer64` elements without bit64 and no longer expand the complete input while slicing compact or shared-memory vectors.
+* A worker death no longer strands queued `mizu_map()` work when another worker remains alive.
 * A peer's message edits during a read no longer corrupt `mizu_recv()` or `mizu_collect()` results. Zero-copy views also reject more corrupt shared-memory layouts.
 * `mizu_send()` now verifies that Python peers can read re-sent views, including their labels, ordered-factor metadata, and nested list elements. Unsupported views fail at send time or cross by value instead of failing in the peer.
 * Failed payload writes no longer publish partial channel messages or pool tasks. Later sends and submissions proceed normally.

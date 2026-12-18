@@ -1766,6 +1766,20 @@ test_that("blob-path collect times out, cancels, and re-signals f's errors", {
   pool_end(p)
 })
 
+test_that("a fixed-chunk death verdict excludes completed chunks", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  st <- mizu:::map_stage(p[["ctrl"]], 1:4, identity, list(), chunks = 2)
+  expect_type(st[["blob"]], "raw")
+  mizu:::map_submit(p[["ctrl"]], st)
+  expect_identical(pool_pull(p, 2L), 2L)
+  expect_identical(pool_step(p), 1L)
+  local_mocked_bindings(map_workers_gone = function(pool) TRUE)
+  e <- tryCatch(mizu:::map_collect(st), error = identity)
+  expect_s3_class(e, "mizu_error_worker_died")
+  expect_identical(e[["lost"]], cbind(lo = 1, hi = 2))
+})
+
 test_that("a hostile condition from f flattens, keeping class and index", {
   p <- pool_pair()
   f <- function(i) {

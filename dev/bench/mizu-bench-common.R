@@ -872,6 +872,39 @@ group_map_spec_stream <- function(k = 16L) {
         },
         "four workers, repeated raw-x spec streams; prepared when supported, one-shot on older bases",
         c("map", "spec", "stream")
+      ),
+      bench_row(
+        "map.spec_stream_oneshot",
+        "map spec stream 256 one-shot",
+        "mizu_map one-shot",
+        "us/map",
+        k,
+        function(state) {
+          p <- state[["p"]]
+          x <- state[["x"]]
+          fn <- mizu_call("base::abs")
+          invisible(mizu_collect(mizu_map(
+            p,
+            x,
+            fn,
+            .stream = TRUE,
+            .n_chunks = 256L
+          )))
+          run <- function() {
+            for (j in seq_len(k)) {
+              invisible(mizu_collect(mizu_map(
+                p,
+                x,
+                fn,
+                .stream = TRUE,
+                .n_chunks = 256L
+              )))
+            }
+          }
+          list(run = run, teardown = function() NULL)
+        },
+        "four workers, one-shot raw-x spec streams with transient slot reuse",
+        c("map", "spec", "stream")
       )
     ),
     open = function() {
