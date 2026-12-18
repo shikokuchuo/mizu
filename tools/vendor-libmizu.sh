@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="4ee3e55ac854b54ed8275d5cc87a2cc3851686ec"  # libmizu: Fix pool re-home death handoff (#53)
+PIN="8ffb1176900cbc1e174e0ed534ba3ce9ca449ee6"  # libmizu: Skip empty pool keeper commits (#54)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
