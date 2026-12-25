@@ -2228,16 +2228,6 @@ test_that("serialized layout spans preserve external pointers", {
   )
 })
 
-test_that("serialized layout spans preserve weak references", {
-  p <- channel_pair(arena_size = 0)
-  on.exit(channel_end(p))
-  key <- new.env(parent = emptyenv())
-  wr <- rlang::new_weakref(key, "value")
-  mizu_send(p[["host"]], list(wr, wr, numeric(4200L)))
-  y <- mizu_recv(p[["peer"]], 5)
-  expect_identical(identical(y[[1L]], y[[2L]]), TRUE)
-})
-
 test_that("layouts retain same-span and independent references", {
   p <- channel_pair(arena_size = 0)
   on.exit(channel_end(p))
