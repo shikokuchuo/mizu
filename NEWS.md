@@ -26,6 +26,7 @@
 
 ## Fixes
 
+* `mizu_send()`, task payloads and pool results now preserve environments, external pointers and weak references shared between parts of a large list instead of returning independent copies.
 * Queued inline and streaming `mizu_map()` calls now report worker death instead of timing out or waiting indefinitely. Promise-armed inline maps reject likewise.
 * Streaming `mizu_call()` maps preserve `integer64` elements without bit64 and no longer expand the complete input while slicing compact or shared-memory vectors.
 * A worker death no longer strands queued `mizu_map()` work when another worker remains alive.

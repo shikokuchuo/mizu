@@ -133,7 +133,7 @@ SEXP mizu_test_view_geometry(void) {
 
 /* x is the attributed object (the hook qualifies it); attrs its
    serialized-form container (mizu_view_get_attrs_for_serialize's). */
-static size_t mizu_view_attrs_size(SEXP x, SEXP attrs,
+static size_t mizu_view_attrs_size(SEXP x, SEXP attrs, int *ok, void *shared,
                                    mizu_view_layout_plan *plan) {
   int interop = 0;
   size_t n = 0;
@@ -141,7 +141,20 @@ static size_t mizu_view_attrs_size(SEXP x, SEXP attrs,
     n = mizu_view_attrs_size_hook(x);
     interop = n != 0;
   }
-  if (!interop) n = mizu_view_serialize_count(attrs);
+  if (!interop) {
+    n = 0;
+    /* mori-vendor: strip begin shared-ref-attrs-count */
+    if (shared != NULL)
+      n = mizu_view_serialize_count_shared(attrs, shared);
+    /* mori-vendor: strip end shared-ref-attrs-count */
+    if (n == 0) {
+      if (shared != NULL) {
+        if (ok != NULL) *ok = 0;
+        return 0;
+      }
+      n = mizu_view_serialize_count(attrs);
+    }
+  }
   if (plan != NULL) {
     if (plan->n == plan->cap) {
       if (plan->cap > SIZE_MAX / 2)
@@ -1658,7 +1671,7 @@ typedef struct {
   size_t left;
 } mizu_view_sump;
 
-static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
+static size_t mizu_view_nested_size(SEXP x, int *ok, void *shared, int foreign,
                                     mizu_view_sump *sp,
                                     mizu_view_layout_plan *plan);
 static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
@@ -1681,7 +1694,7 @@ static int mizu_view_ref_descriptor(SEXP elt, SEXP id, int64_t *length,
    identity (a compact 1:1e8 becomes an 800 MB memcpy). The foreign mode
    relaxes this: the foreign filter has already vetted the tree, and the
    write copies any atomic ALTREP through *_GET_REGION. */
-static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
+static size_t mizu_view_nested_size(SEXP x, int *ok, void *shared, int foreign,
                                     mizu_view_sump *sp,
                                     mizu_view_layout_plan *plan) {
 
@@ -1723,7 +1736,7 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
     } else if (type == VECSXP || (type == LISTSXP && !Rf_isS4(elt))) {
       SEXP coerced = (type == LISTSXP) ? Rf_coerceVector(elt, VECSXP) : elt;
       PROTECT(coerced);
-      elt_size = mizu_view_nested_size(coerced, ok, foreign, sp, plan);
+      elt_size = mizu_view_nested_size(coerced, ok, shared, foreign, sp, plan);
       UNPROTECT(1);
       if ((ok != NULL && !*ok) || elt_size == 0) return 0;
     } else if (mizu_view_shm_eligible(type)) {
@@ -1746,8 +1759,9 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
       SEXP elt_attrs = PROTECT(mizu_view_get_attrs_for_serialize(elt));
       size_t attrs_size = 0;
       if (mizu_view_layout_has_attrs(elt_attrs, int64))
-        attrs_size = mizu_view_attrs_size(elt, elt_attrs, plan);
+        attrs_size = mizu_view_attrs_size(elt, elt_attrs, ok, shared, plan);
       UNPROTECT(1);
+      if (ok != NULL && !*ok) return 0;
       if (attrs_size > INT32_MAX ||
           !mizu_view_size_add(raw_size, attrs_size, &elt_size)) {
         if (ok != NULL) *ok = 0;
@@ -1764,7 +1778,18 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
         }
       }
     } else {
-      elt_size = mizu_view_serialize_count(elt);
+      elt_size = 0;
+      /* mori-vendor: strip begin shared-ref-leaf-count */
+      if (shared != NULL)
+        elt_size = mizu_view_serialize_count_shared(elt, shared);
+      /* mori-vendor: strip end shared-ref-leaf-count */
+      if (elt_size == 0) {
+        if (shared != NULL) {
+          if (ok != NULL) *ok = 0;
+          return 0;
+        }
+        elt_size = mizu_view_serialize_count(elt);
+      }
     }
 
     size_t aligned;
@@ -1777,8 +1802,9 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, int foreign,
 
   SEXP attrs = PROTECT(mizu_view_get_attrs_for_serialize(x));
   size_t attrs_size = (attrs != R_NilValue) ?
-    mizu_view_attrs_size(x, attrs, plan) : 0;
+    mizu_view_attrs_size(x, attrs, ok, shared, plan) : 0;
   UNPROTECT(1);
+  if (ok != NULL && !*ok) return 0;
   size_t aligned;
   if (attrs_size > INT64_MAX || !mizu_view_size_align(attrs_size, &aligned) ||
       !mizu_view_size_add(total, aligned, &total)) {
@@ -2090,7 +2116,7 @@ static size_t mizh_size(SEXP x, int foreign, mizu_view_layout_plan *plan) {
   if (!mizu_view_int64_leaf(x, TYPEOF(x))) {
     SEXP attrs = PROTECT(mizu_view_get_attrs_for_serialize(x));
     if (attrs != R_NilValue &&
-        !mizu_view_size_add(total, mizu_view_attrs_size(x, attrs, plan), &total)) {
+        !mizu_view_size_add(total, mizu_view_attrs_size(x, attrs, NULL, NULL, plan), &total)) {
       UNPROTECT(1);
       return 0;
     }
@@ -2210,7 +2236,8 @@ static size_t mizs_size(SEXP x, mizu_view_layout_plan *plan) {
   size_t str_size = mizu_view_string_data_size(x);
   if (str_size == 0) return 0;
   SEXP attrs = PROTECT(mizu_view_get_attrs_for_serialize(x));
-  size_t attrs_size = (attrs != R_NilValue) ? mizu_view_attrs_size(x, attrs, plan) : 0;
+  size_t attrs_size = (attrs != R_NilValue) ?
+    mizu_view_attrs_size(x, attrs, NULL, NULL, plan) : 0;
   UNPROTECT(1);
   size_t total;
   if (attrs_size > INT32_MAX ||
@@ -2272,8 +2299,8 @@ static size_t mizs_write(unsigned char *base, size_t capacity, SEXP x,
    staging mode relaxes the ALTREP rejection (the write copies through
    *_GET_REGION). Non-layoutable types also return 0 — never ambiguous:
    every region opens with a 64-byte header. */
-static size_t mizu_view_layout_size_impl(SEXP x, int *ok, int foreign,
-                                         mizu_view_sump *sp,
+static size_t mizu_view_layout_size_impl(SEXP x, int *ok, void *shared,
+                                         int foreign, mizu_view_sump *sp,
                                          mizu_view_layout_plan *plan) {
   if (ok != NULL && !foreign) {
     if (ALTREP(x) && !mizu_view_check(x) && !mizu_view_altrep_readable(x)) {
@@ -2289,7 +2316,7 @@ static size_t mizu_view_layout_size_impl(SEXP x, int *ok, int foreign,
     } else {
       PROTECT(x);
     }
-    size_t total = mizu_view_nested_size(x, ok, foreign, sp, plan);
+    size_t total = mizu_view_nested_size(x, ok, shared, foreign, sp, plan);
     UNPROTECT(1);
     return total;
   }
@@ -2301,14 +2328,16 @@ static size_t mizu_view_layout_size_impl(SEXP x, int *ok, int foreign,
 /* mori-vendor: strip begin layout-size-wrappers */
 size_t mizu_view_layout_size(SEXP x, int foreign) {
   int ok = 1;
-  return mizu_view_layout_size_impl(x, &ok, foreign, NULL, NULL);
+  mizu_view_shared_refs refs = { 0 };
+  return mizu_view_layout_size_impl(x, &ok, &refs, foreign, NULL, NULL);
 }
 
 size_t mizu_view_layout_size_sums(SEXP x, int foreign, const size_t *sums,
                                   size_t nsums) {
   int ok = 1;
+  mizu_view_shared_refs refs = { 0 };
   mizu_view_sump sp = { sums, nsums };
-  size_t total = mizu_view_layout_size_impl(x, &ok, foreign, &sp, NULL);
+  size_t total = mizu_view_layout_size_impl(x, &ok, &refs, foreign, &sp, NULL);
   if (total == 0 || sp.left != 0) return 0;
   return total;
 }
@@ -2317,8 +2346,9 @@ size_t mizu_view_layout_size_plan(SEXP x, int foreign, const size_t *sums,
                                   size_t nsums, mizu_view_layout_plan *plan) {
   *plan = (mizu_view_layout_plan) { 0 };
   int ok = 1;
+  mizu_view_shared_refs refs = { 0 };
   mizu_view_sump sp = { sums, nsums };
-  size_t total = mizu_view_layout_size_impl(x, &ok, foreign,
+  size_t total = mizu_view_layout_size_impl(x, &ok, &refs, foreign,
                                             sums != NULL ? &sp : NULL, plan);
   if (total == 0 || (sums != NULL && sp.left != 0)) return 0;
   return total;
@@ -2440,7 +2470,7 @@ SEXP mizu_view_create(SEXP x) {
   if (mizu_view_check(x)) return x;
 
   mizu_view_layout_plan plan = { 0 };
-  size_t total = mizu_view_layout_size_impl(x, NULL, 0, NULL, &plan);
+  size_t total = mizu_view_layout_size_impl(x, NULL, NULL, 0, NULL, &plan);
   if (total == 0) return x;
 
   mizu_shm *shm;

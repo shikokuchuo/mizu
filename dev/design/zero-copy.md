@@ -15,6 +15,9 @@ the tree probe is budget-capped at the gate (exact within budget, partial past i
 so a non-REF-able view past the clearing point still rejects) — for an attribute-free STRSXP the probe's byte sum is the exact layout size, so the size walk is skipped —
 and a mizu view anywhere in a list tree crosses by reference, never copied into the layout — a REF-able one (`mizu_view_refable`:
 would REF top-level and unadorned) becomes a remote leaf (MIZL directory tag 33), while a materialized or locally attributed one still rejects the tree (the serialize path's wire hooks carry it).
+During the same-language MIZL size pass, each serialized leaf and R-serialized attribute blob is one span. A counting persist hook tracks environments, external pointers and weak references by span;
+an object seen in two spans rejects the layout, so the single-stream serialize tier preserves its identity. Repetitions within one span and distinct objects leave the layout and its bytes unchanged.
+Interop-form attribute blobs are not spans, and the host `mizu_view_create()` path does not run the detector.
 
 ### ALTREP inputs
 
