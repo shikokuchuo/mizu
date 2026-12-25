@@ -59,6 +59,10 @@
 
 ### Fixes
 
+- [`mizu_send()`](https://shikokuchuo.net/mizu/dev/reference/mizu_send.md),
+  task payloads and pool results now preserve environments, external
+  pointers and weak references shared between parts of a large list
+  instead of returning independent copies.
 - Queued inline and streaming
   [`mizu_map()`](https://shikokuchuo.net/mizu/dev/reference/mizu_map.md)
   calls now report worker death instead of timing out or waiting
