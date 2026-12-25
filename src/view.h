@@ -98,6 +98,20 @@ _Static_assert(offsetof(mizu_view_vec, owned) == 0 &&
 // serialize.c -----------------------------------------------------------------
 
 size_t mizu_view_serialize_count(SEXP object);
+/* mori-vendor: strip begin shared-ref-count-decl */
+#define MIZU_VIEW_SHARED_REF_COUNT 1
+typedef struct {
+  SEXP key;
+  size_t span;
+} mizu_view_shared_ref_entry;
+typedef struct {
+  mizu_view_shared_ref_entry *entries;
+  size_t cap, used, span;
+  int reject;
+} mizu_view_shared_refs;
+size_t mizu_view_serialize_count_shared(SEXP object,
+                                        mizu_view_shared_refs *refs);
+/* mori-vendor: strip end shared-ref-count-decl */
 size_t mizu_view_serialize_into(unsigned char *dst, size_t capacity,
                                 SEXP object);
 SEXP mizu_view_unserialize_from(unsigned char *src, size_t size);

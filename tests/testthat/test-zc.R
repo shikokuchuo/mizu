@@ -2154,6 +2154,181 @@ test_that("a named vector and an environment-attributed vector keep their attrs"
   channel_end(p)
 })
 
+test_that("serialized layout spans preserve closure environments", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  for (pad in c(4000L, 4200L)) {
+    x <- local({
+      e <- new.env(parent = baseenv())
+      e$n <- 0
+      inc <- function() n <<- n + 1
+      get <- function() n
+      environment(inc) <- environment(get) <- e
+      list(inc = inc, get = get, pad = numeric(pad))
+    })
+    mizu_send(p[["host"]], x)
+    y <- mizu_recv(p[["peer"]], 5)
+    y[["inc"]]()
+    expect_identical(y[["get"]](), 1)
+    expect_identical(
+      identical(environment(y[["inc"]]), environment(y[["get"]])),
+      TRUE
+    )
+    if (pad == 4200L) expect_identical(is_view(y), FALSE)
+  }
+})
+
+test_that("serialized layout spans preserve environments in nested lists", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  e <- new.env(parent = emptyenv())
+  x <- list(list(ref = e), list(ref = e, pad = numeric(4200L)))
+  mizu_send(p[["host"]], x)
+  y <- mizu_recv(p[["peer"]], 5)
+  expect_identical(identical(y[[1L]][["ref"]], y[[2L]][["ref"]]), TRUE)
+})
+
+test_that("serialized layout spans preserve environments across root attrs", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  x <- local({
+    e <- new.env(parent = baseenv())
+    f <- function() NULL
+    g <- function() NULL
+    environment(f) <- environment(g) <- e
+    structure(list(f, numeric(4200L)), ref = g)
+  })
+  mizu_send(p[["host"]], x)
+  y <- mizu_recv(p[["peer"]], 5)
+  expect_identical(
+    identical(environment(y[[1L]]), environment(attr(y, "ref"))),
+    TRUE
+  )
+})
+
+test_that("serialized layout spans preserve environments across leaf attrs", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  e <- new.env(parent = emptyenv())
+  x <- list(structure(numeric(4200L), e = e), e)
+  mizu_send(p[["host"]], x)
+  y <- mizu_recv(p[["peer"]], 5)
+  expect_identical(identical(attr(y[[1L]], "e"), y[[2L]]), TRUE)
+})
+
+test_that("serialized layout spans preserve external pointers", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  xp <- mizu:::mizu_channel_create$address
+  mizu_send(p[["host"]], list(xp, xp, numeric(4200L)))
+  y <- mizu_recv(p[["peer"]], 5)
+  expect_identical(
+    identical(y[[1L]], y[[2L]], extptr.as.ref = TRUE),
+    TRUE
+  )
+})
+
+test_that("layouts retain same-span and independent references", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  e <- new.env(parent = emptyenv())
+  leaf <- new.env(parent = emptyenv())
+  leaf$a <- e
+  leaf$b <- e
+  mizu_send(p[["host"]], list(leaf, numeric(4200L)))
+  y <- mizu_recv(p[["peer"]], 5)
+  expect_all_true(is_view(y))
+  expect_identical(identical(y[[1L]]$a, y[[1L]]$b), TRUE)
+
+  x <- list(
+    new.env(parent = emptyenv()),
+    new.env(parent = emptyenv()),
+    numeric(4200L)
+  )
+  mizu_send(p[["host"]], x)
+  y <- mizu_recv(p[["peer"]], 5)
+  expect_all_true(is_view(y))
+})
+
+test_that("pool results preserve shared closure environments", {
+  skip_if_no_child_mizu()
+  pool <- mizu_pool(1L)
+  on.exit(mizu_pool_stop(pool), add = TRUE)
+  task <- mizu_submit(pool, {
+    e <- new.env(parent = baseenv())
+    e$n <- 0
+    inc <- function() n <<- n + 1
+    get <- function() n
+    environment(inc) <- environment(get) <- e
+    list(inc = inc, get = get, pad = numeric(4200L))
+  })
+  y <- mizu_collect(task, 5)
+  y[["inc"]]()
+  expect_identical(y[["get"]](), 1)
+  expect_identical(
+    identical(environment(y[["inc"]]), environment(y[["get"]])),
+    TRUE
+  )
+})
+
+test_that("task payloads preserve shared closure environments", {
+  skip_if_no_child_mizu()
+  pool <- mizu_pool(1L)
+  on.exit(mizu_pool_stop(pool), add = TRUE)
+  x <- local({
+    e <- new.env(parent = baseenv())
+    e$n <- 0
+    inc <- function() n <<- n + 1
+    get <- function() n
+    environment(inc) <- environment(get) <- e
+    list(inc = inc, get = get, pad = numeric(4200L))
+  })
+  together <- mizu_submit(
+    pool,
+    {
+      x$inc()
+      c(x$get(), identical(environment(x$inc), environment(x$get)))
+    },
+    x = x
+  )
+  separate <- mizu_submit(
+    pool,
+    {
+      inc()
+      c(get(), identical(environment(inc), environment(get)))
+    },
+    inc = x$inc,
+    get = x$get,
+    pad = numeric(4200L)
+  )
+  expect_identical(mizu_collect(together, 5), c(1, TRUE))
+  expect_identical(mizu_collect(separate, 5), c(1, TRUE))
+})
+
+test_that("map constants preserve shared closure environments", {
+  skip_if_no_child_mizu()
+  pool <- mizu_pool(1L)
+  on.exit(mizu_pool_stop(pool), add = TRUE)
+  x <- local({
+    e <- new.env(parent = baseenv())
+    e$n <- 0
+    inc <- function() n <<- n + 1
+    get <- function() n
+    environment(inc) <- environment(get) <- e
+    list(inc = inc, get = get, pad = numeric(1e6L))
+  })
+  y <- mizu_collect(mizu_map(
+    pool,
+    1L,
+    function(i, x) {
+      x$inc()
+      c(x$get(), identical(environment(x$inc), environment(x$get)))
+    },
+    x = x
+  ))[[1L]]
+  expect_identical(y, c(1, TRUE))
+})
+
 test_that("a list view re-sends as REF even after element access", {
   p <- channel_pair(arena_size = 0)
   x <- list(nums = runif(100000), strs = paste0("s", 1:5000))
