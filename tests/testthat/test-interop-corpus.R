@@ -13,7 +13,13 @@ test_that("the golden corpus drives the R writer and builder", {
       next
     }
 
-    if (kind == "rt") {
+    if (startsWith(id, "tensor-")) {
+      expect_error(
+        ix_read(corpus[[id]]),
+        "an unknown interop item",
+        info = id
+      )
+    } else if (kind == "rt") {
       x <- ix_parse(value)
       expect_identical(ix_read(corpus[[id]]), x, info = id)
       expect_identical(ix_write(x), unname(corpus[[id]]), info = id)

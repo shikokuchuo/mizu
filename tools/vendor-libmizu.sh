@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="188071900ceabd64b85f76dbb89026755944f180"  # libmizu: Preserve shared references in MIZL layouts (#55)
+PIN="7b6b85be4ca7bb8fde949c983dcd7dc2187b8797"  # libmizu: Add MIZT tensor interop core
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
