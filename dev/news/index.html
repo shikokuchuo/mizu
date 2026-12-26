@@ -86,8 +86,7 @@
 </ul></div>
 <div class="section level3">
 <h3 id="fixes-development-version">Fixes<a class="anchor" aria-label="anchor" href="#fixes-development-version"></a></h3>
-<ul><li>
-<code><a href="../reference/mizu_send.html">mizu_send()</a></code>, task payloads and pool results now preserve environments, external pointers and weak references shared between parts of a large list instead of returning independent copies.</li>
+<ul><li>Large list trees now preserve the identity of shared environments, external pointers and weak references. Peers that use wire format version 1 fail at attach.</li>
 <li>Queued inline and streaming <code><a href="../reference/mizu_map.html">mizu_map()</a></code> calls now report worker death instead of timing out or waiting indefinitely. Promise-armed inline maps reject likewise.</li>
 <li>Streaming <code><a href="../reference/mizu_call.html">mizu_call()</a></code> maps preserve <code>integer64</code> elements without bit64 and no longer expand the complete input while slicing compact or shared-memory vectors.</li>
 <li>A worker death no longer strands queued <code><a href="../reference/mizu_map.html">mizu_map()</a></code> work when another worker remains alive.</li>

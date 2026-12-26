@@ -56,18 +56,18 @@ p <- mizu_pool()
 t <- mizu_submit(p, runif(1))
 mizu_pool_dump(p)
 #> $name
-#> [1] "/mizu_1a9b_202b2c3c"
+#> [1] "/mizu_1975_1ed6c1a6"
 #> 
 #> $shutdown
 #> [1] FALSE
 #> 
 #> $workers
 #>   slot status  pid park_state parked top bottom in_flight
-#> 1    0   live 8153     parked   TRUE   0      0        -1
+#> 1    0   live 7858     parked   TRUE   0      0        -1
 #> 
 #> $submitters
 #>   slot status  pid rs_start rs_count queued ready full_waiter
-#> 1    0   live 6811        0      512      0 FALSE       FALSE
+#> 1    0   live 6517        0      512      0 FALSE       FALSE
 #> 2    1   free    0        0        0      0 FALSE       FALSE
 #> 3    2   free    0        0        0      0 FALSE       FALSE
 #> 4    3   free    0        0        0      0 FALSE       FALSE
@@ -116,9 +116,9 @@ mizu_pool_dump(p)
 #> [1] 2015
 #> 
 #> $token
-#> [1] "1a9b_202b2c3c"
+#> [1] "1975_1ed6c1a6"
 #> 
 mizu_collect(t)
-#> [1] 0.2917421
+#> [1] 0.6990998
 mizu_pool_stop(p)
 ```
