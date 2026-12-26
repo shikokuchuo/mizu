@@ -15,9 +15,15 @@ the tree probe is budget-capped at the gate (exact within budget, partial past i
 so a non-REF-able view past the clearing point still rejects) — for an attribute-free STRSXP the probe's byte sum is the exact layout size, so the size walk is skipped —
 and a mizu view anywhere in a list tree crosses by reference, never copied into the layout — a REF-able one (`mizu_view_refable`:
 would REF top-level and unadorned) becomes a remote leaf (MIZL directory tag 33), while a materialized or locally attributed one still rejects the tree (the serialize path's wire hooks carry it).
-During the same-language MIZL size pass, each serialized leaf and R-serialized attribute blob is one span. A counting persist hook tracks environments, external pointers and weak references by span;
-an object seen in two spans rejects the layout, so the single-stream serialize tier preserves its identity. Repetitions within one span and distinct objects leave the layout and its bytes unchanged.
-Interop-form attribute blobs are not spans, and the host `mizu_view_create()` path does not run the detector.
+During a same-language MIZL size pass, each serialized leaf and R-serialized attribute blob is one span. A persist hook assigns every distinct environment, external pointer and weak reference a canonical 1-based index and writes a persistent name in its place; the distinct objects form one hook-free serialized `VECSXP` table in the root region.
+The write pass consumes those recorded indices without assigning anew, so both passes produce the same names and exact sizes. A protected holder roots the objects from discovery through the table write. Nested MIZL headers inherit the root table, while MIZH, MIZS and foreign writes never emit one.
+The writer appends the table after every other section: `{i64 stream_size, byte stream[stream_size]}` at the root locator in header byte 56, with header flag bit 1 set only after the complete table write succeeds. No hooked objects means no table and byte-for-byte the old layout.
+A root open validates the table once in constant time through `mizu_mizl_table`: the flag and locator agree, the record is aligned at or past the directory, and its prefix and stream fit the region.
+The directory readers ignore the table, so a path resolve costs the same on a table-bearing root, and its plain leaves still cross to a foreign peer by reference.
+Old readers reject the new flag through their known-flags mask; the wire-format change advances `MIZU_ABI_VERSION` to 2, so mixed-version peers also fail at attach.
+Each wrapped root owns an independent lazy decode context. Accessing plain vectors, strings and nested lists does not decode the table; the first persistent name in a serialized leaf or attribute blob decodes it once, hook-free and with exact stream consumption.
+Nested views share their root's cache, separate wraps of one region do not share identities, and a failed decode poisons only the affected wrap. The context's external pointer protects a holder joining the original region keeper and decoded table, so identifier walks, mapping discovery and `REFHELD` marking follow the same chain as other views.
+Plan-less probes retain the old cross-span decline detector as the fallback for shapes the table cannot carry. Interop-form attribute blobs are not spans and never join the table.
 
 ### ALTREP inputs
 
@@ -54,7 +60,7 @@ and the frame branch is one fused column loop, each string leaf's body sum recor
 a cursor threaded through the vendored `mizu_view_nested_size`, one per STRSXP leaf, a count mismatch returning 0 so the plain size pass is the fallback),
 retiring the foreign size pass's string walks.
 The same-language path keeps the capped probe plus the plain size pass — a recording probe would have to walk fully, netting zero: it is already at its two-walk floor.
-Within that size pass, `mizu_view_layout_plan` records each attribute blob's encoded size and form in pre-order;
+Within that size pass, `mizu_view_layout_plan` records each attribute blob's encoded size and form in pre-order, plus the shared-reference indices and root table geometry;
 `mizu_view_layout_write_plan` consumes them in the same order and release-checks per-blob and full consumption, so the write pays no second attribute-size walk.
 Top-level, nested-task and `mizu_view_create()` writes carry the matching plan; probe-only callers pass NULL.
 The string walks take one `STRING_PTR_RO` call per walk on R >= 4.5 via view.h's `mizu_view_str_base`/`mizu_view_str_elt` (ALTREP keeps STRING_ELT — a data-pointer request could materialize a view);

@@ -1,3 +1,4 @@
+#include <R_ext/Utils.h>
 #include "view.h"
 
 // Counting pass: compute exact serialized size -------------------------------
@@ -21,12 +22,21 @@ size_t mizu_view_serialize_count(SEXP object) {
   return buf.cur;
 }
 
-/* mori-vendor: strip begin shared-ref-count */
-#ifdef MIZU_VIEW_SHARED_REF_COUNT
 #define MIZU_VIEW_SHARED_REF_INITIAL_CAP 16
 
 static size_t mizu_view_shared_ref_at(SEXP key, size_t cap) {
   return ((uintptr_t) key >> 4) & (cap - 1);
+}
+
+static mizu_view_shared_ref_entry *mizu_view_shared_ref_find(
+    mizu_view_shared_refs *refs, SEXP object) {
+  if (refs->cap == 0) return NULL;
+  size_t at = mizu_view_shared_ref_at(object, refs->cap);
+  while (refs->entries[at].key != NULL) {
+    if (refs->entries[at].key == object) return &refs->entries[at];
+    at = (at + 1) & (refs->cap - 1);
+  }
+  return NULL;
 }
 
 static void mizu_view_shared_ref_grow(mizu_view_shared_refs *refs) {
@@ -49,31 +59,64 @@ static void mizu_view_shared_ref_grow(mizu_view_shared_refs *refs) {
   refs->cap = cap;
 }
 
+static SEXP mizu_view_shared_ref_name(size_t index) {
+  char name[32];
+  snprintf(name, sizeof name, "%llu", (unsigned long long) index);
+  return Rf_mkString(name);
+}
+
+static void mizu_view_shared_ref_root(mizu_view_shared_refs *refs, SEXP object) {
+  SEXP objects = VECTOR_ELT(refs->root, 0);
+  if (objects != R_NilValue && refs->used < (size_t) XLENGTH(objects)) {
+    SET_VECTOR_ELT(objects, (R_xlen_t) refs->used, object);
+    return;
+  }
+  if (refs->used == (size_t) R_XLEN_T_MAX || refs->used > R_XLEN_T_MAX / 2)
+    Rf_error("mizu: shared reference table is too large");
+  R_xlen_t cap = refs->used < MIZU_VIEW_SHARED_REF_INITIAL_CAP ?
+    MIZU_VIEW_SHARED_REF_INITIAL_CAP : (R_xlen_t) refs->used * 2;
+  PROTECT(object);
+  SEXP next = PROTECT(Rf_allocVector(VECSXP, cap));
+  for (size_t i = 0; i < refs->used; i++)
+    SET_VECTOR_ELT(next, (R_xlen_t) i, VECTOR_ELT(objects, (R_xlen_t) i));
+  SET_VECTOR_ELT(next, (R_xlen_t) refs->used, object);
+  SET_VECTOR_ELT(refs->root, 0, next);
+  UNPROTECT(2);
+}
+
 static SEXP mizu_view_shared_ref_hook(SEXP object, SEXP data) {
   mizu_view_shared_refs *refs =
     (mizu_view_shared_refs *) R_ExternalPtrAddr(data);
+  if (refs->table) refs->count_calls++;
   if (refs->reject) return R_BlankScalarString;
-  if (refs->cap == 0) mizu_view_shared_ref_grow(refs);
-  size_t at = mizu_view_shared_ref_at(object, refs->cap);
-  while (refs->entries[at].key != NULL) {
-    if (refs->entries[at].key == object) {
-      if (refs->entries[at].span != refs->span) {
-        refs->reject = 1;
-        return R_BlankScalarString;
-      }
-      return R_NilValue;
+  mizu_view_shared_ref_entry *found = mizu_view_shared_ref_find(refs, object);
+  if (found != NULL) {
+    if (refs->table) return mizu_view_shared_ref_name(found->index);
+    if (found->index != refs->span) {
+      refs->reject = 1;
+      return R_BlankScalarString;
     }
-    at = (at + 1) & (refs->cap - 1);
+    return R_NilValue;
   }
-  if (refs->used >= refs->cap / 2) {
+  if (refs->table) mizu_view_shared_ref_root(refs, object);
+  if (refs->cap == 0 || refs->used >= refs->cap / 2)
     mizu_view_shared_ref_grow(refs);
-    at = mizu_view_shared_ref_at(object, refs->cap);
-    while (refs->entries[at].key != NULL) at = (at + 1) & (refs->cap - 1);
-  }
+  size_t at = mizu_view_shared_ref_at(object, refs->cap);
+  while (refs->entries[at].key != NULL) at = (at + 1) & (refs->cap - 1);
   refs->entries[at].key = object;
-  refs->entries[at].span = refs->span;
+  refs->entries[at].index = refs->table ? refs->used + 1 : refs->span;
   refs->used++;
-  return R_NilValue;
+  return refs->table ? mizu_view_shared_ref_name(refs->used) : R_NilValue;
+}
+
+static SEXP mizu_view_shared_ref_write_hook(SEXP object, SEXP data) {
+  mizu_view_shared_refs *refs =
+    (mizu_view_shared_refs *) R_ExternalPtrAddr(data);
+  refs->write_calls++;
+  mizu_view_shared_ref_entry *found = mizu_view_shared_ref_find(refs, object);
+  if (found == NULL || found->index == 0 || found->index > refs->used)
+    Rf_error("mizu: layout write disagrees with its size pass");
+  return mizu_view_shared_ref_name(found->index);
 }
 
 size_t mizu_view_serialize_count_shared(SEXP object,
@@ -92,9 +135,16 @@ size_t mizu_view_serialize_count_shared(SEXP object,
   return refs->reject ? 0 : buf.cur;
 }
 
+SEXP mizu_view_shared_ref_seal(mizu_view_shared_refs *refs) {
+  SEXP objects = VECTOR_ELT(refs->root, 0);
+  SEXP sealed = Rf_allocVector(VECSXP, (R_xlen_t) refs->used);
+  for (size_t i = 0; i < refs->used; i++)
+    SET_VECTOR_ELT(sealed, (R_xlen_t) i, VECTOR_ELT(objects, (R_xlen_t) i));
+  SET_VECTOR_ELT(refs->root, 0, sealed);
+  return sealed;
+}
+
 #undef MIZU_VIEW_SHARED_REF_INITIAL_CAP
-#endif
-/* mori-vendor: strip end shared-ref-count */
 
 // Fixed-buffer counted write ---------------------------------------------------
 
@@ -123,6 +173,19 @@ size_t mizu_view_serialize_into(unsigned char *dst, size_t capacity,
   return buf.cur;
 }
 
+size_t mizu_view_serialize_into_shared(unsigned char *dst, size_t capacity,
+                                       SEXP object, mizu_view_shared_refs *refs) {
+  mizu_view_buf buf = {.buf = dst, .len = capacity, .cur = 0};
+  struct R_outpstream_st out;
+  SEXP data = PROTECT(R_MakeExternalPtr(refs, R_NilValue, R_NilValue));
+  R_InitOutPStream(&out, (R_pstream_data_t) &buf, R_pstream_binary_format,
+                   3, NULL, mizu_view_write_fixed, mizu_view_shared_ref_write_hook,
+                   data);
+  R_Serialize(object, &out);
+  UNPROTECT(1);
+  return buf.cur;
+}
+
 // Read callbacks for unserialize-from-buffer ---------------------------------
 
 static void mizu_view_read_bytes(R_inpstream_t stream, void *dst, int len) {
@@ -143,6 +206,103 @@ SEXP mizu_view_unserialize_from(unsigned char *src, size_t size) {
 
   R_InitInPStream(&in, (R_pstream_data_t) &buf, R_pstream_binary_format,
                   NULL, mizu_view_read_bytes, NULL, R_NilValue);
+  return R_Unserialize(&in);
+}
+
+static SEXP mizu_view_unserialize_table(const unsigned char *src, size_t size) {
+  mizu_view_buf buf = {.buf = (unsigned char *) src, .len = size, .cur = 0};
+  struct R_inpstream_st in;
+  R_InitInPStream(&in, (R_pstream_data_t) &buf, R_pstream_binary_format,
+                  NULL, mizu_view_read_bytes, NULL, R_NilValue);
+  SEXP table = R_Unserialize(&in);
+  if (buf.cur != buf.len || TYPEOF(table) != VECSXP)
+    Rf_error("mizu: invalid shared reference table");
+  return table;
+}
+
+enum {
+  MIZU_VIEW_TABLE_UNDECODED = 0,
+  MIZU_VIEW_TABLE_DECODING = 1,
+  MIZU_VIEW_TABLE_READY = 2,
+  MIZU_VIEW_TABLE_POISONED = 3
+};
+
+static SEXP mizu_view_root_decode_run(void *data) {
+  mizu_view_root_ctx *ctx = (mizu_view_root_ctx *) data;
+  return mizu_view_unserialize_table(ctx->stream, ctx->size);
+}
+
+static void mizu_view_root_decode_cleanup(void *data, Rboolean jump) {
+  if (jump) ((mizu_view_root_ctx *) data)->state = MIZU_VIEW_TABLE_POISONED;
+}
+
+static SEXP mizu_view_root_table(mizu_view_root_ctx *ctx) {
+  if (ctx->state == MIZU_VIEW_TABLE_READY)
+    return VECTOR_ELT(ctx->holder, 1);
+  if (ctx->state != MIZU_VIEW_TABLE_UNDECODED)
+    Rf_error("mizu: invalid or unavailable shared reference table");
+  ctx->state = MIZU_VIEW_TABLE_DECODING;
+  ctx->decodes++;
+  SEXP cont = PROTECT(R_MakeUnwindCont());
+  SEXP table = R_UnwindProtect(mizu_view_root_decode_run, ctx,
+                               mizu_view_root_decode_cleanup, ctx, cont);
+  if (ctx->state == MIZU_VIEW_TABLE_POISONED) {
+    UNPROTECT(1);
+    Rf_error("mizu: invalid shared reference table");
+  }
+  PROTECT(table);
+  SET_VECTOR_ELT(ctx->holder, 1, table);
+  ctx->state = MIZU_VIEW_TABLE_READY;
+  UNPROTECT(2);
+  return VECTOR_ELT(ctx->holder, 1);
+}
+
+SEXP mizu_view_shared_read_name(SEXP name, mizu_view_root_ctx *ctx) {
+  if (TYPEOF(name) != STRSXP || XLENGTH(name) != 1)
+    Rf_error("mizu: invalid persistent name in serialized layout");
+  SEXP chars = STRING_ELT(name, 0);
+  if (chars == NA_STRING || LENGTH(chars) < 1 || CHAR(chars)[0] < '1' ||
+      CHAR(chars)[0] > '9')
+    Rf_error("mizu: invalid persistent name in serialized layout");
+  uint64_t index = 0;
+  const int n = LENGTH(chars);
+  const char *s = CHAR(chars);
+  for (int i = 0; i < n; i++) {
+    if (s[i] < '0' || s[i] > '9')
+      Rf_error("mizu: invalid persistent name in serialized layout");
+    const unsigned int digit = (unsigned int) (s[i] - '0');
+    if (index > (UINT64_MAX - digit) / 10)
+      Rf_error("mizu: persistent name overflows its table index");
+    index = index * 10 + digit;
+  }
+  if (ctx == NULL || index == 0) Rf_error("mizu: missing shared reference table");
+  SEXP table = mizu_view_root_table(ctx);
+  if (index > (uint64_t) XLENGTH(table))
+    Rf_error("mizu: persistent name is past the shared reference table");
+  return VECTOR_ELT(table, (R_xlen_t) index - 1);
+}
+
+static SEXP mizu_view_shared_read_hook(SEXP name, SEXP data) {
+  return mizu_view_shared_read_name(
+    name, (mizu_view_root_ctx *) R_ExternalPtrAddr(data)
+  );
+}
+
+SEXP mizu_view_unserialize_shared(unsigned char *src, size_t size,
+                                  mizu_view_root_ctx *root_ctx) {
+  mizu_view_buf buf = {.buf = src, .len = size, .cur = 0};
+  struct R_inpstream_st in;
+  if (root_ctx == NULL)
+    R_InitInPStream(&in, (R_pstream_data_t) &buf, R_pstream_binary_format,
+                    NULL, mizu_view_read_bytes, NULL, R_NilValue);
+  else {
+    SEXP data = PROTECT(R_MakeExternalPtr(root_ctx, R_NilValue, R_NilValue));
+    R_InitInPStream(&in, (R_pstream_data_t) &buf, R_pstream_binary_format,
+                    NULL, mizu_view_read_bytes, mizu_view_shared_read_hook, data);
+    SEXP result = R_Unserialize(&in);
+    UNPROTECT(1);
+    return result;
+  }
   return R_Unserialize(&in);
 }
 

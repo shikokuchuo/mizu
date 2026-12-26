@@ -205,10 +205,14 @@ SEXP mizu_test_view_path_entry_empty(SEXP xp) {
   int32_t path[2] = {0, 0};
   const unsigned char *leaf;
   mizu_mizl_entry out;
-  return Rf_ScalarInteger(mizu_view_path_entry(
+  const int empty = mizu_view_path_entry(
     (const unsigned char *) shm->addr, (int64_t) shm->size, path + 1, 0, &leaf,
     &out
-  ));
+  );
+  const int short_input = mizu_view_path_entry(
+    (const unsigned char *) shm->addr, 1, path, 1, &leaf, &out
+  );
+  return Rf_ScalarInteger(empty == -1 && short_input == -1 ? -1 : 0);
 }
 
 SEXP mizu_test_nil_pin(SEXP xp) {
@@ -285,28 +289,38 @@ SEXP mizu_test_serialize_write(SEXP x, SEXP capacity) {
 SEXP mizu_test_layout_write(SEXP x, SEXP capacity, SEXP foreign) {
   unsigned char *dst = test_view_dest_reset(capacity);
   const int fx = Rf_asLogical(foreign) == TRUE;
-  mizu_view_layout_plan plan;
+  SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
+  mizu_view_layout_plan plan = { .root = holder };
   if (mizu_view_layout_size_plan(x, fx, NULL, 0, &plan) == 0)
     Rf_error("mizu test: value has no shared-memory layout");
-  return Rf_ScalarReal((double) mizu_view_layout_write_plan(
-    dst, test_view_capacity, x, fx, &plan));
+  const size_t used = mizu_view_layout_write_plan(dst, test_view_capacity, x,
+                                                  fx, &plan);
+  UNPROTECT(1);
+  return Rf_ScalarReal((double) used);
 }
 
 SEXP mizu_test_layout_write_staged(SEXP x, SEXP capacity, SEXP foreign) {
   unsigned char *dst = test_view_dest_reset(capacity);
   const int fx = Rf_asLogical(foreign) == TRUE;
-  mizu_view_layout_plan plan;
+  SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
+  mizu_view_layout_plan plan = { .root = holder };
   if (mizu_view_layout_size_plan(x, fx, NULL, 0, &plan) == 0)
     Rf_error("mizu test: value has no shared-memory layout");
   memset(dst + MIZU_ZC_REFCOUNT_OFF, 0,
          MIZU_HEADER_SIZE - MIZU_ZC_REFCOUNT_OFF);
-  return Rf_ScalarReal((double) mizu_view_layout_write_plan_staged(
-    dst, test_view_capacity, x, fx, &plan));
+  const size_t used = mizu_view_layout_write_plan_staged(
+    dst, test_view_capacity, x, fx, &plan);
+  UNPROTECT(1);
+  return Rf_ScalarReal((double) used);
 }
 
 SEXP mizu_test_layout_size(SEXP x, SEXP foreign) {
-  return Rf_ScalarReal((double) mizu_view_layout_size(
-    x, Rf_asLogical(foreign) == TRUE));
+  SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
+  mizu_view_layout_plan plan = { .root = holder };
+  const size_t total = mizu_view_layout_size_plan(
+    x, Rf_asLogical(foreign) == TRUE, NULL, 0, &plan);
+  UNPROTECT(1);
+  return Rf_ScalarReal((double) total);
 }
 
 SEXP mizu_test_view_cache_anchor(SEXP anchor) {
@@ -339,6 +353,38 @@ SEXP mizu_test_view_create(SEXP x, SEXP mode) {
   SEXP result = mizu_view_create(x);
   test_view_fault_mode = 0;
   return result;
+}
+
+SEXP mizu_test_weakref(SEXP key, SEXP value) {
+  return R_MakeWeakRef(key, value, R_NilValue, TRUE);
+}
+
+SEXP mizu_test_view_name(SEXP x) {
+  return mizu_view_shm_name(x);
+}
+
+SEXP mizu_test_view_attrs_match(SEXP x, SEXP id) {
+  return Rf_ScalarLogical(mizu_view_attrs_match(x, id));
+}
+
+SEXP mizu_test_view_table_state(SEXP x) {
+  if (!mizu_view_check(x)) return R_NilValue;
+  mizu_view_owned *owned =
+    (mizu_view_owned *) R_ExternalPtrAddr(R_altrep_data1(x));
+  SEXP out = Rf_allocVector(INTSXP, 2);
+  INTEGER(out)[0] = owned != NULL && owned->root_ctx != NULL ?
+    owned->root_ctx->state : -1;
+  INTEGER(out)[1] = owned != NULL && owned->root_ctx != NULL ?
+    (int) owned->root_ctx->decodes : 0;
+  return out;
+}
+
+SEXP mizu_test_view_persistent_name(SEXP name, SEXP x) {
+  if (!mizu_view_check(x)) Rf_error("mizu test: not a view");
+  mizu_view_owned *owned =
+    (mizu_view_owned *) R_ExternalPtrAddr(R_altrep_data1(x));
+  return mizu_view_shared_read_name(name,
+                                    owned != NULL ? owned->root_ctx : NULL);
 }
 
 SEXP mizu_test_view_region_alive(void) {

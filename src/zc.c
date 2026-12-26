@@ -376,7 +376,7 @@ static size_t mizu_zc_layout_size(SEXP x, int foreign, const size_t *sums,
 
 int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
                      int foreign, mizu_view_layout_plan *plan) {
-  if (plan != NULL) *plan = (mizu_view_layout_plan) { 0 };
+  if (plan != NULL) mizu_view_layout_plan_reset(plan);
   int type = TYPEOF(x);
   size_t elt = mizu_view_sizeof_elt(type);
   if (elt != 0) {
@@ -538,7 +538,7 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
    whose shape capability is absent. */
 int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
                              uint32_t caps, mizu_view_layout_plan *plan) {
-  if (plan != NULL) *plan = (mizu_view_layout_plan) { 0 };
+  if (plan != NULL) mizu_view_layout_plan_reset(plan);
   const int type = TYPEOF(x);
   const size_t elt = mizu_view_sizeof_elt(type);
   if (elt != 0) {
@@ -771,6 +771,23 @@ void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
   mizu_stage_retain_zc(h, shm);
 }
 
+int mizu_zc_stage_same(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
+                       uint32_t inline_max, mizu_handle *h, mizu_r_handle *ctx,
+                       int reap) {
+  SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
+  mizu_view_layout_plan plan = { .root = holder };
+  size_t total;
+  const int eligible = mizu_zc_eligible(x, inline_max, &total, 0, &plan);
+  if (!eligible || mizu_handle_churn(h)) {
+    UNPROTECT(1);
+    return 0;
+  }
+  if (reap) mizu_stage_reap(h);
+  mizu_zc_stage(hdr, payload, x, total, h, ctx, 0, &plan);
+  UNPROTECT(1);
+  return 1;
+}
+
 // Receive ---------------------------------------------------------------------------
 
 // The view cache (name -> split mapping, wrap-pinned) -------------------------
@@ -884,7 +901,7 @@ static SEXP mizu_zc_wrap0(mizu_shm *shm, SEXP name_xp, SEXP rel_xp,
         length > (region_size - (int64_t) MIZU_HEADER_SIZE) / (int64_t) elt ||
         attrs_size >
           region_size - (int64_t) MIZU_HEADER_SIZE - length * (int64_t) elt ||
-        !mizu_view_flags_known(base))
+        !mizu_view_flags_known(base) || !mizu_ext_table_absent(base))
       Rf_error("mizu: corrupt payload slot");
     /* the three-state validity pair (mizu.h): {0, 0} absent, {0, -1}
        known-NA-free, or a 64-aligned offset whose bitmap fits the region
@@ -914,7 +931,7 @@ static SEXP mizu_zc_wrap0(mizu_shm *shm, SEXP name_xp, SEXP rel_xp,
                                       mizu_zc_rel_fire, rel_xp));
     view = mizu_view_restore_tail(view, base + MIZU_HEADER_SIZE +
                                   (size_t) length * elt,
-                                  (size_t) attrs_size, base);
+                                  (size_t) attrs_size, base, NULL);
     UNPROTECT(1);
     return view;
   }
@@ -927,7 +944,7 @@ static SEXP mizu_zc_wrap0(mizu_shm *shm, SEXP name_xp, SEXP rel_xp,
     if (n < 0 || str_size < 0 || attrs_size < 0 ||
         str_size > region_size - (int64_t) MIZU_HEADER_SIZE ||
         attrs_size > region_size - (int64_t) MIZU_HEADER_SIZE - str_size ||
-        !mizu_view_flags_known(base))
+        !mizu_view_flags_known(base) || !mizu_ext_table_absent(base))
       Rf_error("mizu: corrupt payload slot");
     if (aux != 0 &&
         ((uint32_t) mizu_aux_type(aux) != (uint32_t) STRSXP ||
@@ -940,7 +957,7 @@ static SEXP mizu_zc_wrap0(mizu_shm *shm, SEXP name_xp, SEXP rel_xp,
                                       rel_xp));
     view = mizu_view_restore_tail(view, base + MIZU_HEADER_SIZE +
                                   (size_t) str_size, (size_t) attrs_size,
-                                  base);
+                                  base, NULL);
     UNPROTECT(1);
     return view;
   }
@@ -993,7 +1010,7 @@ static SEXP mizu_view_terminus(SEXP x) {
   SEXP hop = R_ExternalPtrProtected(R_altrep_data1(x));
   while (TYPEOF(hop) == EXTPTRSXP) {
     if (R_ExternalPtrTag(hop) == mizu_shm_tag_sym) return hop;
-    hop = R_ExternalPtrProtected(hop);
+    hop = mizu_view_keeper_next(hop);
   }
   return R_NilValue;
 }

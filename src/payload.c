@@ -265,7 +265,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
      submitter's capability mask; same-language handles run unchanged */
   const int foreign = mizu_r_peer_foreign(rh);
   size_t rawlen, total;
-  mizu_view_layout_plan plan;
+  mizu_view_layout_plan plan = { 0 };
   /* NULL stages as the immediate kind: the canonical empty result / ACK
      pays no serialize pass and no receive-side allocation */
   if (x == R_NilValue) {
@@ -313,8 +313,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
     }
   } else if (mizu_str1_stage(hdr, payload, inline_max, x)) {
     return;
-  } else if (mizu_zc_eligible(x, inline_max, &total, 0, &plan) &&
-             !mizu_handle_churn(h)) {
+  } else if (mizu_zc_stage_same(hdr, payload, x, inline_max, h, rh, 0)) {
     /* SHM_VEC: view-layout-eligible objects (strings, list trees) past
        the budget and the zc floor — cheap probes keep the layout-size
        walk off the inline path (zc.c). Under churn (the last spill miss
@@ -322,7 +321,6 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
        the fresh region per SHM_VEC payload is dearer than the serialize
        copy: fall to SHM_RAW, whose region surrenders deterministically at
        consumer-done. */
-    mizu_zc_stage(hdr, payload, x, total, h, rh, 0, &plan);
     return;
   }
   /* the reader-language branch: a foreign result writes interop only, the
