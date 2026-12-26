@@ -2279,6 +2279,26 @@ test_that("direct view creation preserves cross-span references", {
   expect_identical(view[[1L]]$a, view[[1L]]$b)
 })
 
+test_that("layout tables grow and reuse shared reference indices", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  n <- 40L
+  envs <- lapply(seq_len(n), function(i) {
+    e <- new.env(parent = emptyenv())
+    e$index <- i
+    e
+  })
+  mizu_send(p[["host"]], c(envs, envs, list(numeric(4200L))))
+  y <- mizu_recv(p[["peer"]], 5)
+  expect_all_true(is_view(y))
+  for (i in seq_len(n)) {
+    expect_identical(y[[i]], y[[n + i]])
+    expect_identical(y[[i]]$index, i)
+  }
+  expect_false(identical(y[[1L]], y[[2L]]))
+  expect_identical(y[[2L * n + 1L]], numeric(4200L))
+})
+
 test_that("layout tables decode lazily per wrapped root", {
   skip_if_no_test_hooks()
   x <- local({
@@ -2382,6 +2402,32 @@ test_that("table attributes compare through the same root context", {
   expect_identical(.Call(mizu:::mizu_test_view_attrs_match, view, id), FALSE)
 })
 
+test_that("extracted leaf attributes use the root table when re-sent", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  e <- new.env(parent = emptyenv())
+  x <- list(structure(numeric(100000L), meta = e), e, numeric(4200L))
+  mizu_send(p[["host"]], x)
+  y <- mizu_recv(p[["peer"]], 5)
+  leaf <- y[[1L]]
+  expect_identical(attr(leaf, "meta"), y[[2L]])
+
+  mizu_send(p[["peer"]], leaf)
+  same <- mizu_recv(p[["host"]], 5)
+  expect_all_true(is_view(same))
+  expect_identical(
+    .Call(mizu:::mizu_zc_view_name, same),
+    .Call(mizu:::mizu_zc_view_name, leaf)
+  )
+
+  attr(leaf, "meta") <- "changed"
+  mizu_send(p[["peer"]], leaf)
+  edited <- mizu_recv(p[["host"]], 5)
+  expect_false(is_view(edited))
+  expect_identical(attr(edited, "meta"), "changed")
+  expect_identical(as.numeric(edited), as.numeric(x[[1L]]))
+})
+
 test_that("corrupt table geometry rejects a fresh root wrap", {
   skip_if_no_test_hooks()
   x <- local({
@@ -2424,6 +2470,11 @@ test_that("corrupt table geometry rejects a fresh root wrap", {
   with_corruption(
     rw,
     list(list(off, i64raw(0L))),
+    expect_error(rewrap(), "invalid nested list region")
+  )
+  with_corruption(
+    rw,
+    list(list(off, i64raw(2^31 - 1L))),
     expect_error(rewrap(), "invalid nested list region")
   )
   old_mask <- readBin(peek(32L, 4L), "integer", size = 4L, endian = "little")
@@ -2646,6 +2697,40 @@ test_that("an extracted element view pins the region past the root view's GC", {
   channel_end(p)
 })
 
+test_that("an extracted leaf pins a table-bearing root past its GC", {
+  skip_on_cran()
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  e <- new.env(parent = emptyenv())
+  x <- list(leaf = runif(100000), e = e, e = e)
+  mizu_send(p[["host"]], x)
+  y <- mizu_recv(p[["peer"]], 5)
+  sub <- y[["leaf"]]
+  expect_identical(y[[2L]], y[[3L]])
+  mizu_send(p[["host"]], x)
+  expect_identical(chan_ledger(p[["host"]]), 1L)
+
+  rm(y)
+  invisible(gc())
+  mizu_send(p[["peer"]], sub)
+  z <- mizu_recv(p[["host"]], 5)
+  expect_all_true(is_view(z))
+  expect_identical(
+    .Call(mizu:::mizu_zc_view_name, z),
+    .Call(mizu:::mizu_zc_view_name, sub)
+  )
+  expect_identical(as.numeric(z), x[["leaf"]])
+  mizu_send(p[["host"]], x)
+  expect_identical(chan_ledger(p[["host"]]), 1L)
+
+  rm(sub, z)
+  mizu_send(p[["peer"]], NULL)
+  invisible(mizu_recv(p[["host"]], 5))
+  invisible(gc())
+  mizu_send(p[["host"]], x)
+  expect_identical(chan_ledger(p[["host"]]), 0L)
+})
+
 test_that("list views duplicate on mutation; in-place assignment errors", {
   p <- channel_pair(arena_size = 0)
   x <- list(a = runif(100000), b = paste0("t", 1:5000))
@@ -2685,6 +2770,29 @@ test_that("a view nested in a big list tree keeps the tree on the serialize tier
   expect_identical(rc_of(v)[1L], 3L)
   expect_all_true(refheld(v))
   channel_end(p)
+})
+
+test_that("a remote leaf coexists with a shared-reference table", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  x <- runif(100000)
+  mizu_send(p[["host"]], x)
+  v <- mizu_recv(p[["peer"]], 5)
+
+  e <- new.env(parent = emptyenv())
+  mizu_send(p[["peer"]], list(v, e, e, numeric(4200L)))
+  w <- mizu_recv(p[["host"]], 30)
+  expect_all_true(is_view(w))
+  resolved <- w[[1L]]
+  expect_all_true(is_view(resolved))
+  expect_identical(w[[2L]], w[[3L]])
+  expect_identical(
+    .Call(mizu:::mizu_zc_view_name, resolved),
+    .Call(mizu:::mizu_zc_view_name, v)
+  )
+  expect_identical(rc_of(v)[1L], 3L)
+  expect_all_true(refheld(v))
+  expect_identical(as.numeric(resolved), x)
 })
 
 test_that("a remote leaf's region is held from the root's wrap (R-02)", {
