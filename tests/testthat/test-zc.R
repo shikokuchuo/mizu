@@ -2500,10 +2500,13 @@ test_that("failed table decoding poisons only its own wrap", {
     }
   )
 
-  size <- i64v(peek(off, 8L))
+  stream <- serialize(list(NULL), NULL, xdr = FALSE, version = 3L)
   with_corruption(
     rw,
-    list(list(off, i64raw(size + 1L)), list(off + 8L + size, as.raw(0L))),
+    list(
+      list(off, i64raw(length(stream) + 1L)),
+      list(off + 8L, c(stream, as.raw(0L)))
+    ),
     {
       bad <- unserialize(serialize(view, NULL))
       expect_error(
