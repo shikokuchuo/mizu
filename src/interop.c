@@ -1683,7 +1683,7 @@ static void ixw_zc_leaf(mizu_ixw *w, SEXP x) {
     return;
   }
   size_t total = w->zc_size_hint;
-  mizu_view_layout_plan probe;
+  mizu_view_layout_plan probe = { 0 };
   mizu_view_layout_plan *plan = w->zc_plan;
   if (total == 0) {
     plan = &probe;

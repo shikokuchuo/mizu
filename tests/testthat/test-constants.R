@@ -1,6 +1,6 @@
 test_that("the canonical constants keep their independent literal values", {
   expected <- list(
-    MIZU_ABI_VERSION = 1L,
+    MIZU_ABI_VERSION = 2L,
     MIZU_SLOT_HDR_SIZE = 16L,
     MIZU_RS_HDR_SIZE = 40L,
     MIZU_ENTRY_HDR_SIZE = 40L,

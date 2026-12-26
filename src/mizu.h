@@ -715,6 +715,9 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
 void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                    size_t total, mizu_handle *h, mizu_r_handle *ctx,
                    int foreign, mizu_view_layout_plan *plan);
+int mizu_zc_stage_same(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
+                       uint32_t inline_max, mizu_handle *h, mizu_r_handle *ctx,
+                       int reap);
 SEXP mizu_zc_ref_id(SEXP x, uint32_t max_len, int foreign, uint32_t caps);
 int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
                       uint32_t inline_max, SEXP x, int foreign, uint32_t caps);
@@ -1136,6 +1139,11 @@ SEXP mizu_test_layout_size(SEXP, SEXP);
 SEXP mizu_test_write_bytes(SEXP);
 SEXP mizu_test_view_fault(SEXP);
 SEXP mizu_test_view_create(SEXP, SEXP);
+SEXP mizu_test_weakref(SEXP, SEXP);
+SEXP mizu_test_view_name(SEXP);
+SEXP mizu_test_view_attrs_match(SEXP, SEXP);
+SEXP mizu_test_view_table_state(SEXP);
+SEXP mizu_test_view_persistent_name(SEXP, SEXP);
 SEXP mizu_test_view_region_alive(void);
 SEXP mizu_test_view_geometry(void);
 SEXP mizu_test_view_cache_anchor(SEXP);

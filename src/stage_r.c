@@ -102,7 +102,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
      scalar tags; same-language handles run the private tiers */
   const int foreign = mizu_r_peer_foreign(rh);
   size_t total;
-  mizu_view_layout_plan plan;
+  mizu_view_layout_plan plan = { 0 };
   /* one raw probe per stage: the returned code drives the core's raw-tier
      reservation below (0 on the NIL / REF / STR1 / codec paths) */
   size_t rawlen;
@@ -177,8 +177,8 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
   if (!foreign && mizu_str1_stage(hdr, payload, inline_max, x)) {
     /* a length-1 string's bytes are self-contained: pin nothing */
     return 0;
-  } else if (!foreign && mizu_zc_eligible(x, inline_max, &total, 0, &plan) &&
-             !mizu_handle_churn(h)) {
+  } else if (!foreign &&
+             mizu_zc_stage_same(hdr, payload, x, inline_max, h, rh, 1)) {
     /* eligible objects past the budget go straight to SHM_VEC, skipping
        the arena: arena receive pays a full unserialize and a chunk can
        never hold a view (chunk lifetime tracks ring advance). The churn
@@ -186,8 +186,6 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
        their traffic, the copy tiers below are cheaper — the arena and
        SHM_RAW surrender deterministically, where a fresh SHM_VEC region
        per message would pile up in the ledger */
-    mizu_stage_reap(h);
-    mizu_zc_stage(hdr, payload, x, total, h, rh, 0, &plan);
     return 0;
   } else if (foreign &&
              mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps, &plan) &&
@@ -435,7 +433,7 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
       return 0;
     }
     mizu_ix_decline rec;
-    mizu_ix_plan plan;
+    mizu_ix_plan plan = { 0 };
     const uint32_t caps = MIZU_IDENT_CAPS(rh->worker_ident);
     /* one record walk — the optimistic write flips to
        count-only at the first SHM_VEC candidate, so a candidate-free

@@ -2174,7 +2174,7 @@ test_that("serialized layout spans preserve closure environments", {
       identical(environment(y[["inc"]]), environment(y[["get"]])),
       TRUE
     )
-    if (pad == 4200L) expect_identical(is_view(y), FALSE)
+    if (pad == 4200L) expect_all_true(is_view(y))
   }
 })
 
@@ -2248,6 +2248,324 @@ test_that("layouts retain same-span and independent references", {
   mizu_send(p[["host"]], x)
   y <- mizu_recv(p[["peer"]], 5)
   expect_all_true(is_view(y))
+})
+
+test_that("direct view creation preserves cross-span references", {
+  skip_if_no_test_hooks()
+  x <- local({
+    e <- new.env(parent = baseenv())
+    e$n <- 0
+    inc <- function() n <<- n + 1
+    get <- function() n
+    environment(inc) <- environment(get) <- e
+    list(inc = inc, get = get, pad = numeric(4200L))
+  })
+  direct <- .Call(mizu:::mizu_test_view_create, x, 0L)
+  expect_all_true(is_view(direct))
+  direct[["inc"]]()
+  expect_identical(direct[["get"]](), 1)
+  expect_identical(environment(direct[["inc"]]), environment(direct[["get"]]))
+
+  e <- new.env(parent = emptyenv())
+  leaf <- new.env(parent = emptyenv())
+  leaf$a <- e
+  leaf$b <- e
+  view <- .Call(
+    mizu:::mizu_test_view_create,
+    list(leaf, numeric(4200L)),
+    0L
+  )
+  expect_all_true(is_view(view))
+  expect_identical(view[[1L]]$a, view[[1L]]$b)
+})
+
+test_that("layout tables grow and reuse shared reference indices", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  n <- 40L
+  envs <- lapply(seq_len(n), function(i) {
+    e <- new.env(parent = emptyenv())
+    e$index <- i
+    e
+  })
+  mizu_send(p[["host"]], c(envs, envs, list(numeric(4200L))))
+  y <- mizu_recv(p[["peer"]], 5)
+  expect_all_true(is_view(y))
+  for (i in seq_len(n)) {
+    expect_identical(y[[i]], y[[n + i]])
+    expect_identical(y[[i]]$index, i)
+  }
+  expect_false(identical(y[[1L]], y[[2L]]))
+  expect_identical(y[[2L * n + 1L]], numeric(4200L))
+})
+
+test_that("layout tables decode lazily per wrapped root", {
+  skip_if_no_test_hooks()
+  x <- local({
+    e <- new.env(parent = baseenv())
+    e$n <- 0
+    inc <- function() n <<- n + 1
+    get <- function() n
+    environment(inc) <- environment(get) <- e
+    list(inc = inc, get = get, pad = numeric(4200L))
+  })
+  view <- .Call(mizu:::mizu_test_view_create, x, 0L)
+  expect_identical(.Call(mizu:::mizu_test_view_table_state, view), c(0L, 0L))
+  expect_identical(view[["pad"]][1L], 0)
+  expect_identical(.Call(mizu:::mizu_test_view_table_state, view), c(0L, 0L))
+  inc <- view[["inc"]]
+  expect_identical(.Call(mizu:::mizu_test_view_table_state, view), c(2L, 1L))
+  get <- view[["get"]]
+  expect_identical(.Call(mizu:::mizu_test_view_table_state, view), c(2L, 1L))
+  inc()
+  expect_identical(get(), 1)
+  first <- .Call(mizu:::mizu_test_view_persistent_name, "1", view)
+  expect_identical(
+    first,
+    .Call(mizu:::mizu_test_view_persistent_name, "1", view)
+  )
+
+  other <- unserialize(serialize(view, NULL))
+  expect_identical(.Call(mizu:::mizu_test_view_table_state, other), c(0L, 0L))
+  expect_false(identical(environment(other[["inc"]]), environment(inc)))
+  expect_identical(.Call(mizu:::mizu_test_view_table_state, other), c(2L, 1L))
+
+  bad <- list(
+    "0",
+    "00",
+    "01",
+    "1 ",
+    "+1",
+    "-1",
+    " 1",
+    "1x",
+    "18446744073709551615",
+    "18446744073709551616",
+    1L,
+    NA_character_,
+    character(),
+    c("1", "2")
+  )
+  for (name in bad) {
+    expect_error(
+      .Call(mizu:::mizu_test_view_persistent_name, name, view),
+      "mizu:"
+    )
+  }
+  plain <- .Call(mizu:::mizu_test_view_create, list(numeric(4200L)), 0L)
+  expect_error(
+    .Call(mizu:::mizu_test_view_persistent_name, "1", plain),
+    "missing"
+  )
+
+  nested <- .Call(
+    mizu:::mizu_test_view_create,
+    list(list(x[["inc"]]), list(x[["get"]]), rep("x", 4000L), numeric(4200L)),
+    0L
+  )
+  expect_identical(nested[[3L]][1L], "x")
+  expect_identical(nested[[4L]][1L], 0)
+  expect_identical(.Call(mizu:::mizu_test_view_table_state, nested), c(0L, 0L))
+  nested_inc <- nested[[1L]][[1L]]
+  expect_identical(.Call(mizu:::mizu_test_view_table_state, nested), c(2L, 1L))
+  nested_get <- nested[[2L]][[1L]]
+  expect_identical(environment(nested_inc), environment(nested_get))
+  expect_identical(.Call(mizu:::mizu_test_view_table_state, nested), c(2L, 1L))
+})
+
+test_that("layout tables preserve cycles and weak references", {
+  skip_if_no_test_hooks()
+  e <- new.env(parent = emptyenv())
+  e$self <- e
+  cyclic <- .Call(mizu:::mizu_test_view_create, list(e, e, numeric(4200L)), 0L)
+  expect_identical(cyclic[[1L]], cyclic[[2L]])
+  expect_identical(cyclic[[1L]]$self, cyclic[[1L]])
+
+  w <- .Call(mizu:::mizu_test_weakref, e, e)
+  weak <- .Call(mizu:::mizu_test_view_create, list(w, w, numeric(4200L)), 0L)
+  expect_identical(weak[[1L]], weak[[2L]])
+})
+
+test_that("table attributes compare through the same root context", {
+  skip_if_no_test_hooks()
+  x <- local({
+    e <- new.env(parent = baseenv())
+    f <- function() NULL
+    g <- function() NULL
+    environment(f) <- environment(g) <- e
+    structure(list(f, numeric(4200L)), ref = g)
+  })
+  view <- .Call(mizu:::mizu_test_view_create, x, 0L)
+  id <- .Call(mizu:::mizu_test_view_name, view)
+  expect_all_true(.Call(mizu:::mizu_test_view_attrs_match, view, id))
+  attr(view, "ref") <- function() NULL
+  expect_identical(.Call(mizu:::mizu_test_view_attrs_match, view, id), FALSE)
+})
+
+test_that("extracted leaf attributes use the root table when re-sent", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  e <- new.env(parent = emptyenv())
+  x <- list(structure(numeric(100000L), meta = e), e, numeric(4200L))
+  mizu_send(p[["host"]], x)
+  y <- mizu_recv(p[["peer"]], 5)
+  leaf <- y[[1L]]
+  expect_identical(attr(leaf, "meta"), y[[2L]])
+
+  mizu_send(p[["peer"]], leaf)
+  same <- mizu_recv(p[["host"]], 5)
+  expect_all_true(is_view(same))
+  expect_identical(
+    .Call(mizu:::mizu_zc_view_name, same),
+    .Call(mizu:::mizu_zc_view_name, leaf)
+  )
+
+  attr(leaf, "meta") <- "changed"
+  mizu_send(p[["peer"]], leaf)
+  edited <- mizu_recv(p[["host"]], 5)
+  expect_false(is_view(edited))
+  expect_identical(attr(edited, "meta"), "changed")
+  expect_identical(as.numeric(edited), as.numeric(x[[1L]]))
+})
+
+test_that("corrupt table geometry rejects a fresh root wrap", {
+  skip_if_no_test_hooks()
+  x <- local({
+    e <- new.env(parent = baseenv())
+    f <- function() NULL
+    environment(f) <- e
+    list(f, numeric(4200L))
+  })
+  view <- .Call(mizu:::mizu_test_view_create, x, 0L)
+  rw <- .Call(
+    mizu:::mizu_region_open,
+    .Call(mizu:::mizu_test_view_name, view),
+    TRUE
+  )
+  peek <- local({
+    rg <- .Call(
+      mizu:::mizu_region_open,
+      .Call(mizu:::mizu_test_view_name, view),
+      FALSE
+    )
+    function(offset, n) .Call(mizu:::mizu_peek, rg, offset, n)
+  })
+  off <- i64v(peek(56L, 8L))
+  rewrap <- function() unserialize(serialize(view, NULL))
+  with_corruption(
+    rw,
+    list(list(56L, i64raw(64L))),
+    expect_error(rewrap(), "invalid nested list region")
+  )
+  with_corruption(
+    rw,
+    list(list(56L, i64raw(2^31 - 64L))),
+    expect_error(rewrap(), "invalid nested list region")
+  )
+  with_corruption(
+    rw,
+    list(list(56L, i64raw(0L))),
+    expect_error(rewrap(), "invalid nested list region")
+  )
+  with_corruption(
+    rw,
+    list(list(off, i64raw(0L))),
+    expect_error(rewrap(), "invalid nested list region")
+  )
+  with_corruption(
+    rw,
+    list(list(off, i64raw(2^31 - 1L))),
+    expect_error(rewrap(), "invalid nested list region")
+  )
+  old_mask <- readBin(peek(32L, 4L), "integer", size = 4L, endian = "little")
+  expect_false(bitwAnd(old_mask, -2L) == 0L)
+
+  nested <- .Call(
+    mizu:::mizu_test_view_create,
+    list(list(numeric(4200L)), new.env()),
+    0L
+  )
+  nrw <- .Call(
+    mizu:::mizu_region_open,
+    .Call(mizu:::mizu_test_view_name, nested),
+    TRUE
+  )
+  nested_off <- i64v(.Call(mizu:::mizu_peek, nrw, 64L, 8L))
+  with_corruption(
+    nrw,
+    list(list(
+      nested_off + 32L,
+      writeBin(2L, raw(), size = 4L, endian = "little")
+    )),
+    expect_error(nested[[1L]], "invalid nested list region")
+  )
+})
+
+test_that("failed table decoding poisons only its own wrap", {
+  skip_if_no_test_hooks()
+  x <- local({
+    e <- new.env(parent = baseenv())
+    inc <- function() n <<- n + 1
+    environment(inc) <- e
+    list(inc = inc, pad = numeric(4200L))
+  })
+  view <- .Call(mizu:::mizu_test_view_create, x, 0L)
+  rw <- .Call(
+    mizu:::mizu_region_open,
+    .Call(mizu:::mizu_test_view_name, view),
+    TRUE
+  )
+  peek <- local({
+    rg <- .Call(
+      mizu:::mizu_region_open,
+      .Call(mizu:::mizu_test_view_name, view),
+      FALSE
+    )
+    function(offset, n) .Call(mizu:::mizu_peek, rg, offset, n)
+  })
+  off <- i64v(peek(56L, 8L))
+  with_corruption(rw, list(list(off + 8L, as.raw(0L))), {
+    bad <- unserialize(serialize(view, NULL))
+    expect_error(
+      bad[["inc"]],
+      "invalid shared reference table|unknown input format"
+    )
+    expect_identical(.Call(mizu:::mizu_test_view_table_state, bad), c(3L, 1L))
+    expect_error(bad[["inc"]], "invalid or unavailable")
+    expect_identical(.Call(mizu:::mizu_test_view_table_state, bad), c(3L, 1L))
+  })
+  good <- unserialize(serialize(view, NULL))
+  expect_type(good[["inc"]], "closure")
+  expect_identical(.Call(mizu:::mizu_test_view_table_state, good), c(2L, 1L))
+
+  stream <- serialize(1L, NULL, xdr = FALSE, version = 3L)
+  with_corruption(
+    rw,
+    list(list(off, i64raw(length(stream))), list(off + 8L, stream)),
+    {
+      bad <- unserialize(serialize(view, NULL))
+      expect_error(
+        bad[["inc"]],
+        "invalid shared reference table|unknown input format"
+      )
+    }
+  )
+
+  stream <- serialize(list(NULL), NULL, xdr = FALSE, version = 3L)
+  with_corruption(
+    rw,
+    list(
+      list(off, i64raw(length(stream) + 1L)),
+      list(off + 8L, c(stream, as.raw(0L)))
+    ),
+    {
+      bad <- unserialize(serialize(view, NULL))
+      expect_error(
+        bad[["inc"]],
+        "invalid shared reference table|unknown input format"
+      )
+    }
+  )
 })
 
 test_that("pool results preserve shared closure environments", {
@@ -2379,6 +2697,40 @@ test_that("an extracted element view pins the region past the root view's GC", {
   channel_end(p)
 })
 
+test_that("an extracted leaf pins a table-bearing root past its GC", {
+  skip_on_cran()
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  e <- new.env(parent = emptyenv())
+  x <- list(leaf = runif(100000), e = e, e = e)
+  mizu_send(p[["host"]], x)
+  y <- mizu_recv(p[["peer"]], 5)
+  sub <- y[["leaf"]]
+  expect_identical(y[[2L]], y[[3L]])
+  mizu_send(p[["host"]], x)
+  expect_identical(chan_ledger(p[["host"]]), 1L)
+
+  rm(y)
+  invisible(gc())
+  mizu_send(p[["peer"]], sub)
+  z <- mizu_recv(p[["host"]], 5)
+  expect_all_true(is_view(z))
+  expect_identical(
+    .Call(mizu:::mizu_zc_view_name, z),
+    .Call(mizu:::mizu_zc_view_name, sub)
+  )
+  expect_identical(as.numeric(z), x[["leaf"]])
+  mizu_send(p[["host"]], x)
+  expect_identical(chan_ledger(p[["host"]]), 1L)
+
+  rm(sub, z)
+  mizu_send(p[["peer"]], NULL)
+  invisible(mizu_recv(p[["host"]], 5))
+  invisible(gc())
+  mizu_send(p[["host"]], x)
+  expect_identical(chan_ledger(p[["host"]]), 0L)
+})
+
 test_that("list views duplicate on mutation; in-place assignment errors", {
   p <- channel_pair(arena_size = 0)
   x <- list(a = runif(100000), b = paste0("t", 1:5000))
@@ -2418,6 +2770,29 @@ test_that("a view nested in a big list tree keeps the tree on the serialize tier
   expect_identical(rc_of(v)[1L], 3L)
   expect_all_true(refheld(v))
   channel_end(p)
+})
+
+test_that("a remote leaf coexists with a shared-reference table", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  x <- runif(100000)
+  mizu_send(p[["host"]], x)
+  v <- mizu_recv(p[["peer"]], 5)
+
+  e <- new.env(parent = emptyenv())
+  mizu_send(p[["peer"]], list(v, e, e, numeric(4200L)))
+  w <- mizu_recv(p[["host"]], 30)
+  expect_all_true(is_view(w))
+  resolved <- w[[1L]]
+  expect_all_true(is_view(resolved))
+  expect_identical(w[[2L]], w[[3L]])
+  expect_identical(
+    .Call(mizu:::mizu_zc_view_name, resolved),
+    .Call(mizu:::mizu_zc_view_name, v)
+  )
+  expect_identical(rc_of(v)[1L], 3L)
+  expect_all_true(refheld(v))
+  expect_identical(as.numeric(resolved), x)
 })
 
 test_that("a remote leaf's region is held from the root's wrap (R-02)", {
@@ -2559,6 +2934,28 @@ test_that("a view nested in a larger payload resolves counted (channel)", {
   expect_all_true(refheld(v)) # resolved counted; escape marked REFHELD
   expect_identical(as.numeric(w[[2L]]), x)
   channel_end(p)
+})
+
+test_that("views inside table entries resolve counted and REFHELD", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  x <- runif(100000)
+  mizu_send(p[["host"]], x)
+  v <- mizu_recv(p[["peer"]], 5)
+  mizu_send(p[["host"]], "reap")
+  expect_identical(mizu_recv(p[["peer"]], 5), "reap")
+  expect_identical(rc_of(v)[1L], 1L)
+
+  e <- new.env(parent = emptyenv())
+  e$view <- v
+  mizu_send(p[["peer"]], list(e, e, numeric(4200L)))
+  w <- mizu_recv(p[["host"]], 30)
+  resolved <- w[[1L]]$view
+  expect_all_true(is_view(resolved))
+  expect_identical(w[[1L]], w[[2L]])
+  expect_identical(rc_of(v)[1L], 2L)
+  expect_all_true(refheld(v))
+  expect_identical(as.numeric(resolved), x)
 })
 
 test_that("wire resolves cluster on the mapping cache; counts stay per-view", {

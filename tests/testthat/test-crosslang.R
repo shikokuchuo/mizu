@@ -369,6 +369,29 @@ test_that("a frame with a view column crosses to Python as a remote leaf (F2.5)"
   expect_true(mizu_close(ch, timeout = 10))
 })
 
+test_that("a plain leaf of a shared-reference list forwards to Python by REF", {
+  py <- skip_if_no_pymizu()
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  ch <- mizu_channel(
+    py_echo,
+    launcher = mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  )
+  e <- new.env()
+  x <- list(big = runif(300000), f = function() 1, g = function() 2)
+  environment(x$f) <- environment(x$g) <- e
+  mizu_send(p[["host"]], x)
+  got <- mizu_recv(p[["peer"]], 30)
+  expect_identical(environment(got$f), environment(got$g))
+  leaf <- got$big
+  expect_identical(refheld(leaf), FALSE)
+  mizu_send(ch, leaf)
+  back <- mizu_recv(ch, 30)
+  expect_identical(refheld(leaf), TRUE)
+  expect_identical(as.numeric(back), x$big)
+  expect_true(mizu_close(ch, timeout = 10))
+})
+
 test_that("a foreign MIZS write bulk-fills UTF-8 marks, zero at NAs", {
   py <- skip_if_no_pymizu()
   ch <- mizu_channel(

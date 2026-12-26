@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="8ffb1176900cbc1e174e0ed534ba3ce9ca449ee6"  # libmizu: Skip empty pool keeper commits (#54)
+PIN="188071900ceabd64b85f76dbb89026755944f180"  # libmizu: Preserve shared references in MIZL layouts (#55)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

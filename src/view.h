@@ -26,6 +26,7 @@ _Static_assert(MIZU_VIEW_FORMAT_BUFLEN <= MIZU_VIEW_IDENTIFIER_MAX,
 #define MIZU_VIEW_TAG_SHM   "mizu_view_shm"
 #define MIZU_VIEW_TAG_HOST  "mizu_view_host"
 #define MIZU_VIEW_TAG_OWNED "mizu_view_owned"
+#define MIZU_VIEW_TAG_ROOT  "mizu_view_root"
 
 /* Region header flags word at byte offset 32 of the 64-byte header —
    bytes [24-31] remain embedder cross-process state, [40-55] are the
@@ -71,9 +72,18 @@ typedef struct mizu_view_buf_s {
    list is never fully detached before the whole view tree is finalized. */
 typedef void (*mizu_view_release_fn)(void *);
 
+typedef struct mizu_view_root_ctx_s {
+  const unsigned char *stream;
+  size_t size;
+  int state;
+  size_t decodes;
+  SEXP holder;
+} mizu_view_root_ctx;
+
 typedef struct mizu_view_owned_s {
   mizu_view_release_fn release;
   void *release_arg;
+  mizu_view_root_ctx *root_ctx;
 } mizu_view_owned;
 
 typedef struct mizu_view_vec_s {
@@ -98,23 +108,27 @@ _Static_assert(offsetof(mizu_view_vec, owned) == 0 &&
 // serialize.c -----------------------------------------------------------------
 
 size_t mizu_view_serialize_count(SEXP object);
-/* mori-vendor: strip begin shared-ref-count-decl */
-#define MIZU_VIEW_SHARED_REF_COUNT 1
 typedef struct {
   SEXP key;
-  size_t span;
+  size_t index;
 } mizu_view_shared_ref_entry;
 typedef struct {
   mizu_view_shared_ref_entry *entries;
-  size_t cap, used, span;
-  int reject;
+  size_t cap, used, span, count_calls, write_calls;
+  SEXP root;
+  int reject, table;
 } mizu_view_shared_refs;
 size_t mizu_view_serialize_count_shared(SEXP object,
                                         mizu_view_shared_refs *refs);
-/* mori-vendor: strip end shared-ref-count-decl */
+SEXP mizu_view_shared_ref_seal(mizu_view_shared_refs *refs);
 size_t mizu_view_serialize_into(unsigned char *dst, size_t capacity,
                                 SEXP object);
+size_t mizu_view_serialize_into_shared(unsigned char *dst, size_t capacity,
+                                       SEXP object, mizu_view_shared_refs *refs);
 SEXP mizu_view_unserialize_from(unsigned char *src, size_t size);
+SEXP mizu_view_unserialize_shared(unsigned char *src, size_t size,
+                                  mizu_view_root_ctx *root_ctx);
+SEXP mizu_view_shared_read_name(SEXP name, mizu_view_root_ctx *root_ctx);
 
 #ifdef MIZU_TEST_HOOKS
 #define MIZU_TEST_VIEW_SHORT_SERIALIZE 1
@@ -212,14 +226,16 @@ SEXP mizu_view_list_wrap(unsigned char *base, int64_t region_size, int32_t index
 /* The one attrs-blob restore: returns the possibly-converted result — the
    embedder read hook may substitute the value (a landing conversion), so
    callers reassign. */
-SEXP mizu_view_restore_attrs(SEXP result, unsigned char *buf, size_t size);
+SEXP mizu_view_restore_attrs(SEXP result, unsigned char *buf, size_t size,
+                             mizu_view_root_ctx *root_ctx);
 
 /* The wrap tail every region root wrap shares: restore the header's attrs
    blob when present (the restore PROTECTs — the result may be a
    substituted value), the S4 flag applied last in both branches. Returns
    the possibly-converted view. */
 SEXP mizu_view_restore_tail(SEXP view, unsigned char *blob, size_t attrs_size,
-                            const unsigned char *base);
+                            const unsigned char *base,
+                            mizu_view_root_ctx *root_ctx);
 
 /* Layout oracle and writer for embedder-managed regions: the size pass
    walks the tree and returns 0 for anything the layout writer must not
@@ -259,7 +275,19 @@ typedef struct {
 typedef struct {
   mizu_view_attr_size *v;
   size_t n, cap, at;
+  SEXP root;
+  mizu_view_shared_refs refs;
+  size_t table_offset, table_size;
 } mizu_view_layout_plan;
+
+static inline void mizu_view_layout_plan_reset(mizu_view_layout_plan *plan) {
+  SEXP root = plan->root != NULL ? plan->root : R_NilValue;
+  *plan = (mizu_view_layout_plan) {
+    .root = root,
+    .refs = { .root = root, .table = root != R_NilValue }
+  };
+  if (root != R_NilValue) SET_VECTOR_ELT(root, 0, R_NilValue);
+}
 /* Attribute sizes recorded in pre-order by the size pass and consumed by
    the write pass. Storage uses R_alloc(), tying the plan to the calling
    R frame; the write checks both per-blob counts and full consumption. */
@@ -329,6 +357,7 @@ mizu_shm *mizu_view_chain_shm(SEXP x);
    chain, whatever it is (a region wrap, a parent view's record, an
    embedder's own handle). Borrowed; R_NilValue when x is not a view. */
 SEXP mizu_view_keeper(SEXP x);
+SEXP mizu_view_keeper_next(SEXP hop);
 /* The terminal directory entry of a path over an open region, and the MIZL
    base containing it: every hop re-validated (a VEC entry with attrs_size 0,
    each span bounding the next read — a tag-33 hop fails the VEC check, so a
