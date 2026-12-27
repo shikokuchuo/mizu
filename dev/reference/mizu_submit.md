@@ -120,10 +120,11 @@ exceptional outcome is raised as a classed condition (see
 | payload region vanished before execution | raised on collect | `mizu_error_task_lost` |
 
 A re-signalled task error is a transport condition: it carries the
-original classes, `message`, `call`, and every named field the payload
-codec can carry within the result slot's inline budget, with anything it
-cannot carry dropped and named in a `dropped_fields` field. See the Task
-error transport section of
+original classes, `message`, a recursively flattened condition-valued
+`parent`, `call`, and every other named field the payload codec can
+carry within the result slot's inline budget, with anything it cannot
+carry dropped and named in a `dropped_fields` field. See the Task error
+transport section of
 [mizu_error](https://shikokuchuo.net/mizu/dev/reference/mizu_error.md).
 
 Inside a task,
