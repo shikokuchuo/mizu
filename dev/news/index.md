@@ -59,8 +59,8 @@
 
 ### Fixes
 
-- [`mizu_collect()`](https://shikokuchuo.net/mizu/dev/reference/mizu_submit.md)
-  now preserves nested error causes.
+- Task errors now retain their causes, map indices, and function context
+  where possible.
 - Large list trees now preserve the identity of shared environments,
   external pointers and weak references. Peers that use wire format
   version 1 fail at attach.
