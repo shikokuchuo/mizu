@@ -253,12 +253,11 @@ mizu_pool_attach <- function(token) {
 #' | executing worker died | raised on collect | `mizu_error_worker_died` |
 #' | payload region vanished before execution | raised on collect | `mizu_error_task_lost` |
 #'
-#' A re-signalled task error is a transport condition: it carries the
-#' original classes, `message`, a recursively flattened condition-valued
-#' `parent`, `call`, and every other named field the payload codec
-#' can carry within the result slot's inline budget, with anything it cannot
-#' carry dropped and named in a `dropped_fields` field. See the Task error
-#' transport section of [mizu_error].
+#' A re-signalled task error retains its classes, `message`, condition-valued
+#' `parent`, and `call` within the result slot's budget. An oversized call is
+#' reduced to a function-only call when possible. Fields that do not fit are
+#' removed and named in `dropped_fields`. See the Task error transport
+#' section of [mizu_error].
 #'
 #' Inside a task, [mizu_current_pool()] returns the handle of the worker running
 #' it, so a task can submit nested subtasks. `mizu_submit(mizu_current_pool(),

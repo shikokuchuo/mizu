@@ -88,19 +88,20 @@
 #' [mizu_collect_any()] / [mizu_collect_all()]), is a transport condition
 #' built on the worker at publish time. The caught condition itself never
 #' crosses, so a condition that cannot be serialized can never kill the
-#' worker. The transport condition carries the original classes, the raw
-#' `message` field (custom `conditionMessage()` methods are bypassed;
-#' the message is truncated past its share of the result slot's inline
-#' budget), `call`, and every named field the compact payload codec can
-#' carry within that budget. A condition-valued `parent` is recursively
-#' flattened within the remaining budget, so its own large fields do not
-#' discard the whole cause. The priority order is message, `parent`, `call`,
-#' other fields, then `dropped_fields`. Fields the codec cannot carry
-#' (environments, closures, S4 objects, ALTREP vectors, external
-#' pointers) and fields past the remaining budget are dropped and named
-#' in a `dropped_fields` field, absent when nothing was dropped. Only
-#' the named elements of a condition are considered: an unnamed element
-#' cannot be named in `dropped_fields` and is dropped silently.
+#' worker. The transport condition carries the original classes and the raw
+#' `message` field, but does not call custom `conditionMessage()` methods.
+#' Long messages are truncated to fit the result slot. The `call` and other
+#' named fields are carried when they fit.
+#'
+#' A condition-valued `parent` is flattened recursively within the same
+#' budget. This preserves the cause chain when large fields do not fit. An
+#' oversized call is retried as a function-only call. The priority is message,
+#' `mizu_map_index`, `parent`, `call`, other fields, then `dropped_fields`.
+#'
+#' Fields that the codec cannot carry, and fields that do not fit, are removed
+#' and named in `dropped_fields`. These include environments, closures, S4
+#' objects, ALTREP vectors, and external pointers. Unnamed elements are
+#' removed without being named.
 #'
 #' @name mizu_error
 #' @aliases mizu_error_submit_timeout mizu_error_slots_exhausted mizu_error_stopped mizu_error_cancelled mizu_error_worker_died mizu_error_task_lost mizu_error_startup mizu_error_shm mizu_error_not_portable mizu_error_python_payload mizu_error_remote

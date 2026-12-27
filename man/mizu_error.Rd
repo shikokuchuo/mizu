@@ -106,18 +106,19 @@ A task's own error, re-signalled by \code{\link[=mizu_collect]{mizu_collect()}} 
 \code{\link[=mizu_collect_any]{mizu_collect_any()}} / \code{\link[=mizu_collect_all]{mizu_collect_all()}}), is a transport condition
 built on the worker at publish time. The caught condition itself never
 crosses, so a condition that cannot be serialized can never kill the
-worker. The transport condition carries the original classes, the raw
-\code{message} field (custom \code{conditionMessage()} methods are bypassed;
-the message is truncated past its share of the result slot's inline
-budget), \code{call}, and every named field the compact payload codec can
-carry within that budget. A condition-valued \code{parent} is recursively
-flattened within the remaining budget, so its own large fields do not
-discard the whole cause. The priority order is message, \code{parent}, \code{call},
-other fields, then \code{dropped_fields}. Fields the codec cannot carry
-(environments, closures, S4 objects, ALTREP vectors, external
-pointers) and fields past the remaining budget are dropped and named
-in a \code{dropped_fields} field, absent when nothing was dropped. Only
-the named elements of a condition are considered: an unnamed element
-cannot be named in \code{dropped_fields} and is dropped silently.
+worker. The transport condition carries the original classes and the raw
+\code{message} field, but does not call custom \code{conditionMessage()} methods.
+Long messages are truncated to fit the result slot. The \code{call} and other
+named fields are carried when they fit.
+
+A condition-valued \code{parent} is flattened recursively within the same
+budget. This preserves the cause chain when large fields do not fit. An
+oversized call is retried as a function-only call. The priority is message,
+\code{mizu_map_index}, \code{parent}, \code{call}, other fields, then \code{dropped_fields}.
+
+Fields that the codec cannot carry, and fields that do not fit, are removed
+and named in \code{dropped_fields}. These include environments, closures, S4
+objects, ALTREP vectors, and external pointers. Unnamed elements are
+removed without being named.
 }
 

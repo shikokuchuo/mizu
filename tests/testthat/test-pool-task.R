@@ -283,8 +283,8 @@ test_that("parent conditions outrank large outer calls", {
   err <- tryCatch(mizu_collect(t, timeout = 5), error = identity)
   expect_s3_class(err[["parent"]], "simpleError")
   expect_identical(conditionMessage(err[["parent"]]), "boom")
-  expect_null(err[["call"]])
-  expect_identical(err[["dropped_fields"]], "call")
+  expect_identical(err[["call"]], quote(f()))
+  expect_null(err[["dropped_fields"]])
   pool_end(p)
 })
 
@@ -630,9 +630,9 @@ test_that("a non-UTF-8 message crosses translated to UTF-8", {
 
 test_that("a codec-ineligible call is dropped and named", {
   p <- pool_pair()
-  # a closure constant embedded in the call is codec-ineligible
+  # a closure in the function position has no symbol head to retain
   cond <- structure(
-    list(message = "typed", call = call("identity", function(x) x)),
+    list(message = "typed", call = as.call(list(function(x) x, 1))),
     class = c("mizu_test_error", "error", "condition")
   )
   t <- mizu_submit(p[["ctrl"]], stop(cond), cond = cond)

@@ -26,7 +26,7 @@
 
 ## Fixes
 
-* `mizu_collect()` now preserves nested error causes.
+* Task errors now retain their causes, map indices, and function context where possible.
 * Large list trees now preserve the identity of shared environments, external pointers and weak references. Peers that use wire format version 1 fail at attach.
 * Queued inline and streaming `mizu_map()` calls now report worker death instead of timing out or waiting indefinitely. Promise-armed inline maps reject likewise.
 * Streaming `mizu_call()` maps preserve `integer64` elements without bit64 and no longer expand the complete input while slicing compact or shared-memory vectors.
