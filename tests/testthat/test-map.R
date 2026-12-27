@@ -771,6 +771,35 @@ test_that("classed conditions from f survive the crossing, index attached", {
   pool_end(p)
 })
 
+test_that("the failing element index outranks other condition fields", {
+  p <- pool_pair()
+  cond <- structure(
+    list(
+      message = "wrapper",
+      parent = simpleError("boom", call = NULL),
+      call = NULL,
+      padding = raw(100)
+    ),
+    class = c("mizu_test_error", "error", "condition")
+  )
+  st <- mizu:::map_stage(
+    p[["ctrl"]],
+    1:4,
+    function(i, cond) if (i == 3L) stop(cond) else i,
+    list(cond = cond),
+    chunks = 2
+  )
+  mizu:::map_submit(p[["ctrl"]], st)
+  while (pool_step(p) == 1L) {
+    NULL
+  }
+  e <- tryCatch(collect30(p[["ctrl"]], st), error = identity)
+  expect_identical(e[["mizu_map_index"]], 3)
+  expect_identical(conditionMessage(e[["parent"]]), "boom")
+  expect_null(e[["padding"]])
+  pool_end(p)
+})
+
 test_that("a runner error stores the cancel word before its ERR publish", {
   p <- pool_pair(workers = 2L)
   st <- mizu:::map_stage(
