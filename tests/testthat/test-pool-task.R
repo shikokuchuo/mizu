@@ -243,6 +243,88 @@ test_that("a classed condition re-signals with class and fields intact", {
   pool_end(p)
 })
 
+test_that("parent conditions are flattened recursively within the budget", {
+  p <- pool_pair()
+  parent <- structure(
+    list(message = "boom", trace = numeric(1000), call = NULL),
+    class = c("mizu_test_inner_error", "error", "condition")
+  )
+  cond <- structure(
+    list(
+      message = "wrapper",
+      trace = numeric(1000),
+      parent = parent,
+      call = NULL
+    ),
+    class = c("mizu_test_outer_error", "error", "condition")
+  )
+  t <- mizu_submit(p[["ctrl"]], stop(cond), cond = cond)
+  pool_step(p)
+  err <- tryCatch(mizu_collect(t, timeout = 5), error = identity)
+  expect_s3_class(err, "mizu_test_outer_error")
+  expect_identical(conditionMessage(err), "wrapper")
+  expect_s3_class(err[["parent"]], "mizu_test_inner_error")
+  expect_identical(conditionMessage(err[["parent"]]), "boom")
+  expect_identical(err[["dropped_fields"]], "trace")
+  expect_identical(err[["parent"]][["dropped_fields"]], "trace")
+  pool_end(p)
+})
+
+test_that("parent conditions outrank large outer calls", {
+  p <- pool_pair()
+  parent <- simpleError("boom", call = NULL)
+  call <- as.call(list(quote(f), strrep("x", 180)))
+  cond <- structure(
+    list(message = "wrapper", call = call, parent = parent),
+    class = c("mizu_test_outer_error", "error", "condition")
+  )
+  t <- mizu_submit(p[["ctrl"]], stop(cond), cond = cond)
+  pool_step(p)
+  err <- tryCatch(mizu_collect(t, timeout = 5), error = identity)
+  expect_s3_class(err[["parent"]], "simpleError")
+  expect_identical(conditionMessage(err[["parent"]]), "boom")
+  expect_null(err[["call"]])
+  expect_identical(err[["dropped_fields"]], "call")
+  pool_end(p)
+})
+
+test_that("over-deep parent chains remain bounded and leave the worker live", {
+  p <- pool_pair(
+    max_submitters = 1L,
+    injection_cap = 2L,
+    per_worker_cap = 2L,
+    result_slots = 2L,
+    slot_size = 131072L
+  )
+  t <- mizu_submit(
+    p[["ctrl"]],
+    {
+      cond <- simpleError("leaf")
+      for (i in seq_len(depth)) {
+        cond <- errorCondition("wrapper", call = NULL, parent = cond)
+      }
+      stop(cond)
+    },
+    depth = test_constants[["MIZU_CODEC_MAXDEPTH"]] + 1L
+  )
+  pool_step(p)
+  err <- tryCatch(mizu_collect(t, timeout = 5), error = identity)
+  expect_s3_class(err, "error")
+  expect_identical(conditionMessage(err), "wrapper")
+  parents <- 0L
+  while (!is.null(err[["parent"]])) {
+    parents <- parents + 1L
+    err <- err[["parent"]]
+  }
+  expect_identical(parents, test_constants[["MIZU_CODEC_MAXDEPTH"]] - 1L)
+  expect_identical(conditionMessage(err), "wrapper")
+  expect_identical(err[["dropped_fields"]], "parent")
+  t2 <- mizu_submit(p[["ctrl"]], 42L)
+  pool_step(p)
+  expect_identical(mizu_collect(t2, timeout = 5), 42L)
+  pool_end(p)
+})
+
 test_that("an untransportable condition field is dropped and named, worker stays live", {
   p <- pool_pair()
   # built on the worker: an environment never crosses as a field (it would

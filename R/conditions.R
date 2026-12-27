@@ -92,8 +92,10 @@
 #' `message` field (custom `conditionMessage()` methods are bypassed;
 #' the message is truncated past its share of the result slot's inline
 #' budget), `call`, and every named field the compact payload codec can
-#' carry within that budget, in the priority order message, `call`,
-#' fields, then `dropped_fields`. Fields the codec cannot carry
+#' carry within that budget. A condition-valued `parent` is recursively
+#' flattened within the remaining budget, so its own large fields do not
+#' discard the whole cause. The priority order is message, `parent`, `call`,
+#' other fields, then `dropped_fields`. Fields the codec cannot carry
 #' (environments, closures, S4 objects, ALTREP vectors, external
 #' pointers) and fields past the remaining budget are dropped and named
 #' in a `dropped_fields` field, absent when nothing was dropped. Only
