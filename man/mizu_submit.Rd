@@ -90,10 +90,11 @@ exceptional outcome is raised as a classed condition (see \link{mizu_error}):\ta
 
 
 A re-signalled task error is a transport condition: it carries the
-original classes, \code{message}, \code{call}, and every named field the
-payload codec can carry within the result slot's inline budget, with
-anything it cannot carry dropped and named in a \code{dropped_fields}
-field. See the Task error transport section of \link{mizu_error}.
+original classes, \code{message}, a recursively flattened condition-valued
+\code{parent}, \code{call}, and every other named field the payload codec
+can carry within the result slot's inline budget, with anything it cannot
+carry dropped and named in a \code{dropped_fields} field. See the Task error
+transport section of \link{mizu_error}.
 
 Inside a task, \code{\link[=mizu_current_pool]{mizu_current_pool()}} returns the handle of the worker running
 it, so a task can submit nested subtasks. \code{mizu_submit(mizu_current_pool(), ...)} inside a task pushes onto the worker's own work-stealing deque, with no

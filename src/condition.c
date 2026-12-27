@@ -260,13 +260,15 @@ SEXP mizu_caught_died(int slot, double pid, const char *fmt, ...) {
      fixed fallback. The class attribute crosses verbatim. A caught
      condition that is not a VECSXP (stop can signal any classed object)
      flattens to the fallback message with its class carried and no fields.
-   - call and every named field cross iff the codec can carry them within
-     the budget remaining: the codec writer is total — it emits a stream
-     or fails cleanly — so the codec attempt is the safety check, with no
-     separate walker. Retention priority: message, call, fields in order,
-     dropped_fields. No per-field cap: one field may use the whole
-     remaining budget; later fields drop-and-name on overflow. Elements
-     without a name cannot be named there and drop silently.
+   - a condition-valued parent is recursively flattened first, then call,
+     then the other named fields, each within the budget remaining.
+     The codec writer is total — it emits a stream or fails cleanly — so
+     the codec attempt is the safety check, with no separate walker.
+     Retention priority: message, parent, call, fields in order,
+     dropped_fields. Parent recursion shares the codec's depth bound. No
+     per-field cap: one field may use the whole remaining budget; later
+     fields drop-and-name on overflow. Elements without a name cannot be
+     named there and drop silently.
    - Everything spends from the one budget — the target result slot's
      inline budget — so the transport condition stages INLINE and the
      publish cannot fail. One verification pass closes assembly; on
@@ -276,7 +278,7 @@ SEXP mizu_caught_died(int slot, double pid, const char *fmt, ...) {
 
 #define MIZU_COND_FALLBACK "mizu: task error (untransportable condition)"
 
-enum { COND_SKIP, COND_CANDIDATE, COND_KEPT };
+enum { COND_SKIP, COND_CANDIDATE, COND_KEPT, COND_PARENT };
 
 /* Returns a CHARSXP. */
 static SEXP mizu_cond_message(SEXP cond, size_t share) {
@@ -317,17 +319,16 @@ static SEXP mizu_cond_message(SEXP cond, size_t share) {
   return out;
 }
 
-/* Assemble a transport condition: list(message, call?, kept fields...,
-   dropped_fields?) with class carried verbatim. COND_KEPT selects a kept
-   field. Returns the condition UNPROTECTED — the caller PROTECTs at the
-   call site (nothing allocates between). */
+/* COND_PARENT substitutes the recursively flattened parent for the original
+   field. Returns the condition UNPROTECTED — the caller PROTECTs at the call
+   site (nothing allocates between). */
 static SEXP mizu_cond_build(SEXP msg, SEXP cond, SEXP names,
                             const unsigned char *mark, R_xlen_t n,
                             R_xlen_t call_idx, SEXP dropped, R_xlen_t ndrop,
-                            SEXP klass) {
+                            SEXP parent, SEXP klass) {
   R_xlen_t nkeep = 0;
   for (R_xlen_t i = 0; i < n; i++)
-    if (mark[i] == COND_KEPT) nkeep++;
+    if (mark[i] >= COND_KEPT) nkeep++;
   R_xlen_t outn = 1 + (call_idx >= 0 ? 1 : 0) + nkeep + (ndrop > 0 ? 1 : 0);
   SEXP flat = PROTECT(Rf_allocVector(VECSXP, outn));
   SEXP fnames = PROTECT(Rf_allocVector(STRSXP, outn));
@@ -343,8 +344,10 @@ static SEXP mizu_cond_build(SEXP msg, SEXP cond, SEXP names,
     k++;
   }
   for (R_xlen_t i = 0; i < n; i++) {
-    if (mark[i] != COND_KEPT) continue;
-    SET_VECTOR_ELT(flat, k, VECTOR_ELT(cond, i));
+    if (mark[i] < COND_KEPT) continue;
+    SET_VECTOR_ELT(
+      flat, k, mark[i] == COND_PARENT ? parent : VECTOR_ELT(cond, i)
+    );
     SET_STRING_ELT(fnames, k, STRING_ELT(names, i));
     k++;
   }
@@ -394,7 +397,9 @@ static R_xlen_t cond_fit_dropped(SEXP dropped, R_xlen_t ndrop, size_t spent,
    target result slot's inline budget. Returns the transport condition
    UNPROTECTED — nothing allocates between the last internal allocation
    and return, so the caller's immediate PROTECT is safe. */
-SEXP mizu_condition_flatten(SEXP cond, size_t budget) {
+static SEXP mizu_condition_flatten_depth(SEXP cond, size_t budget,
+                                         unsigned depth) {
+  R_CheckStack();
   SEXP msg = PROTECT(mizu_cond_message(cond, budget / 2));
   SEXP klass = Rf_getAttrib(cond, R_ClassSymbol);
   if (TYPEOF(klass) != STRSXP || XLENGTH(klass) == 0) {
@@ -422,11 +427,16 @@ SEXP mizu_condition_flatten(SEXP cond, size_t budget) {
   memset(mk, COND_SKIP, (size_t) (n > 0 ? n : 1));
   SEXP dropped = PROTECT(Rf_allocVector(STRSXP, n + 1));
   R_xlen_t ndrop = 0;
+  PROTECT_INDEX parent_ipx;
+  SEXP parent = R_NilValue;
+  PROTECT_WITH_INDEX(parent, &parent_ipx);
 
   /* classify: the first "message" feeds the message element, the first
-     "call" is vetted ahead of the fields, the rest are fields in order */
+     "call" and a condition-valued "parent" are vetted ahead of the fields */
   R_xlen_t call_idx = -1;
+  R_xlen_t parent_idx = -1;
   int msg_seen = 0;
+  int parent_seen = 0;
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP nm = STRING_ELT(names, i);
     if (nm == NA_STRING || LENGTH(nm) == 0) continue;
@@ -435,6 +445,13 @@ SEXP mizu_condition_flatten(SEXP cond, size_t budget) {
       msg_seen = 1;
     } else if (call_idx < 0 && strcmp(s, "call") == 0) {
       call_idx = i;
+    } else if (!parent_seen && strcmp(s, "parent") == 0) {
+      parent_seen = 1;
+      if (Rf_inherits(VECTOR_ELT(cond, i), "condition")) {
+        parent_idx = i;
+      } else {
+        mk[i] = COND_CANDIDATE;
+      }
     } else {
       mk[i] = COND_CANDIDATE;
     }
@@ -442,6 +459,26 @@ SEXP mizu_condition_flatten(SEXP cond, size_t budget) {
 
   size_t spent = cond_budget_base(klass, msg);
 
+  if (parent_idx >= 0) {
+    const size_t overhead = (8 + 6) - 1;
+    if (depth + 1 < MIZU_CODEC_MAXDEPTH && spent < budget &&
+        budget - spent > overhead) {
+      REPROTECT(
+        parent = mizu_condition_flatten_depth(
+          VECTOR_ELT(cond, parent_idx), budget - spent - overhead, depth + 1
+        ),
+        parent_ipx
+      );
+    }
+    size_t ns = parent == R_NilValue ? 0 : mizu_codec_write(NULL, 0, parent);
+    size_t cost = (8 + 6) + (ns != 0 ? ns - 1 : 0);
+    if (ns != 0 && spent + cost <= budget) {
+      spent += cost;
+      mk[parent_idx] = COND_PARENT;
+    } else {
+      SET_STRING_ELT(dropped, ndrop++, Rf_mkChar("parent"));
+    }
+  }
   int have_call = 0;
   if (call_idx >= 0) {
     size_t ns = mizu_codec_write(NULL, 0, VECTOR_ELT(cond, call_idx));
@@ -470,7 +507,7 @@ SEXP mizu_condition_flatten(SEXP cond, size_t budget) {
 
   SEXP flat = PROTECT(mizu_cond_build(msg, cond, names, mk, n,
                                       have_call ? call_idx : (R_xlen_t) -1,
-                                      dropped, dfit, klass));
+                                      dropped, dfit, parent, klass));
 
   /* the verification pass: the exact whole-condition size against the
      budget. */
@@ -481,10 +518,14 @@ SEXP mizu_condition_flatten(SEXP cond, size_t budget) {
     size_t fspent = cond_budget_base(klass, fmsg);
     R_xlen_t fdfit = cond_fit_dropped(dropped, ndrop, fspent, budget);
     flat = PROTECT(mizu_cond_build(fmsg, cond, names, mk, 0, -1, dropped,
-                                   fdfit, klass));
-    UNPROTECT(6);                /* msg, klass, mark, dropped, fmsg, flat */
+                                   fdfit, parent, klass));
+    UNPROTECT(7);  /* msg, klass, mark, dropped, parent, fmsg, flat */
     return flat;
   }
-  UNPROTECT(5);                  /* msg, klass, mark, dropped, flat */
+  UNPROTECT(6);            /* msg, klass, mark, dropped, parent, flat */
   return flat;
+}
+
+SEXP mizu_condition_flatten(SEXP cond, size_t budget) {
+  return mizu_condition_flatten_depth(cond, budget, 0);
 }

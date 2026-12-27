@@ -24,9 +24,9 @@ and `mizu_pool_attach()` accepts either form.
 ## Error flattening
 
 A task error never crosses as the caught condition itself: the ERR publish flattens it to a transport condition via `mizu_condition_flatten()` (`src/condition.c`) — original classes,
-the raw `message` field (custom `conditionMessage` methods bypassed; truncated at a UTF-8 boundary past half the budget), `call`,
-and every named field the codec carries within the result slot's inline budget, priority message → call → fields → `dropped_fields` (which names what was dropped) —
-framed INLINE so the publish cannot raise: fail the task, never the worker.
+the raw `message` field (custom `conditionMessage` methods bypassed; truncated at a UTF-8 boundary past half the budget),
+a condition-valued `parent` recursively flattened within the remaining budget, `call`, and the other named fields the codec carries, priority message → parent → call → fields → `dropped_fields` (which names what was dropped).
+Parent recursion shares the codec depth bound. Everything spends the result slot's inline budget and is framed INLINE so the publish cannot raise: fail the task, never the worker.
 
 ## Hot-path notes
 
