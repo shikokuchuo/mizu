@@ -442,7 +442,7 @@ static const R_CallMethodDef CallEntries[] = {
   MIZU_CALL_ENTRY("mizu_test_view_attrs_match", mizu_test_view_attrs_match, 2),
   MIZU_CALL_ENTRY("mizu_test_view_table_state", mizu_test_view_table_state, 1),
   MIZU_CALL_ENTRY("mizu_test_view_persistent_name", mizu_test_view_persistent_name, 2),
-  MIZU_CALL_ENTRY("mizu_test_view_region_alive", mizu_test_view_region_alive, 0),
+  MIZU_CALL_ENTRY("mizu_test_view_region_alive", mizu_test_view_region_alive, 1),
   MIZU_CALL_ENTRY("mizu_test_view_geometry", mizu_test_view_geometry, 0),
   MIZU_CALL_ENTRY("mizu_test_view_cache_anchor", mizu_test_view_cache_anchor, 1),
   MIZU_CALL_ENTRY("mizu_test_nil_pin", mizu_test_nil_pin, 1),

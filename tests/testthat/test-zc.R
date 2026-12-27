@@ -2,6 +2,9 @@
 # death backstop is cross-process.
 
 is_view <- function(x) .Call(mizu:::mizu_zc_view_check, x)
+region_alive <- function(id) {
+  .Call(mizu:::mizu_test_view_region_alive, sub("\\[.*", "", id))
+}
 chan_ledger <- function(ch) {
   .Call(mizu:::mizu_channel_stat, ch)[["ledger_entries"]]
 }
@@ -921,15 +924,102 @@ test_that("view creation unwinds through result ownership transfer", {
   value <- as.integer(runif(10L) * 100)
   for (mode in 4:6) {
     expect_error(.Call(mizu:::mizu_test_view_create, value, mode), "unwind")
-    expect_identical(.Call(mizu:::mizu_test_view_region_alive), FALSE)
+    expect_identical(.Call(mizu:::mizu_test_view_region_alive, NULL), FALSE)
     .Call(mizu:::mizu_test_view_fault, 0L)
   }
   view <- .Call(mizu:::mizu_test_view_create, value, 0L)
-  expect_identical(.Call(mizu:::mizu_test_view_region_alive), TRUE)
+  expect_identical(.Call(mizu:::mizu_test_view_region_alive, NULL), TRUE)
   expect_identical(as.integer(view), value)
   rm(view)
   gc()
-  expect_identical(.Call(mizu:::mizu_test_view_region_alive), FALSE)
+  expect_identical(.Call(mizu:::mizu_test_view_region_alive, NULL), FALSE)
+})
+
+test_that("a created view retains the views it emits as remote leaves", {
+  skip_if_no_test_hooks()
+  create <- function(x) .Call(mizu:::mizu_test_view_create, x, 0L)
+  name <- function(x) .Call(mizu:::mizu_test_view_name, x)
+  x <- runif(10L)
+  u <- runif(20L)
+
+  parent <- local({
+    bare <- create(x)
+    source <- create(list(u, letters))
+    path <- source[[1L]]
+    e <- new.env(parent = emptyenv())
+    list(
+      view = create(list(
+        bare = bare,
+        path = path,
+        again = bare,
+        e1 = e,
+        e2 = e
+      )),
+      ids = c(name(bare), name(path))
+    )
+  })
+  view <- parent$view
+  ids <- parent$ids
+  rm(parent)
+  gc()
+  bare <- view[["bare"]]
+  path <- view[["path"]]
+  expect_all_true(c(is_view(bare), is_view(path)))
+  expect_identical(c(name(bare), name(path)), ids)
+  expect_identical(as.numeric(bare), x)
+  expect_identical(as.numeric(path), u)
+  expect_identical(as.numeric(view[["again"]]), x)
+  expect_identical(view[["e1"]], view[["e2"]])
+
+  rm(view, bare, path)
+  for (i in 1:3) gc()
+  expect_identical(vapply(ids, region_alive, NA, USE.NAMES = FALSE), c(FALSE, FALSE))
+})
+
+test_that("a created view retains the views inside serialized objects", {
+  skip_if_no_test_hooks()
+  create <- function(x) .Call(mizu:::mizu_test_view_create, x, 0L)
+  name <- function(x) .Call(mizu:::mizu_test_view_name, x)
+  wraps <- list(
+    # the function keeps the attribute blob off the by-value interop form
+    attribute = function(v) list(structure(1:3, ref = list(v, sum))),
+    root_attribute = function(v) structure(runif(10L), ref = list(v, sum)),
+    closure = function(v) {
+      force(v)
+      list(function() v, numeric(10L))
+    },
+    environment = function(v) {
+      e <- new.env(parent = emptyenv())
+      e$v <- v
+      list(e, numeric(10L))
+    }
+  )
+  unwrap <- list(
+    attribute = function(p) attr(p[[1L]], "ref")[[1L]],
+    root_attribute = function(p) attr(p, "ref")[[1L]],
+    closure = function(p) p[[1L]](),
+    environment = function(p) p[[1L]]$v
+  )
+  values <- list(runif(10L), letters, list(1, 2))
+
+  for (kind in names(wraps)) {
+    for (value in values) {
+      parent <- local({
+        v <- create(value)
+        list(view = create(wraps[[kind]](v)), id = name(v))
+      })
+      view <- parent$view
+      id <- parent$id
+      rm(parent)
+      gc()
+      child <- unwrap[[kind]](view)
+      expect_identical(name(child), id)
+      expect_identical(child[[2L]], value[[2L]])
+      rm(view, child)
+      for (i in 1:3) gc()
+      expect_identical(region_alive(id), FALSE)
+    }
+  }
 })
 
 test_that("nil pins are refused before channel state changes", {

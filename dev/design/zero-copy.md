@@ -78,6 +78,15 @@ A consumer death leaks its counts; the producer's death verdict force-reclaims l
 leak + unlink instead).
 The consumer maps page 0 RW (the refcount word) and the rest RO.
 
+## Standalone views: the keeper chain
+
+A `mizu_view_create()` producer owns its region name through R objects only: `view -> shm extptr -> host extptr`, the host finalizer unlinking the name.
+A view emitted by reference into the region being written (a tag-33 remote leaf, or an identifier from a `Serialized_state` method inside an attribute blob, closure or environment) has its data1 keeper consed onto a list anchored in the new host extptr's protected slot (`mizu_view_emit`),
+so the referenced name lives exactly as long as the referring producer, recursively.
+The collector is armed around the write pass alone (the size pass runs the same methods), saved and restored across unwinds; transport staging never arms it, its loans being authoritative.
+A view obtained by name, including an element read from a remote leaf, does not own its region's name.
+mizu's REFHELD mark list additionally pins every emitted view until the next stage (mori has no emit hook), so `mizu_test_view_create` resets it to keep release observable.
+
 ## Re-sending views: REF, remote leaves, wire hooks
 
 A view re-sent top-level stages as REF (zero bytes move; vector/string views only while unmaterialized — data2 set means COW'd, so by value — while list views REF at any time:

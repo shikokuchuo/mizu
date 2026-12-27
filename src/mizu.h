@@ -1144,7 +1144,7 @@ SEXP mizu_test_view_name(SEXP);
 SEXP mizu_test_view_attrs_match(SEXP, SEXP);
 SEXP mizu_test_view_table_state(SEXP);
 SEXP mizu_test_view_persistent_name(SEXP, SEXP);
-SEXP mizu_test_view_region_alive(void);
+SEXP mizu_test_view_region_alive(SEXP);
 SEXP mizu_test_view_geometry(void);
 SEXP mizu_test_view_cache_anchor(SEXP);
 SEXP mizu_test_nil_pin(SEXP);
