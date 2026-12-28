@@ -1029,6 +1029,49 @@ test_that("a created view retains the views inside serialized objects", {
   }
 })
 
+test_that("a view written in place has no name and is created anew", {
+  skip_if_no_test_hooks()
+  create <- function(x) .Call(mizu:::mizu_test_view_create, x, 0L)
+  name <- function(x) .Call(mizu:::mizu_test_view_name, x)
+  v <- create(c(1, 2, 3))
+  s <- create(c("a", "b", "c"))
+  l <- create(list(1, runif(5000L)))
+  ids <- c(name(v), name(s), name(l))
+  b <- name(l[[2L]])
+  expect_identical(name(create(v)), ids[[1L]])
+
+  v[1L] <- 0
+  s[1L] <- "z"
+  l[[1L]] <- 2
+  expect_all_true(c(is_view(v), is_view(s), is_view(l)))
+  expect_null(name(v))
+  expect_null(name(s))
+  expect_null(name(l))
+  expect_identical(name(l[[2L]]), b)
+
+  again <- lapply(list(v, s, l), create)
+  new_ids <- vapply(again, name, "")
+  expect_all_true(vapply(again, is_view, NA))
+  expect_all_true(!new_ids %in% ids)
+  expect_identical(name(again[[3L]][[2L]]), b)
+
+  # a remote leaf resolves each new region by its name
+  named <- create(again)
+  expect_identical(vapply(1:3, function(i) name(named[[i]]), ""), new_ids)
+  expect_identical(named[[1L]][1:3], c(0, 2, 3))
+  expect_identical(named[[2L]][1:3], c("z", "b", "c"))
+  expect_identical(named[[3L]][[1L]], 2)
+
+  rm(v, s, l, again, named)
+  for (i in 1:4) {
+    gc()
+  }
+  expect_identical(
+    vapply(c(ids, new_ids), region_alive, NA, USE.NAMES = FALSE),
+    rep(FALSE, 6L)
+  )
+})
+
 test_that("nil pins are refused before channel state changes", {
   skip_if_no_test_hooks()
   p <- channel_pair()

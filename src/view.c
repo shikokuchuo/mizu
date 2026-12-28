@@ -2641,13 +2641,14 @@ static void mizu_view_write_cleanup(void *data, Rboolean jump) {
   }
 }
 
-/* Unified entry point: existing views return unchanged (idempotent);
-   layoutable types size, allocate, and write through the shared layout
-   dispatchers; a 0 size means pass-through. A LISTSXP root is coerced once
-   per dispatcher — pairlist roots are rare enough to pay that for a single
-   dispatch. */
+/* Unified entry point: a view whose value is still its region's returns
+   unchanged (idempotent); a written view is written to a new region like
+   the plain value it reads as. Layoutable types size, allocate, and write
+   through the shared layout dispatchers; a 0 size means pass-through. A
+   LISTSXP root is coerced once per dispatcher — pairlist roots are rare
+   enough to pay that for a single dispatch. */
 SEXP mizu_view_create(SEXP x) {
-  if (mizu_view_check(x)) return x;
+  if (mizu_view_check(x) && !mizu_view_written(x)) return x;
 
   SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
   mizu_view_layout_plan plan = { .root = holder };
@@ -2974,11 +2975,8 @@ SEXP mizu_view_keeper(SEXP x) {
 }
 
 SEXP mizu_view_shm_name(SEXP x) {
-  if (!ALTREP(x)) return R_NilValue;
+  if (!mizu_view_check(x) || mizu_view_written(x)) return R_NilValue;
   SEXP d1 = R_altrep_data1(x);
-  if (TYPEOF(d1) != EXTPTRSXP ||
-      R_ExternalPtrTag(d1) != mizu_view_owned_tag)
-    return R_NilValue;
 
   char buf[MIZU_VIEW_FORMAT_BUFLEN];
   if (mizu_view_format_chain(R_ExternalPtrProtected(d1), mizu_view_index_of(x),

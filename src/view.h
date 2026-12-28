@@ -326,7 +326,8 @@ SEXP mizu_view_u64_rewrap(SEXP x);
 /* mori-vendor: strip end u64-class-decls */
 /* A view whose value may differ from its region's: a vector or string view
    once materialized (data2 set), a list view once detached. Such a view
-   crosses by value on every tier. Callers gate on mizu_view_check. */
+   crosses by value on every tier and has no identifier. Callers gate on
+   mizu_view_check. */
 int mizu_view_written(SEXP x);
 /* A view that would REF top-level, unadorned — the remote-leaf writer's
    gate (the REF tier's predicate plus no local attributes: a remote leaf
