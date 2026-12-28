@@ -99,6 +99,7 @@ typedef struct mizu_view_list_s {
   int64_t region_size;       /* bounds all reads within this region */
   int32_t n_elements;
   int32_t index;             /* MIZU_VIEW_INDEX_NONE = root, else sub-list */
+  uint8_t detached;          /* data2 is the value, no longer a read cache */
 } mizu_view_list;
 
 _Static_assert(offsetof(mizu_view_vec, owned) == 0 &&
@@ -323,11 +324,15 @@ int mizu_view_check(SEXP x);
 extern R_altrep_class_t mizu_view_u64_class;
 SEXP mizu_view_u64_rewrap(SEXP x);
 /* mori-vendor: strip end u64-class-decls */
+/* A view whose value may differ from its region's: a vector or string view
+   once materialized (data2 set), a list view once detached. Such a view
+   crosses by value on every tier. Callers gate on mizu_view_check. */
+int mizu_view_written(SEXP x);
 /* A view that would REF top-level, unadorned — the remote-leaf writer's
    gate (the REF tier's predicate plus no local attributes: a remote leaf
    carries the referenced column's own attributes, so a locally attributed
-   view keeps the serialize path's wire hooks; a COW-materialized one is
-   written by value). */
+   view keeps the serialize path's wire hooks; a written one is written by
+   value). */
 int mizu_view_refable(SEXP x);
 SEXP mizu_view_shm_name(SEXP x);
 /* The remote-leaf identifier: mizu_view_shm_name(x) bounded to the

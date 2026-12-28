@@ -972,8 +972,13 @@ test_that("a created view retains the views it emits as remote leaves", {
   expect_identical(view[["e1"]], view[["e2"]])
 
   rm(view, bare, path)
-  for (i in 1:3) gc()
-  expect_identical(vapply(ids, region_alive, NA, USE.NAMES = FALSE), c(FALSE, FALSE))
+  for (i in 1:3) {
+    gc()
+  }
+  expect_identical(
+    vapply(ids, region_alive, NA, USE.NAMES = FALSE),
+    c(FALSE, FALSE)
+  )
 })
 
 test_that("a created view retains the views inside serialized objects", {
@@ -1016,7 +1021,9 @@ test_that("a created view retains the views inside serialized objects", {
       expect_identical(name(child), id)
       expect_identical(child[[2L]], value[[2L]])
       rm(view, child)
-      for (i in 1:3) gc()
+      for (i in 1:3) {
+        gc()
+      }
       expect_identical(region_alive(id), FALSE)
     }
   }
@@ -1500,7 +1507,7 @@ test_that("string views duplicate on mutation: the region is undisturbed", {
   x <- paste0("s", 1:50000)
   mizu_send(p[["host"]], x)
   y <- mizu_recv(p[["peer"]], 5)
-  y2 <- y # NAMED bump: subassignment duplicates (ALTSTRING has no Set_elt)
+  y2 <- y # NAMED bump: subassignment duplicates
   y2[1] <- "mutated"
   expect_identical(y2[1], "mutated")
   expect_identical(y[1], x[1])
@@ -1509,14 +1516,27 @@ test_that("string views duplicate on mutation: the region is undisturbed", {
   channel_end(p)
 })
 
-test_that("in-place element assignment on a string view errors", {
+test_that("in-place assignment on a string view writes a private copy", {
   p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
   x <- paste0("s", 1:50000)
   mizu_send(p[["host"]], x)
   y <- mizu_recv(p[["peer"]], 5)
-  expect_error(y[1] <- "mutated", "Set_elt") # ALTSTRING provides no Set_elt
-  expect_identical(y[1], x[1])
-  channel_end(p)
+  expect_identical(rc_of(y)[1L], 2L)
+  y[1] <- "mutated"
+  expect_identical(rc_of(y)[1L], 1L)
+  y[is.na(y) | y == "s2"] <- NA
+  expect_identical(rc_of(y)[1L], 1L)
+  want <- c("mutated", NA, x[-(1:2)])
+  expect_identical(y, want)
+
+  mizu_send(p[["peer"]], y)
+  expect_identical(mizu_recv(p[["host"]], 5), want)
+  mizu_send(p[["peer"]], list(y))
+  expect_identical(mizu_recv(p[["host"]], 5), list(want))
+
+  mizu_send(p[["host"]], x)
+  expect_identical(mizu_recv(p[["peer"]], 5), x)
 })
 
 test_that("list trees cross as views (MORL): leaves arrive as views", {
@@ -2838,13 +2858,12 @@ test_that("an extracted leaf pins a table-bearing root past its GC", {
   expect_identical(chan_ledger(p[["host"]]), 0L)
 })
 
-test_that("list views duplicate on mutation; in-place assignment errors", {
+test_that("list views duplicate on mutation", {
   p <- channel_pair(arena_size = 0)
   x <- list(a = runif(100000), b = paste0("t", 1:5000))
   mizu_send(p[["host"]], x)
   y <- mizu_recv(p[["peer"]], 5)
-  expect_error(y[["a"]] <- 0, "Set_elt") # ALTLIST provides no Set_elt
-  y2 <- y # NAMED bump: subassignment duplicates instead
+  y2 <- y # NAMED bump: subassignment duplicates
   y2[["a"]] <- 0
   expect_false(is_view(y2))
   expect_identical(y2[["a"]], 0)
@@ -2854,6 +2873,148 @@ test_that("list views duplicate on mutation; in-place assignment errors", {
   z <- mizu_recv(p[["peer"]], 5)
   expect_identical(as.numeric(z[["a"]]), x[["a"]])
   channel_end(p)
+})
+
+test_that("in-place assignment on a list view detaches it", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  x <- list(
+    a = runif(100000),
+    b = paste0("t", 1:5000),
+    sub = list(k = runif(50000), n = NULL)
+  )
+  recv_x <- function() {
+    mizu_send(p[["host"]], x)
+    mizu_recv(p[["peer"]], 5)
+  }
+
+  y <- recv_x()
+  expect_identical(rc_of(y)[1L], 2L)
+  y[["a"]] <- 0
+  expect_identical(rc_of(y)[1L], 2L)
+  expect_true(is_view(y))
+  expect_identical(y[["a"]], 0)
+  expect_identical(y[["b"]], x[["b"]])
+
+  # an integer subscript: a character one copies the view on R < 4.6
+  y <- recv_x()
+  y[1L] <- list(NULL)
+  expect_true(is_view(y))
+  expect_null(y[["a"]])
+  expect_named(y, names(x))
+
+  y <- recv_x()
+  y[[1L]] <- NULL
+  expect_false(is_view(y))
+  expect_identical(y, x[-1L])
+
+  y <- recv_x()
+  y[] <- lapply(y, length)
+  expect_identical(y, lapply(x, length))
+
+  expect_true(is_view(unserialize(serialize(recv_x(), NULL))))
+  y <- recv_x()
+  y[["a"]] <- 0
+  got <- unserialize(serialize(y, NULL))
+  expect_false(is_view(got))
+  expect_identical(got[["a"]], 0)
+
+  expect_identical(recv_x(), x)
+})
+
+test_that("a nested write reaches the root and leaves the child view unwritten", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  x <- list(a = runif(100000), sub = list(k = runif(50000), j = c(1, 2)))
+  mizu_send(p[["host"]], x)
+  y <- mizu_recv(p[["peer"]], 5)
+  sub <- y[["sub"]]
+  a <- y[["a"]]
+  expect_all_true(c(is_view(sub), is_view(a)))
+
+  y$sub$k <- "changed"
+  expect_all_true(c(is_view(y), is_view(sub)))
+  expect_identical(as.numeric(sub[["k"]]), x[["sub"]][["k"]])
+  expect_false(is_view(y[["sub"]]))
+  expect_identical(y[["sub"]], list(k = "changed", j = c(1, 2)))
+
+  y$a[1] <- -1
+  expect_true(is_view(a))
+  expect_identical(as.numeric(a), x[["a"]])
+  expect_identical(y[["a"]], c(-1, x[["a"]][-1L]))
+})
+
+test_that("a written view re-sent carries the write", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  f <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL", "MIZL_REF"))
+  on.exit(channel_end(f), add = TRUE)
+  x <- list(
+    a = runif(100000),
+    b = paste0("t", 1:5000),
+    c = runif(60000),
+    sub = list(k = runif(50000))
+  )
+  recv_x <- function() {
+    mizu_send(p[["host"]], x)
+    mizu_recv(p[["peer"]], 5)
+  }
+  resent <- function(v, q = p, from = "peer", to = "host") {
+    mizu_send(q[[from]], v)
+    mizu_recv(q[[to]], 5)
+  }
+
+  expect_true(is_view(resent(recv_x(), f, "host", "peer")))
+
+  y <- recv_x()
+  y[["a"]] <- 0
+  expect_true(is_view(y))
+  want <- x
+  want[["a"]] <- 0
+  expect_identical(resent(y), want)
+  expect_identical(resent(list(y)), list(want))
+  expect_identical(resent(y, f, "host", "peer"), want)
+  expect_identical(resent(list(y, 1L), f, "host", "peer"), list(want, 1L))
+
+  # every element still a view: only the written rule keeps y off the REF
+  y <- recv_x()
+  y[["a"]] <- y[["c"]]
+  expect_true(is_view(y))
+  want <- x
+  want[["a"]] <- x[["c"]]
+  expect_identical(resent(y), want)
+  expect_identical(resent(y, f, "host", "peer"), want)
+
+  y <- recv_x()
+  y$sub$k <- "changed"
+  expect_true(is_view(y))
+  want <- x
+  want$sub$k <- "changed"
+  expect_identical(resent(y), want)
+  expect_identical(resent(list(y)), list(want))
+})
+
+test_that("a list view whose fill fails stays attached", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  x <- list(a = runif(100000), b = paste0("t", 1:5000), c = runif(60000))
+  mizu_send(p[["host"]], x)
+  y <- mizu_recv(p[["peer"]], 5)
+  rw <- .Call(
+    mizu:::mizu_region_open,
+    .Call(mizu:::mizu_zc_view_name, y),
+    TRUE
+  )
+  # entry 1's sexptype: the fill raises after slot 0, with slot 2 unfilled
+  with_corruption(
+    rw,
+    list(list(64 + 32 + 16, c(99L, 0L, 0L, 0L))),
+    expect_error(y[["a"]] <- 0, "unsupported ALTREP type")
+  )
+  expect_true(is_view(y))
+  expect_identical(y[["c"]], x[["c"]])
+  expect_identical(y[["b"]], x[["b"]])
+  expect_identical(as.numeric(y[["a"]]), x[["a"]])
 })
 
 test_that("a view nested in a big list tree keeps the tree on the serialize tiers", {

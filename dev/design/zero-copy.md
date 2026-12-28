@@ -90,8 +90,8 @@ mizu's REFHELD mark list additionally pins every emitted view until the next sta
 
 ## Re-sending views: REF, remote leaves, wire hooks
 
-A view re-sent top-level stages as REF (zero bytes move; vector/string views only while unmaterialized — data2 set means COW'd, so by value — while list views REF at any time:
-their data2 is the read-only element cache); nested in a layout tree or frame, a REF-able view crosses as a remote leaf (MIZL directory tag 33 — the span is the view identifier,
+A view re-sent top-level stages as REF (zero bytes move; only while unwritten — `mizu_view_written()` is the one test: a vector or string view with data2 set, or a detached list view, crosses by value.
+A list view's data2 is a read cache until the view is detached, so reads never take it off the REF); nested in a layout tree or frame, a REF-able view crosses as a remote leaf (MIZL directory tag 33 — the span is the view identifier,
 and length / attrs_size / the validity claim describe the referenced column as resolved, re-validated at resolve by `mizu_view_unwrap_remote` in view.c;
 the writer is `mizu_view_nested_write`'s remote branch with REFHELD via the emit hook, and foreign frames gate per-frame on `MIZU_CAP_MIZL_REF` (bit 4) — pymizu writes and reads them per column,
 mizu reads them everywhere and writes view elements); any other view nested in a larger payload (e.g. a pool task's argument list) rides the serialize-hook path,
@@ -103,6 +103,18 @@ Eviction never unmaps (a live view pins the cached wrap through its keeper chain
 the mapping wrap is registered before every view over it, and finalizers run in reverse registration order.
 Foreign mori objects never touch the hooks (class identity is per-DLL) and ride mori's own serialize-hook path.
 
-## String-view mutation
+## In-place writes on string and list views
 
-String views have no `Set_elt` (upstream ALTSTRING limitation): in-place element assignment errors; mutating a NAMED-bumped duplicate materializes a plain copy.
+Both classes have an ALTREP element-assignment method (`mizu_view_string_Set_elt`, `mizu_view_list_Set_elt`), so an element assignment on an unshared view writes in place and the object stays a view; a shared (NAMED-bumped) view duplicates to a plain copy first, as before.
+On R before 4.6, `[<-` with a character subscript on a list view also takes the copy (`y["a"] <- list(v)` gives a plain list); `[[<-`, `$<-` and `[<-` with an integer or logical subscript write in place on every supported version.
+
+- String — the first write materializes through the writable `Dataptr` path (data2 set, the release fired once) and stores into data2: the same state a sort leaves.
+- List — the first write fills the cache with every element, sets `detached` on the `mizu_view_list`, and stores into data2. From then on data2 is the value: `Elt` returns the slot as is, a `NULL` slot included, and never falls back to the region.
+  The flag is set only after the fill completes, so a fill that raises part-way leaves the view attached and reading the region.
+  A writable `Dataptr` request detaches the same way, written or not.
+  The release still fires at the finalizer only: the extracted element views keep reading the region.
+
+A detached list is written (`mizu_view_written()`): `mizu_view_refable()`, `mizu_zc_ref_id()` and the list `Serialized_state` method all decline it, so it crosses by value; the tree probe sends a tree that holds one to the serialize tiers.
+The rule tests the list that was written, which is enough because a nested write always reaches the root: R marks an element read from an ALTREP list not mutable, so `y$sub$k <- v` copies the child, writes the copy and stores it through the root's `mizu_view_list_Set_elt`. A child view in the cache is never written in place.
+The same marking makes repeated nested writes on a written view copy the child each time (`y$a[i] <- v` copies `y$a` on every call), where a plain list writes in place after the first copy.
+The identifier of a written view (`mizu_view_shm_name()`) still names the region, whose value the view no longer has.

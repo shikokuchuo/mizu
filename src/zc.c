@@ -309,8 +309,9 @@ static size_t mizu_zc_tree_probe(SEXP x, size_t budget, int *reject) {
       /* a REF-able view element crosses as a remote leaf: the
          identifier span. A materialized vector or string view is an
          ordinary leaf: its private copy would cross by value on any
-         tier. A locally attributed or broken-identifier view keeps
-         rejecting — the serialize path's wire hooks carry those. */
+         tier. A locally attributed or broken-identifier view and a
+         written list view keep rejecting — the serialize path's wire
+         hooks carry those. */
       if (mizu_view_refable(x)) {
         SEXP id = PROTECT(mizu_view_remote_id(x));
         if (id != R_NilValue) {
@@ -1045,13 +1046,9 @@ SEXP mizu_zc_ref_id(SEXP x, uint32_t max_len, int foreign, uint32_t caps) {
   if (!mizu_view_check(x) ||
       (foreign && !mizu_zc_ref_foreign_ok(x, caps)))
     return R_NilValue;
-  /* data2 set on a vector or string view means COW-materialized: the
-     release already fired (the region may be recycled) and the private
-     copy may hold mutations — such a view must cross by value. A list
-     view's data2 is only the element cache: reads never detach it (the
-     release fires at the finalizer), so list views REF at any time. */
-  if (TYPEOF(x) != VECSXP && R_altrep_data2(x) != R_NilValue)
-    return R_NilValue;
+  /* a written view holds a private value: for a vector or string view the
+     release already fired, so the region may be recycled too */
+  if (mizu_view_written(x)) return R_NilValue;
   SEXP id = PROTECT(mizu_view_shm_name(x));
   if (id == R_NilValue) {
     UNPROTECT(1);
