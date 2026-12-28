@@ -66,6 +66,7 @@
 <li>Factors now return from Python as factors, with levels, ordering and names intact, instead of as character vectors. Named factors cross in both directions.</li>
 <li>
 <code><a href="../reference/mizu_send.html">mizu_send()</a></code> accepts whole-day Arrow <code>date64</code> arrays and columns as <code>Date</code>, rejecting non-midnight values instead of converting them to <code>POSIXct</code>.</li>
+<li>Received character vectors and lists now accept in-place assignment such as <code>x[1] &lt;- "a"</code> and <code>x$a &lt;- 1</code>, which previously raised an error.</li>
 </ul></div>
 <div class="section level3">
 <h3 id="improvements-development-version">Improvements<a class="anchor" aria-label="anchor" href="#improvements-development-version"></a></h3>

@@ -24,6 +24,9 @@
 - [`mizu_send()`](https://shikokuchuo.net/mizu/dev/reference/mizu_send.md)
   accepts whole-day Arrow `date64` arrays and columns as `Date`,
   rejecting non-midnight values instead of converting them to `POSIXct`.
+- Received character vectors and lists now accept in-place assignment
+  such as `x[1] <- "a"` and `x$a <- 1`, which previously raised an
+  error.
 
 ### Improvements
 
