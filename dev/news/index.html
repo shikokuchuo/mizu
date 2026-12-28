@@ -82,6 +82,7 @@
 <li>Large-payload sends and first reads of large zero-copy views on Linux are faster.</li>
 <li>Asynchronous channel receives and pool task promise resolution are faster, especially with many pending operations.</li>
 <li>Zero-copy sends of attributed vectors and list trees are faster.</li>
+<li>Lists and data frames that hold a received vector which has since been modified in place, sorted or grouped are now sent zero-copy instead of by value.</li>
 <li>Subsetting received atomic vector views with <code>[</code> is faster.</li>
 </ul></div>
 <div class="section level3">

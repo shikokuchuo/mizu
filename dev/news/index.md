@@ -55,6 +55,9 @@
 - Asynchronous channel receives and pool task promise resolution are
   faster, especially with many pending operations.
 - Zero-copy sends of attributed vectors and list trees are faster.
+- Lists and data frames that hold a received vector which has since been
+  modified in place, sorted or grouped are now sent zero-copy instead of
+  by value.
 - Subsetting received atomic vector views with `[` is faster.
 
 ### Fixes
