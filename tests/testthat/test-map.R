@@ -505,6 +505,32 @@ test_that("a map over a list view x reads elements off the shared pages", {
   )
 })
 
+test_that("a map over a written list view x reads the written elements", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  t <- mizu_submit(
+    p[["ctrl"]],
+    list(seq_len(100000) + 0.5, seq_len(50000) + 0.25)
+  )
+  pool_step(p)
+  v <- mizu_collect(t, 5)
+  pool_step(p)
+  v[[1L]] <- c(1, 2)
+  expect_true(.Call(mizu:::mizu_zc_view_check, v))
+  want <- list(3, sum(seq_len(50000) + 0.25))
+
+  f <- function(el) sum(el)
+  environment(f) <- globalenv()
+  expect_identical(run_map(p, v, f), want)
+
+  st <- mizu:::map_stage(p[["ctrl"]], v, mizu_call("base::sum"), list())
+  mizu:::map_submit(p[["ctrl"]], st)
+  while (pool_step(p) == 1L) {
+    NULL
+  }
+  expect_identical(collect30(p[["ctrl"]], st), want)
+})
+
 test_that("a small map over a view stays inline and reads off the pages", {
   skip_on_cran() # the count check assumes no GC runs inside the step
   p <- pool_pair()

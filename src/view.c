@@ -1188,6 +1188,11 @@ static void *mizu_view_string_Dataptr(SEXP x, Rboolean writable) {
   return (void *) mizu_view_data_ro(mat);
 }
 
+static void mizu_view_string_Set_elt(SEXP x, R_xlen_t i, SEXP v) {
+  if (R_altrep_data2(x) == R_NilValue) mizu_view_string_Dataptr(x, TRUE);
+  SET_STRING_ELT(R_altrep_data2(x), i, v);
+}
+
 static SEXP mizu_view_string_Duplicate(SEXP x, Rboolean deep) {
   (void) deep;
   R_xlen_t n = XLENGTH(x);
@@ -1347,7 +1352,9 @@ static SEXP mizu_view_unwrap_element(unsigned char *base, int64_t region_size,
  *   data1 = extptr (tag = mizu_view_owned_tag, addr = mizu_view_list *)
  *           prot: parent extptr (shm_tag for root; parent view for sub-list)
  *   data2 = R_NilValue or cache VECSXP (length n; R_NilValue slot = uncached
- *           or NIL element — re-extracted on cache miss either way)
+ *           or NIL element — re-extracted on cache miss either way). Once the
+ *           view is detached it is the value itself: every slot is final and
+ *           a NIL slot is a NULL element
  *
  * MIZL region layout (same whether root SHM or nested inside a parent):
  *   Bytes 0-3:   uint32_t magic (MIZU_MAGIC_LIST, "MIZL")
@@ -1382,6 +1389,7 @@ static SEXP mizu_view_list_extptr(unsigned char *base, int64_t region_size,
   v->region_size = region_size;
   v->n_elements = n;
   v->index = index;
+  v->detached = 0;
   SEXP ptr = R_MakeExternalPtr(v, mizu_view_owned_tag, keeper);
   R_RegisterCFinalizerEx(ptr, mizu_view_owned_finalizer, TRUE);
   return ptr;
@@ -1473,7 +1481,7 @@ static SEXP mizu_view_list_Elt(SEXP x, R_xlen_t i) {
   }
 
   SEXP cached = VECTOR_ELT(cache, i);
-  if (cached != R_NilValue) return cached;
+  if (cached != R_NilValue || view->detached) return cached;
 
   SEXP result = mizu_view_unwrap_element(view->base, view->region_size,
                                     (int32_t) i, d1);
@@ -1489,20 +1497,32 @@ static const void *mizu_view_list_Dataptr_or_null(SEXP x) {
 
 /* Full materialization fallback. The release hook is NOT fired here,
    unlike the leaf-vector materializations: extracted element views keep
-   referencing the region's pages through their own keeper chains, so a
-   list view is never fully detached while it or its elements live — the
-   release fires at the finalizer only. */
+   referencing the region's pages through their own keeper chains, so the
+   pages stay in use while the list view or its elements live — the
+   release fires at the finalizer only. A writable request detaches the
+   view, and only once every element has unwrapped: a fill that raises
+   part-way must leave the unfilled slots reading the region. */
 static void *mizu_view_list_Dataptr(SEXP x, Rboolean writable) {
+  mizu_view_list *view =
+    (mizu_view_list *) R_ExternalPtrAddr(R_altrep_data1(x));
   R_xlen_t n = mizu_view_list_Length(x);
-  for (R_xlen_t i = 0; i < n; i++)
-    mizu_view_list_Elt(x, i);
-  if (R_altrep_data2(x) == R_NilValue) {
-    SEXP cache = PROTECT(Rf_allocVector(VECSXP, n));
-    R_set_altrep_data2(x, cache);
-    UNPROTECT(1);
+  if (view == NULL || !view->detached) {
+    for (R_xlen_t i = 0; i < n; i++)
+      mizu_view_list_Elt(x, i);
+    if (R_altrep_data2(x) == R_NilValue) {
+      SEXP cache = PROTECT(Rf_allocVector(VECSXP, n));
+      R_set_altrep_data2(x, cache);
+      UNPROTECT(1);
+    }
+    if (writable && view != NULL) view->detached = 1;
   }
   SEXP d2 = R_altrep_data2(x);
   return writable ? mizu_view_data_ptr(d2) : (void *) mizu_view_data_ro(d2);
+}
+
+static void mizu_view_list_Set_elt(SEXP x, R_xlen_t i, SEXP v) {
+  mizu_view_list_Dataptr(x, TRUE);
+  SET_VECTOR_ELT(R_altrep_data2(x), i, v);
 }
 
 /* COW: modification produces a regular list */
@@ -2763,16 +2783,21 @@ int mizu_view_check(SEXP x) {
     R_ExternalPtrTag(d1) == mizu_view_owned_tag;
 }
 
-/* The remote-leaf writer's gate (view.h): the REF tier's predicate — a
-   vector or string view only while unmaterialized (data2 set means
-   COW'd), a list view at any time (its data2 is the read-only element
-   cache) — plus no local attributes: a remote leaf carries the referenced
-   column's own attributes, so a locally attributed view would silently
-   downgrade. */
+/* A list view's data2 is a read cache until the view is detached, so
+   reads alone never mark it written. */
+int mizu_view_written(SEXP x) {
+  if (TYPEOF(x) != VECSXP) return R_altrep_data2(x) != R_NilValue;
+  mizu_view_list *view =
+    (mizu_view_list *) R_ExternalPtrAddr(R_altrep_data1(x));
+  return view != NULL && view->detached;
+}
+
+/* The remote-leaf writer's gate (view.h): the REF tier's predicate — an
+   unwritten view — plus no local attributes: a remote leaf carries the
+   referenced column's own attributes, so a locally attributed view would
+   silently downgrade. */
 int mizu_view_refable(SEXP x) {
-  if (!mizu_view_check(x)) return 0;
-  if (TYPEOF(x) != VECSXP && R_altrep_data2(x) != R_NilValue) return 0;
-  return !ANY_ATTRIB(x);
+  return mizu_view_check(x) && !mizu_view_written(x) && !ANY_ATTRIB(x);
 }
 
 /* mori-vendor: strip begin attrs-match-island */
@@ -2992,8 +3017,8 @@ SEXP mizu_view_prune(void) {
    mizu_view_shm_name (the .Call): bare prefix for root standalones, prefix +
    bracketed 1-based path for sub-objects. mizu_view_format_chain is the single
    source of truth shared with mizu_view_shm_name. On overflow / malformed
-   chain, fall back to materialization. The string class wraps materialized
-   states in a length-1 VECSXP (see mizu_view_wrap_string_state) so that a bare
+   chain, and for a written view, fall back to materialization. The string
+   class wraps materialized states in a length-1 VECSXP (see mizu_view_wrap_string_state) so that a bare
    STRSXP state is always an identifier. */
 
 static SEXP mizu_view_vec_Serialized_state(SEXP x) {
@@ -3062,7 +3087,8 @@ static SEXP mizu_view_list_Serialized_state(SEXP x) {
   if (view == NULL) return Rf_allocVector(VECSXP, 0);
 
   char buf[MIZU_VIEW_FORMAT_BUFLEN];
-  if (mizu_view_format_chain(R_ExternalPtrProtected(data1), view->index,
+  if (!view->detached &&
+      mizu_view_format_chain(R_ExternalPtrProtected(data1), view->index,
                         buf, sizeof(buf)) == 0) {
     mizu_view_emit(x);
     return Rf_mkString(buf);
@@ -3461,6 +3487,7 @@ void mizu_view_altrep_init(DllInfo *dll, SEXP cache_wraps) {
   R_set_altvec_Dataptr_or_null_method(mizu_view_list_class,
                                       mizu_view_list_Dataptr_or_null);
   R_set_altlist_Elt_method(mizu_view_list_class, mizu_view_list_Elt);
+  R_set_altlist_Set_elt_method(mizu_view_list_class, mizu_view_list_Set_elt);
   R_set_altrep_Serialized_state_method(mizu_view_list_class,
                                        mizu_view_list_Serialized_state);
   R_set_altrep_Unserialize_method(mizu_view_list_class, mizu_view_Unserialize);
@@ -3513,6 +3540,8 @@ void mizu_view_altrep_init(DllInfo *dll, SEXP cache_wraps) {
   R_set_altvec_Dataptr_or_null_method(mizu_view_string_class,
                                       mizu_view_string_Dataptr_or_null);
   R_set_altstring_Elt_method(mizu_view_string_class, mizu_view_string_Elt);
+  R_set_altstring_Set_elt_method(mizu_view_string_class,
+                                 mizu_view_string_Set_elt);
   R_set_altrep_Serialized_state_method(mizu_view_string_class,
                                        mizu_view_string_Serialized_state);
   R_set_altrep_Unserialize_method(mizu_view_string_class, mizu_view_string_Unserialize);

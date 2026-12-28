@@ -8,6 +8,7 @@
 * Named character vectors and character matrices now cross between R and Python with all labels intact.
 * Factors now return from Python as factors, with levels, ordering and names intact, instead of as character vectors. Named factors cross in both directions.
 * `mizu_send()` accepts whole-day Arrow `date64` arrays and columns as `Date`, rejecting non-midnight values instead of converting them to `POSIXct`.
+* Received character vectors and lists now accept in-place assignment such as `x[1] <- "a"` and `x$a <- 1`, which previously raised an error.
 
 ## Improvements
 
