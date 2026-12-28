@@ -326,7 +326,8 @@ SEXP mizu_view_u64_rewrap(SEXP x);
 /* A view that would REF top-level, unadorned — the remote-leaf writer's
    gate (the REF tier's predicate plus no local attributes: a remote leaf
    carries the referenced column's own attributes, so a locally attributed
-   or COW-materialized view keeps the serialize path's wire hooks). */
+   view keeps the serialize path's wire hooks; a COW-materialized one is
+   written by value). */
 int mizu_view_refable(SEXP x);
 SEXP mizu_view_shm_name(SEXP x);
 /* The remote-leaf identifier: mizu_view_shm_name(x) bounded to the

@@ -2069,19 +2069,36 @@ test_that("a map view nested in a big tree falls to the serialize tiers", {
   pool_end(p)
 })
 
-test_that("a materialized or attributed view keeps the serialize path", {
+test_that("a materialized view in a tree crosses as an ordinary leaf", {
   p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
   x <- runif(100000)
   mizu_send(p[["host"]], x)
   v <- mizu_recv(p[["peer"]], 5)
   v[1] <- -1 # COW: materialized, no longer remote-capable
-  y_in <- list(a = runif(100000), b = v)
-  mizu_send(p[["host"]], y_in)
+  s <- rep(c("alpha", "beta", NA), length.out = 100000)
+  mizu_send(p[["host"]], s)
+  sv <- mizu_recv(p[["peer"]], 5)
+  sort(sv, method = "radix") # the data-pointer read materializes
+  mizu_send(p[["host"]], list(a = runif(100000), b = v, c = sv))
   y <- mizu_recv(p[["peer"]], 5)
-  expect_false(is_view(y)) # the serialize tiers, not MIZL
-  expect_identical(y[["b"]][1], -1)
-  expect_identical(y[["b"]][2], x[2])
-  channel_end(p)
+  expect_true(is_view(y))
+  expect_identical(y[["b"]], c(-1, x[-1]))
+  expect_identical(y[["c"]], s)
+})
+
+test_that("a locally attributed view in a tree keeps the serialize path", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  x <- runif(100000)
+  mizu_send(p[["host"]], x)
+  v <- mizu_recv(p[["peer"]], 5)
+  attr(v, "unit") <- "m"
+  mizu_send(p[["host"]], list(a = runif(100000), b = v))
+  y <- mizu_recv(p[["peer"]], 5)
+  expect_false(is_view(y)) # the serialize tiers carry b by reference
+  expect_true(is_view(y[["b"]]))
+  expect_identical(y[["b"]], structure(x, unit = "m"))
 })
 
 test_that("a view nested past the identifier depth serializes by value", {
@@ -3569,6 +3586,28 @@ test_that("a foreign frame with a view column declines without MIZL_REF", {
   on.exit(channel_end(p2), add = TRUE)
   mizu_send(p2$host, df)
   expect_identical(mizu_recv(p2$peer, 5), df)
+})
+
+test_that("a materialized view column is an ordinary foreign frame column", {
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  mizu_send(p$host, runif(70000))
+  v <- mizu_recv(p$peer, 5)
+  v[1] <- -1
+  mizu_send(p$host, rep(c("alpha", "beta", NA), length.out = 70000))
+  sv <- mizu_recv(p$peer, 5)
+  sort(sv, method = "radix")
+  p2 <- foreign_pair(caps = caps("MIZS", "ATTRS", "MIZL"))
+  on.exit(channel_end(p2), add = TRUE)
+  # each view is its frame's only column past the gate
+  for (col in list(v, sv)) {
+    df <- data.frame(i = logical(70000))
+    df$col <- col
+    mizu_send(p2$host, df)
+    out <- mizu_recv(p2$peer, 5)
+    expect_true(is_view(out))
+    expect_identical(out, df)
+  }
 })
 
 test_that("the foreign tree walk verdicts per leaf shape and caps", {

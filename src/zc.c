@@ -307,9 +307,10 @@ static size_t mizu_zc_tree_probe(SEXP x, size_t budget, int *reject) {
   if (ALTREP(x)) {
     if (mizu_view_check(x)) {
       /* a REF-able view element crosses as a remote leaf: the
-         identifier span. A materialized, locally attributed or broken-
-         identifier view keeps rejecting — the serialize path's wire
-         hooks carry those, by reference or by value. */
+         identifier span. A materialized vector or string view is an
+         ordinary leaf: its private copy would cross by value on any
+         tier. A locally attributed or broken-identifier view keeps
+         rejecting — the serialize path's wire hooks carry those. */
       if (mizu_view_refable(x)) {
         SEXP id = PROTECT(mizu_view_remote_id(x));
         if (id != R_NilValue) {
@@ -322,10 +323,13 @@ static size_t mizu_zc_tree_probe(SEXP x, size_t budget, int *reject) {
            view by reference */
         UNPROTECT(1);
       }
-      *reject = 1;
-      return 0;
+      if (TYPEOF(x) == VECSXP || R_altrep_data2(x) == R_NilValue) {
+        *reject = 1;
+        return 0;
+      }
+    } else if (!mizu_view_altrep_readable(x)) {
+      return 0;  /* lazy: the oracle vetoes */
     }
-    if (!mizu_view_altrep_readable(x)) return 0;  /* lazy: the oracle vetoes */
   }
   int type = TYPEOF(x);
   size_t elt = mizu_view_sizeof_elt(type);
@@ -634,8 +638,8 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
        bytes-marked one declines there — ungated it would reach the
        reader one hop late), its verdict walk doubling as the probe's
        byte sum. A REF-able view column crosses by reference and is
-       never walked; a non-REF-able view rejects through the probe, as
-       does one nested in a list column. Verdict before sum per column,
+       never walked; a materialized one is an ordinary column, and any
+       other view rejects as in the probe. Verdict before sum per column,
        and every column visited: a late verdict decides as the early
        one did. */
     const size_t gate = mizu_zc_gate(inline_max);
@@ -645,7 +649,8 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
     for (R_xlen_t i = 0; i < XLENGTH(x) && !reject; i++) {
       SEXP col = VECTOR_ELT(x, i);
       if (TYPEOF(col) == STRSXP && !mizu_view_refable(col)) {
-        if (mizu_view_check(col)) { reject = 1; break; }
+        const int view = mizu_view_check(col);
+        if (view && R_altrep_data2(col) == R_NilValue) { reject = 1; break; }
         size_t bytes = 0;
         if (!mizu_interop_strings_utf8(col, &bytes)) return 0;
         const size_t fixed = mizu_view_str_geometry((size_t) XLENGTH(col)).data;
@@ -654,7 +659,7 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
           return 0;
         const size_t body = fixed + bytes;
         mizu_zc_sums_record(&sums, body);
-        if (!(ALTREP(col) && !mizu_view_altrep_readable(col))) {
+        if (view || !ALTREP(col) || mizu_view_altrep_readable(col)) {
           if (MIZU_HEADER_SIZE + body > SIZE_MAX - total) return 0;
           total += MIZU_HEADER_SIZE + body;
         }
