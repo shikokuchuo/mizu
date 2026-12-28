@@ -106,6 +106,7 @@ Foreign mori objects never touch the hooks (class identity is per-DLL) and ride 
 ## In-place writes on string and list views
 
 Both classes have an ALTREP element-assignment method (`mizu_view_string_Set_elt`, `mizu_view_list_Set_elt`), so an element assignment on an unshared view writes in place and the object stays a view; a shared (NAMED-bumped) view duplicates to a plain copy first, as before.
+On R before 4.6, `[<-` with a character subscript on a list view also takes the copy (`y["a"] <- list(v)` gives a plain list); `[[<-`, `$<-` and `[<-` with an integer or logical subscript write in place on every supported version.
 
 - String — the first write materializes through the writable `Dataptr` path (data2 set, the release fired once) and stores into data2: the same state a sort leaves.
 - List — the first write fills the cache with every element, sets `detached` on the `mizu_view_list`, and stores into data2. From then on data2 is the value: `Elt` returns the slot as is, a `NULL` slot included, and never falls back to the region.

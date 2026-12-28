@@ -2896,8 +2896,9 @@ test_that("in-place assignment on a list view detaches it", {
   expect_identical(y[["a"]], 0)
   expect_identical(y[["b"]], x[["b"]])
 
+  # an integer subscript: a character one copies the view on R < 4.6
   y <- recv_x()
-  y["a"] <- list(NULL)
+  y[1L] <- list(NULL)
   expect_true(is_view(y))
   expect_null(y[["a"]])
   expect_named(y, names(x))
