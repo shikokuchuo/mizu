@@ -44,6 +44,19 @@ void mizu_view_set_open_hook(mizu_view_open_hook_fn hook) {
 }
 /* mori-vendor: strip end wire-hook-setters */
 
+/* VECSXP(1) armed for the write pass of mizu_view_create: the keepers of the
+   views emitted by reference, which the new producer must retain */
+static SEXP mizu_view_owners;
+
+static void mizu_view_emit(SEXP view) {
+  if (mizu_view_emit_hook != NULL) mizu_view_emit_hook(view);
+  if (mizu_view_owners == NULL) return;
+  SEXP keeper = R_altrep_data1(view);
+  SEXP head = VECTOR_ELT(mizu_view_owners, 0);
+  if (head != R_NilValue && CAR(head) == keeper) return;
+  SET_VECTOR_ELT(mizu_view_owners, 0, Rf_cons(keeper, head));
+}
+
 static mizu_view_attrs_size_fn mizu_view_attrs_size_hook;
 static mizu_view_attrs_write_fn mizu_view_attrs_write_hook;
 static mizu_view_attrs_read_fn mizu_view_attrs_read_hook;
@@ -1058,7 +1071,7 @@ static SEXP mizu_view_u64_Serialized_state(SEXP x) {
   char buf[MIZU_VIEW_FORMAT_BUFLEN];
   if (mizu_view_format_chain(R_ExternalPtrProtected(data1), v->index,
                              buf, sizeof(buf)) == 0) {
-    if (mizu_view_emit_hook != NULL) mizu_view_emit_hook(x);
+    mizu_view_emit(x);
     return Rf_mkString(buf);
   }
 
@@ -1964,7 +1977,7 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
             remote_claims = (Rbyte *) R_alloc(n, 1);
           remote_claims[i] = (Rbyte) rna_free;
         }
-        if (mizu_view_emit_hook != NULL) mizu_view_emit_hook(elt);
+        mizu_view_emit(elt);
         is_remote = 1;
       } else {
         broken_ref = 1;
@@ -2562,6 +2575,8 @@ struct mizu_view_write_ctx {
   SEXP cont;
   SEXP shm_ptr;
   SEXP result;          /* set on success; protected by the caller */
+  SEXP owners;
+  SEXP outer_owners;
   size_t total;
   mizu_view_layout_plan *plan;
   int wrapped;
@@ -2569,6 +2584,7 @@ struct mizu_view_write_ctx {
 
 static SEXP mizu_view_write_run(void *data) {
   struct mizu_view_write_ctx *c = (struct mizu_view_write_ctx *) data;
+  mizu_view_owners = c->owners;
   size_t used = mizu_view_layout_write_plan((unsigned char *) c->shm->addr,
                                             c->total, c->x, 0, c->plan);
   if (used != c->total)
@@ -2577,7 +2593,10 @@ static SEXP mizu_view_write_run(void *data) {
   if (mizu_test_view_mode() == MIZU_TEST_VIEW_FAIL_WRITE)
     Rf_error("mizu test: post-checkout unwind");
 #endif
+  mizu_view_owners = c->outer_owners;
   c->result = mizu_view_make_result(c->shm, &c->shm_ptr, &c->wrapped);
+  R_SetExternalPtrProtected(R_ExternalPtrProtected(c->shm_ptr),
+                            VECTOR_ELT(c->owners, 0));
   /* the result crosses in the ctx (the caller protects it on arrival —
      nothing allocates in between), never the unwind channel or a container
      slot: an R_UnwindProtect return value arrives shared (NAMED) and a
@@ -2590,6 +2609,7 @@ static SEXP mizu_view_write_run(void *data) {
 static void mizu_view_write_cleanup(void *data, Rboolean jump) {
   if (!jump) return;
   struct mizu_view_write_ctx *c = (struct mizu_view_write_ctx *) data;
+  mizu_view_owners = c->outer_owners;
   if (c->wrapped) {
     SEXP host_ptr = R_ExternalPtrProtected(c->shm_ptr);
     mizu_view_shm_finalizer(c->shm_ptr);
@@ -2625,12 +2645,17 @@ SEXP mizu_view_create(SEXP x) {
   mizu_test_view_created(shm);
 #endif
 
+  SEXP owners = PROTECT(Rf_allocVector(VECSXP, 1));
   SEXP cont = PROTECT(R_MakeUnwindCont());
-  struct mizu_view_write_ctx ctx = { shm, x, cont, R_NilValue, R_NilValue, total, &plan, 0 };
+  struct mizu_view_write_ctx ctx = {
+    .shm = shm, .x = x, .cont = cont, .shm_ptr = R_NilValue,
+    .result = R_NilValue, .owners = owners, .outer_owners = mizu_view_owners,
+    .total = total, .plan = &plan
+  };
   R_UnwindProtect(mizu_view_write_run, &ctx,
                   mizu_view_write_cleanup, &ctx, cont);
   SEXP result = PROTECT(ctx.result);
-  UNPROTECT(3);
+  UNPROTECT(4);
   if (ctx.wrapped) R_ReleaseObject(ctx.shm_ptr);
   return result;
 }
@@ -2981,7 +3006,7 @@ static SEXP mizu_view_vec_Serialized_state(SEXP x) {
   char buf[MIZU_VIEW_FORMAT_BUFLEN];
   if (mizu_view_format_chain(R_ExternalPtrProtected(data1), v->index,
                         buf, sizeof(buf)) == 0) {
-    if (mizu_view_emit_hook != NULL) mizu_view_emit_hook(x);
+    mizu_view_emit(x);
     return Rf_mkString(buf);
   }
 
@@ -3015,7 +3040,7 @@ static SEXP mizu_view_string_Serialized_state(SEXP x) {
   char buf[MIZU_VIEW_FORMAT_BUFLEN];
   if (mizu_view_format_chain(R_ExternalPtrProtected(data1), s->index,
                         buf, sizeof(buf)) == 0) {
-    if (mizu_view_emit_hook != NULL) mizu_view_emit_hook(x);
+    mizu_view_emit(x);
     return Rf_mkString(buf);
   }
 
@@ -3039,7 +3064,7 @@ static SEXP mizu_view_list_Serialized_state(SEXP x) {
   char buf[MIZU_VIEW_FORMAT_BUFLEN];
   if (mizu_view_format_chain(R_ExternalPtrProtected(data1), view->index,
                         buf, sizeof(buf)) == 0) {
-    if (mizu_view_emit_hook != NULL) mizu_view_emit_hook(x);
+    mizu_view_emit(x);
     return Rf_mkString(buf);
   }
 

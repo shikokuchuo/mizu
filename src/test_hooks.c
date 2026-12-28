@@ -351,6 +351,8 @@ SEXP mizu_test_view_create(SEXP x, SEXP mode) {
   test_view_fault_mode = Rf_asInteger(mode);
   test_view_name[0] = '\0';
   SEXP result = mizu_view_create(x);
+  /* no stage follows to drop the REFHELD mark list, which pins emitted views */
+  mizu_zc_ref_reset();
   test_view_fault_mode = 0;
   return result;
 }
@@ -387,10 +389,12 @@ SEXP mizu_test_view_persistent_name(SEXP name, SEXP x) {
                                     owned != NULL ? owned->root_ctx : NULL);
 }
 
-SEXP mizu_test_view_region_alive(void) {
-  if (test_view_name[0] == '\0') return Rf_ScalarLogical(FALSE);
+SEXP mizu_test_view_region_alive(SEXP name) {
+  const char *region = name == R_NilValue ? test_view_name :
+    CHAR(STRING_ELT(name, 0));
+  if (region[0] == '\0') return Rf_ScalarLogical(FALSE);
   mizu_shm *shm;
-  if (mizu_shm_open(&shm, test_view_name) != MIZU_OK)
+  if (mizu_shm_open(&shm, region) != MIZU_OK)
     return Rf_ScalarLogical(FALSE);
   mizu_shm_close(shm, 0);
   return Rf_ScalarLogical(TRUE);
