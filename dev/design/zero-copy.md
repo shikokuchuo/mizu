@@ -12,9 +12,10 @@ and the consumer wraps the mapped pages as an ALTREP view (the `view.c` classes)
 Eligibility: atomic vectors gate on the O(1) data size;
 strings and list trees gate on a cheap lower-bound probe (`mizu_view_layout_size`'s per-leaf serialize counts would otherwise tax every small pool task payload) —
 the tree probe is budget-capped at the gate (exact within budget, partial past it; the cap shortens string-leaf walks only, every node still visited,
-so a non-REF-able view past the clearing point still rejects) — for an attribute-free STRSXP the probe's byte sum is the exact layout size, so the size walk is skipped —
-and a mizu view anywhere in a list tree crosses by reference, never copied into the layout — a REF-able one (`mizu_view_refable`:
-would REF top-level and unadorned) becomes a remote leaf (MIZL directory tag 33), while a materialized or locally attributed one still rejects the tree (the serialize path's wire hooks carry it).
+so a rejecting view past the clearing point still rejects) — for an attribute-free STRSXP the probe's byte sum is the exact layout size, so the size walk is skipped —
+and an unmaterialized mizu view anywhere in a list tree crosses by reference, never copied into the layout — a REF-able one (`mizu_view_refable`:
+would REF top-level and unadorned) becomes a remote leaf (MIZL directory tag 33), while a locally attributed one still rejects the tree (the serialize path's wire hooks carry it).
+A materialized vector or string view is an ordinary leaf, in a list tree and as a foreign frame column alike: its private copy crosses by value on every tier, so rejecting it would only cost its siblings the layout.
 During a same-language MIZL size pass, each serialized leaf and R-serialized attribute blob is one span. A persist hook assigns every distinct environment, external pointer and weak reference a canonical 1-based index and writes a persistent name in its place; the distinct objects form one hook-free serialized `VECSXP` table in the root region.
 The write pass consumes those recorded indices without assigning anew, so both passes produce the same names and exact sizes. A protected holder roots the objects from discovery through the table write. Nested MIZL headers inherit the root table, while MIZH, MIZS and foreign writes never emit one.
 The writer appends the table after every other section: `{i64 stream_size, byte stream[stream_size]}` at the root locator in header byte 56, with header flag bit 1 set only after the complete table write succeeds. No hooked objects means no table and byte-for-byte the old layout.
