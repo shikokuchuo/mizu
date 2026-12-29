@@ -1091,6 +1091,42 @@ test_that("a view keeps its name while its value is its region's", {
   expect_identical(c(name(create(v)), name(create(s))), ids)
 })
 
+test_that("a received view keeps its name until its value differs", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  name <- function(x) .Call(mizu:::mizu_zc_view_name, x)
+  recv <- function(x) {
+    mizu_send(p[["host"]], x)
+    mizu_recv(p[["peer"]], 5)
+  }
+  x <- runif(100000)
+  s <- rep(c("alpha", "beta", NA), length.out = 100000)
+  v <- recv(x)
+  sv <- recv(s)
+  l <- recv(list(1, x))
+  ids <- c(name(v), name(sv), name(l))
+  expect_all_true(nzchar(ids))
+
+  # identical() materializes a view before R 4.6; expect_identical() would
+  # keep a reference and turn the writes below into copies
+  same <- c(identical(v, x), identical(sv, s))
+  expect_all_true(same)
+  expect_identical(c(name(v), name(sv)), ids[1:2])
+
+  v[1L] <- -1
+  sv[1L] <- "gamma"
+  l[[1L]] <- 2
+  expect_all_true(c(is_view(v), is_view(sv), is_view(l)))
+  expect_null(name(v))
+  expect_null(name(sv))
+  expect_null(name(l))
+
+  v[1L] <- x[[1L]]
+  sv[1L] <- "alpha"
+  expect_all_true(c(is_view(v), is_view(sv)))
+  expect_identical(c(name(v), name(sv)), ids[1:2])
+})
+
 test_that("nil pins are refused before channel state changes", {
   skip_if_no_test_hooks()
   p <- channel_pair()
