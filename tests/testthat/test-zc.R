@@ -1071,6 +1071,26 @@ test_that("a view written in place has no name and is created anew", {
   )
 })
 
+test_that("a view keeps its name while its value is its region's", {
+  skip_if_no_test_hooks()
+  create <- function(x) .Call(mizu:::mizu_test_view_create, x, 0L)
+  name <- function(x) .Call(mizu:::mizu_test_view_name, x)
+  v <- create(c(1, 2, 3))
+  s <- create(c("a", "b", "c"))
+  ids <- c(name(v), name(s))
+
+  v[1L] <- 0
+  s[1L] <- "z"
+  expect_null(name(v))
+  expect_null(name(s))
+
+  v[1L] <- 1
+  s[1L] <- "a"
+  expect_all_true(c(is_view(v), is_view(s)))
+  expect_identical(c(name(v), name(s)), ids)
+  expect_identical(c(name(create(v)), name(create(s))), ids)
+})
+
 test_that("nil pins are refused before channel state changes", {
   skip_if_no_test_hooks()
   p <- channel_pair()

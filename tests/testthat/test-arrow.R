@@ -1419,9 +1419,10 @@ test_that("the remote-leaf capability gates the provenance match", {
     p <- foreign_pair(caps = caps)
     on.exit(channel_end(p))
     back <- prov_recv(p, tab)
+    regions <- col_regions(back)
     expect_identical(back$x, x)
     expect_equal(as.numeric(back$u), as.numeric(1:6000))
-    col_regions(back) == src
+    regions == src
   }
   expect_identical(
     remote(caps("MIZS", "ATTRS", "MIZL")),
