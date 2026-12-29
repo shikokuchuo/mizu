@@ -49,6 +49,7 @@
 * `mizu_cancel()` no longer disrupts later runs of a collected prepared map. It returns `FALSE` for a map promise already rejected by pool shutdown.
 * Pool task promises now retry successfully after an interruption.
 * Pool shutdown no longer waits an extra 50 ms after workers exit cleanly.
+* Workers and channel peers now start with an empty global environment.
 
 # mizu 0.1.1
 
