@@ -66,6 +66,22 @@ test_that("mizu_spawn round-trips expressions with quoting hazards", {
   expect_identical(readLines(f, encoding = "UTF-8"), payload)
 })
 
+test_that("the child runner leaves the global environment empty", {
+  skip_on_cran()
+  f <- tfile()
+  mizu:::mizu_spawn(sprintf(
+    "
+    tmp <- paste0(%s, '.tmp')
+    writeLines(c('names:', ls(globalenv(), all.names = TRUE)), tmp)
+    file.rename(tmp, %s)
+  ",
+    deparse(f),
+    deparse(f)
+  ))
+  expect_true(wait_for_file(f))
+  expect_identical(readLines(f), c("names:", "tmp"))
+})
+
 test_that("mizu_spawn validates its input", {
   expect_error(mizu:::mizu_spawn(42))
   expect_error(mizu:::mizu_spawn(c("a", "b")))
