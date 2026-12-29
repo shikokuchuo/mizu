@@ -114,6 +114,7 @@
 <code><a href="../reference/mizu_cancel.html">mizu_cancel()</a></code> no longer disrupts later runs of a collected prepared map. It returns <code>FALSE</code> for a map promise already rejected by pool shutdown.</li>
 <li>Pool task promises now retry successfully after an interruption.</li>
 <li>Pool shutdown no longer waits an extra 50 ms after workers exit cleanly.</li>
+<li>Workers and channel peers now start with an empty global environment.</li>
 </ul></div>
 </div>
     <div class="section level2">
