@@ -730,10 +730,10 @@ static const void *mizu_view_vec_Dataptr_or_null(SEXP x) {
 static void *mizu_view_vec_Dataptr(SEXP x, Rboolean writable) {
 
   SEXP d2 = R_altrep_data2(x);
+  mizu_view_vec *v = (mizu_view_vec *) R_ExternalPtrAddr(R_altrep_data1(x));
+  if (writable) v->diverged = MIZU_VIEW_DIVERGED_UNKNOWN;
   if (d2 != R_NilValue)
     return writable ? mizu_view_data_ptr(d2) : (void *) mizu_view_data_ro(d2);
-
-  mizu_view_vec *v = (mizu_view_vec *) R_ExternalPtrAddr(R_altrep_data1(x));
 
   if (!writable)
     return (void *) v->data;
@@ -917,6 +917,7 @@ SEXP mizu_view_vec_wrap(const void *data, R_xlen_t length, int sexptype,
   v->data = data;
   v->length = length;
   v->index = MIZU_VIEW_INDEX_NONE;
+  v->diverged = 0;
 
   SEXP ptr = PROTECT(R_MakeExternalPtr(v, mizu_view_owned_tag, keeper));
   R_RegisterCFinalizerEx(ptr, mizu_view_owned_finalizer, TRUE);
@@ -950,13 +951,16 @@ typedef struct {
   const void *data;
   R_xlen_t length;
   int32_t index;
+  int32_t diverged;
   double *converted;      /* the cached conversion, NULL until touched */
 } mizu_view_u64;
 
 _Static_assert(offsetof(mizu_view_u64, owned) == 0 &&
                offsetof(mizu_view_u64, data) == offsetof(mizu_view_vec, data) &&
                offsetof(mizu_view_u64, length) == offsetof(mizu_view_vec, length) &&
-               offsetof(mizu_view_u64, index) == offsetof(mizu_view_vec, index),
+               offsetof(mizu_view_u64, index) == offsetof(mizu_view_vec, index) &&
+               offsetof(mizu_view_u64, diverged) ==
+                 offsetof(mizu_view_vec, diverged),
                "u64 metadata preserves the vector view prefix");
 
 static void mizu_view_u64_finalizer(SEXP ptr) {
@@ -1029,6 +1033,7 @@ static void *mizu_view_u64_Dataptr(SEXP x, Rboolean writable) {
   UNPROTECT(1);
   free(v->converted);
   v->converted = NULL;
+  v->diverged = 1;
   mizu_view_release_once(&v->owned);
   return p;
 }
@@ -1093,6 +1098,7 @@ SEXP mizu_view_u64_rewrap(SEXP x) {
   v->data = src->data;
   v->length = src->length;
   v->index = src->index;
+  v->diverged = 0;
   v->converted = NULL;
   SEXP ptr = PROTECT(R_MakeExternalPtr(v, mizu_view_owned_tag,
                                        R_ExternalPtrProtected(d1)));
@@ -1124,6 +1130,7 @@ typedef struct {
   R_xlen_t length;
   int64_t str_bytes;  /* size of the packed string area; bounds each span */
   int32_t index;   /* MIZU_VIEW_INDEX_NONE = standalone, else ALTLIST element */
+  int32_t diverged;  /* as mizu_view_vec's */
 } mizu_view_str;
 
 _Static_assert(offsetof(mizu_view_str, owned) == 0,
@@ -1172,10 +1179,11 @@ static const void *mizu_view_string_Dataptr_or_null(SEXP x) {
 
 static void *mizu_view_string_Dataptr(SEXP x, Rboolean writable) {
   SEXP d2 = R_altrep_data2(x);
+  mizu_view_str *s = (mizu_view_str *) R_ExternalPtrAddr(R_altrep_data1(x));
+  if (writable) s->diverged = MIZU_VIEW_DIVERGED_UNKNOWN;
   if (d2 != R_NilValue)
     return (void *) mizu_view_data_ro(d2);
 
-  mizu_view_str *s = (mizu_view_str *) R_ExternalPtrAddr(R_altrep_data1(x));
   R_xlen_t n = s->length;
   SEXP mat = PROTECT(Rf_allocVector(STRSXP, n));
   for (R_xlen_t i = 0; i < n; i++)
@@ -1189,7 +1197,7 @@ static void *mizu_view_string_Dataptr(SEXP x, Rboolean writable) {
 }
 
 static void mizu_view_string_Set_elt(SEXP x, R_xlen_t i, SEXP v) {
-  if (R_altrep_data2(x) == R_NilValue) mizu_view_string_Dataptr(x, TRUE);
+  mizu_view_string_Dataptr(x, TRUE);
   SET_STRING_ELT(R_altrep_data2(x), i, v);
 }
 
@@ -1240,6 +1248,7 @@ SEXP mizu_view_str_wrap(const unsigned char *region_base, R_xlen_t n,
   s->length = n;
   s->str_bytes = str_bytes;
   s->index = MIZU_VIEW_INDEX_NONE;
+  s->diverged = 0;
 
   SEXP ptr = PROTECT(R_MakeExternalPtr(s, mizu_view_owned_tag, keeper));
   R_RegisterCFinalizerEx(ptr, mizu_view_owned_finalizer, TRUE);
@@ -2641,13 +2650,43 @@ static void mizu_view_write_cleanup(void *data, Rboolean jump) {
   }
 }
 
-/* Unified entry point: existing views return unchanged (idempotent);
-   layoutable types size, allocate, and write through the shared layout
-   dispatchers; a 0 size means pass-through. A LISTSXP root is coerced once
-   per dispatcher — pairlist roots are rare enough to pay that for a single
-   dispatch. */
+/* Whether a view's value differs from its region's. The compare runs once
+   per writable pointer request, and only here: the region stays mapped
+   through the keeper chain after the release fires. */
+static int mizu_view_diverged(SEXP x) {
+  if (TYPEOF(x) == VECSXP) return mizu_view_written(x);
+  SEXP d2 = R_altrep_data2(x);
+  if (d2 == R_NilValue) return 0;
+  void *addr = R_ExternalPtrAddr(R_altrep_data1(x));
+  if (TYPEOF(x) == STRSXP) {
+    mizu_view_str *s = (mizu_view_str *) addr;
+    if (s->diverged == MIZU_VIEW_DIVERGED_UNKNOWN) {
+      /* CHARSXPs are interned: pointer equality is value equality */
+      int differs = 0;
+      for (R_xlen_t i = 0; i < s->length && !differs; i++) {
+        SEXP elt = mizu_view_string_elt_shm(s, i);
+        differs = elt != STRING_ELT(d2, i);
+      }
+      s->diverged = differs;
+    }
+    return s->diverged;
+  }
+  mizu_view_vec *v = (mizu_view_vec *) addr;
+  if (v->diverged == MIZU_VIEW_DIVERGED_UNKNOWN)
+    v->diverged = memcmp(
+      mizu_view_data_ro(d2), v->data,
+      (size_t) v->length * mizu_view_sizeof_elt(TYPEOF(x))) != 0;
+  return v->diverged;
+}
+
+/* Unified entry point: a view whose value is still its region's returns
+   unchanged (idempotent); a diverged view is written to a new region like
+   the plain value it reads as. Layoutable types size, allocate, and write
+   through the shared layout dispatchers; a 0 size means pass-through. A
+   LISTSXP root is coerced once per dispatcher — pairlist roots are rare
+   enough to pay that for a single dispatch. */
 SEXP mizu_view_create(SEXP x) {
-  if (mizu_view_check(x)) return x;
+  if (mizu_view_check(x) && !mizu_view_diverged(x)) return x;
 
   SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
   mizu_view_layout_plan plan = { .root = holder };
@@ -2974,15 +3013,13 @@ SEXP mizu_view_keeper(SEXP x) {
 }
 
 SEXP mizu_view_shm_name(SEXP x) {
-  if (!ALTREP(x)) return R_NilValue;
+  if (!mizu_view_check(x)) return R_NilValue;
   SEXP d1 = R_altrep_data1(x);
-  if (TYPEOF(d1) != EXTPTRSXP ||
-      R_ExternalPtrTag(d1) != mizu_view_owned_tag)
-    return R_NilValue;
 
   char buf[MIZU_VIEW_FORMAT_BUFLEN];
   if (mizu_view_format_chain(R_ExternalPtrProtected(d1), mizu_view_index_of(x),
-                        buf, sizeof(buf)) != 0)
+                        buf, sizeof(buf)) != 0 ||
+      mizu_view_diverged(x))
     return R_NilValue;
   return Rf_mkString(buf);
 }

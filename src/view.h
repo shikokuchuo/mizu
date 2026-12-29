@@ -91,7 +91,12 @@ typedef struct mizu_view_vec_s {
   const void *data;
   R_xlen_t length;
   int32_t index;   /* MIZU_VIEW_INDEX_NONE = standalone, else ALTLIST element */
+  int32_t diverged;  /* the cached mizu_view_shm_name verdict, or unknown */
 } mizu_view_vec;
+
+/* A writable pointer request cannot tell a read from a write: it leaves
+   the verdict unknown, and the next identifier request compares. */
+#define MIZU_VIEW_DIVERGED_UNKNOWN (-1)
 
 typedef struct mizu_view_list_s {
   mizu_view_owned owned;
@@ -326,7 +331,8 @@ SEXP mizu_view_u64_rewrap(SEXP x);
 /* mori-vendor: strip end u64-class-decls */
 /* A view whose value may differ from its region's: a vector or string view
    once materialized (data2 set), a list view once detached. Such a view
-   crosses by value on every tier. Callers gate on mizu_view_check. */
+   crosses by value on every tier, and keeps its identifier only while its
+   value still equals the region's. Callers gate on mizu_view_check. */
 int mizu_view_written(SEXP x);
 /* A view that would REF top-level, unadorned — the remote-leaf writer's
    gate (the REF tier's predicate plus no local attributes: a remote leaf

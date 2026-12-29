@@ -1029,6 +1029,104 @@ test_that("a created view retains the views inside serialized objects", {
   }
 })
 
+test_that("a view written in place has no name and is created anew", {
+  skip_if_no_test_hooks()
+  create <- function(x) .Call(mizu:::mizu_test_view_create, x, 0L)
+  name <- function(x) .Call(mizu:::mizu_test_view_name, x)
+  v <- create(c(1, 2, 3))
+  s <- create(c("a", "b", "c"))
+  l <- create(list(1, runif(5000L)))
+  ids <- c(name(v), name(s), name(l))
+  b <- name(l[[2L]])
+  expect_identical(name(create(v)), ids[[1L]])
+
+  v[1L] <- 0
+  s[1L] <- "z"
+  l[[1L]] <- 2
+  expect_all_true(c(is_view(v), is_view(s), is_view(l)))
+  expect_null(name(v))
+  expect_null(name(s))
+  expect_null(name(l))
+  expect_identical(name(l[[2L]]), b)
+
+  again <- lapply(list(v, s, l), create)
+  new_ids <- vapply(again, name, "")
+  expect_all_true(vapply(again, is_view, NA))
+  expect_all_true(!new_ids %in% ids)
+  expect_identical(name(again[[3L]][[2L]]), b)
+
+  named <- create(again)
+  expect_identical(vapply(1:3, function(i) name(named[[i]]), ""), new_ids)
+  expect_identical(named[[1L]][1:3], c(0, 2, 3))
+  expect_identical(named[[2L]][1:3], c("z", "b", "c"))
+  expect_identical(named[[3L]][[1L]], 2)
+
+  rm(v, s, l, again, named)
+  for (i in 1:4) {
+    gc()
+  }
+  expect_identical(
+    vapply(c(ids, new_ids), region_alive, NA, USE.NAMES = FALSE),
+    rep(FALSE, 6L)
+  )
+})
+
+test_that("a view keeps its name while its value is its region's", {
+  skip_if_no_test_hooks()
+  create <- function(x) .Call(mizu:::mizu_test_view_create, x, 0L)
+  name <- function(x) .Call(mizu:::mizu_test_view_name, x)
+  v <- create(c(1, 2, 3))
+  s <- create(c("a", "b", "c"))
+  ids <- c(name(v), name(s))
+
+  v[1L] <- 0
+  s[1L] <- "z"
+  expect_null(name(v))
+  expect_null(name(s))
+
+  v[1L] <- 1
+  s[1L] <- "a"
+  expect_all_true(c(is_view(v), is_view(s)))
+  expect_identical(c(name(v), name(s)), ids)
+  expect_identical(c(name(create(v)), name(create(s))), ids)
+})
+
+test_that("a received view keeps its name until its value differs", {
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  name <- function(x) .Call(mizu:::mizu_zc_view_name, x)
+  recv <- function(x) {
+    mizu_send(p[["host"]], x)
+    mizu_recv(p[["peer"]], 5)
+  }
+  x <- runif(100000)
+  s <- rep(c("alpha", "beta", NA), length.out = 100000)
+  v <- recv(x)
+  sv <- recv(s)
+  l <- recv(list(1, x))
+  ids <- c(name(v), name(sv), name(l))
+  expect_all_true(nzchar(ids))
+
+  # identical() materializes a view before R 4.6; expect_identical() would
+  # keep a reference and turn the writes below into copies
+  same <- c(identical(v, x), identical(sv, s))
+  expect_all_true(same)
+  expect_identical(c(name(v), name(sv)), ids[1:2])
+
+  v[1L] <- -1
+  sv[1L] <- "gamma"
+  l[[1L]] <- 2
+  expect_all_true(c(is_view(v), is_view(sv), is_view(l)))
+  expect_null(name(v))
+  expect_null(name(sv))
+  expect_null(name(l))
+
+  v[1L] <- x[[1L]]
+  sv[1L] <- "alpha"
+  expect_all_true(c(is_view(v), is_view(sv)))
+  expect_identical(c(name(v), name(sv)), ids[1:2])
+})
+
 test_that("nil pins are refused before channel state changes", {
   skip_if_no_test_hooks()
   p <- channel_pair()
