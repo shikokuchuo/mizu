@@ -515,6 +515,26 @@ test_that("the uint64 view exports exact past reads; a write degrades it", {
   expect_identical(mizu_as_arrow(df)$get_schema()$children$u$format, "g")
 })
 
+test_that("a uint64 view has a name exactly while it exports its bits", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  u <- arrow::Array$create(bit64::as.integer64(1:6000), type = arrow::uint64())
+  df <- prov_recv(p, arrow::arrow_table(u = u))
+  exact <- function() {
+    mizu_as_arrow(df)$get_schema()$children$u$format == "L"
+  }
+  named <- function() !is.null(view_name(df$u))
+  expect_identical(c(exact(), named()), c(TRUE, TRUE))
+  # a comparison requests a writable pointer up to R 4.6: the only way to
+  # reach the view's own copy-on-write, a column write copies the column
+  same <- all(df$u == df$u)
+  expect_identical(same, TRUE)
+  expect_identical(is_view(df$u), TRUE)
+  expect_identical(named(), exact())
+})
+
 test_that("declines name the column", {
   skip_on_cran_arrow()
   skip_if_not_installed("arrow")
