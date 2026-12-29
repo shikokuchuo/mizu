@@ -599,6 +599,27 @@ test_that("a REF slot with len past inline_max is rejected before reading", {
   channel_end(p)
 })
 
+test_that("a list layout released before its commit is not published", {
+  skip_if_no_test_hooks()
+  p <- channel_pair(arena_size = 0)
+  on.exit({
+    .Call(mizu:::mizu_test_interop_fault, 0L)
+    channel_end(p)
+  })
+  x <- list(a = runif(10000), b = "x")
+  before <- .Call(mizu:::mizu_test_interop_hits, 11L)
+  .Call(mizu:::mizu_test_interop_fault, 11L)
+  expect_error(
+    mizu_send(p[["host"]], x),
+    "released before its commit",
+    fixed = TRUE
+  )
+  expect_identical(.Call(mizu:::mizu_test_interop_hits, 11L), before + 1L)
+  expect_s3_class(mizu_recv(p[["peer"]], 0), "mizu_timeout")
+  mizu_send(p[["host"]], x)
+  expect_identical(mizu_recv(p[["peer"]], 5), x)
+})
+
 test_that("R read hooks dispatch from one header kind", {
   skip_if_no_test_hooks()
   p <- channel_pair()

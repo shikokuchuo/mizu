@@ -78,6 +78,7 @@ full sweeps on idle / free-list miss).
 A consumer death leaks its counts; the producer's death verdict force-reclaims lent regions (REFHELD-flagged ones — regions whose identifier escaped by reference, whose holder set is wider —
 leak + unlink instead).
 The consumer maps page 0 RW (the refcount word) and the rest RO.
+The layout write runs R code (serialized leaves) between the checkout and `mizu_stage_retain_zc`, so both layout stagers (`mizu_zc_stage`, and the interop writer's zero-copy leaf) check the retain's status and raise without publishing when the checkout was released in between; the `MIZU_TEST_INTEROP_STALE_RETAIN` hook site forces that case.
 
 ## Standalone views: the keeper chain
 

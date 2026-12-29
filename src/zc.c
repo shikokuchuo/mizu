@@ -773,8 +773,14 @@ void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
   hdr->aux = mizu_aux_shm_vec(mizu_view_root_type(x), (uint64_t) used);
   memcpy(payload, shm->name, shm->name_len);
   mizu_r_pin(h, ctx, x);
-  /* the producer-loan refcount store (rc = 1, flags = 0) rides the retain */
-  mizu_stage_retain_zc(h, shm);
+#ifdef MIZU_TEST_HOOKS
+  if (mizu_test_interop_trigger(MIZU_TEST_INTEROP_STALE_RETAIN))
+    mizu_stage_rollback(h);
+#endif
+  /* the producer-loan refcount store (rc = 1, flags = 0) rides the retain;
+     the layout write ran R code, which can re-enter a staging verb */
+  if (mizu_stage_retain_zc(h, shm) != MIZU_OK)
+    Rf_error("mizu: the staged region was released before its commit");
 }
 
 int mizu_zc_stage_same(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,

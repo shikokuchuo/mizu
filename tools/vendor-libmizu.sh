@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="7b6b85be4ca7bb8fde949c983dcd7dc2187b8797"  # libmizu: Add MIZT tensor interop core
+PIN="3e88f3fc353f2eb30d6876ed6379bb829cb4a9ce"  # libmizu: Add MIZL tensor leaf and status-returning stage retains
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
