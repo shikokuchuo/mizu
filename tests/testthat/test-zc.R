@@ -1055,7 +1055,6 @@ test_that("a view written in place has no name and is created anew", {
   expect_all_true(!new_ids %in% ids)
   expect_identical(name(again[[3L]][[2L]]), b)
 
-  # a remote leaf resolves each new region by its name
   named <- create(again)
   expect_identical(vapply(1:3, function(i) name(named[[i]]), ""), new_ids)
   expect_identical(named[[1L]][1:3], c(0, 2, 3))
