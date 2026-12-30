@@ -298,10 +298,30 @@ test_that("a foreign list tensor needs the peer's list layout bits", {
   expect_tensor(again[[1L]], bytes, 20000)
 })
 
+test_that("a small foreign list tensor crosses in the stream", {
+  p <- foreign_pair(caps("MIZT", "MIZL", "MIZL_REF"), arena_size = 0)
+  on.exit(channel_end(p))
+  is_view <- function(x) .Call(mizu:::mizu_zc_view_check, x)
+  small <- tensor_f32(1000)
+  y <- tensor_relay(p, list(tensor_make(small), 1.5))
+  expect_false(is_view(y))
+  expect_tensor(y[[1L]], small, 1000)
+
+  # small alone, past the gate together
+  y <- tensor_relay(p, rep(list(tensor_make(small)), 10))
+  expect_true(is_view(y))
+  y <- tensor_relay(p, list(tensor_make(small), rep(1.5, 4000)))
+  expect_true(is_view(y))
+
+  region <- tensor_relay(p, tensor_make(tensor_f32(20000)))
+  y <- tensor_relay(p, list(region, 1.5))
+  expect_identical(tensor_id(y[[1L]]), tensor_id(region))
+})
+
 test_that("a named list tensor keeps its names portable", {
   p <- foreign_pair(caps("MIZT", "MIZL", "ATTRS"), arena_size = 0)
   on.exit(channel_end(p))
-  x <- tensor_make(tensor_f32(3))
+  x <- tensor_make(tensor_f32(20000))
   y <- tensor_relay(p, list(a = x, b = list(c = x)))
   expect_named(y, c("a", "b"))
   expect_named(y$b, "c")

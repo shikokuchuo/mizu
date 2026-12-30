@@ -776,6 +776,8 @@ typedef struct mizu_tensor_src_s mizu_tensor_src;
 size_t mizu_tensor_ix_size(SEXP x, mizu_tensor_src **out, const char **reason,
                            const char **remedy);
 void mizu_tensor_ix_put(unsigned char *dst, const mizu_tensor_src *src);
+/* The bytes of the by-value tensors a size pass recorded on the plan. */
+size_t mizu_tensor_plan_size(const mizu_view_layout_plan *plan);
 SEXP mizu_tensor_info_call(SEXP x);
 SEXP mizu_tensor_bytes_call(SEXP x);
 SEXP mizu_tensor_export_call(SEXP x);

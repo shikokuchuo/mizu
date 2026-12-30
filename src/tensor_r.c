@@ -373,6 +373,13 @@ static size_t tensor_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
   return src->total;
 }
 
+size_t mizu_tensor_plan_size(const mizu_view_layout_plan *plan) {
+  size_t total = 0;
+  for (const mizu_tensor_src *s = plan->tensor_at; s != NULL; s = s->next)
+    total += s->total;
+  return total;
+}
+
 static void tensor_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
                               mizu_view_layout_plan *plan,
                               mizu_view_tensor_leaf *leaf) {

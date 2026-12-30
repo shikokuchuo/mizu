@@ -35,9 +35,10 @@ The view layer reaches it through `mizu_view_tensor_hooks` (check, size, write, 
 A top-level tensor has its own gate (`mizu_tensor_stage_r`, ahead of Arrow): REF for a region-backed descriptor, else a MIZT region past the zc gate, else the 0x14 `'I'` stream. A torch tensor always goes by value: torch for R exposes no storage offset, so a re-sent adapter output could name the wrong elements.
 A torch send makes two upcalls (`tensor_meta`, `tensor_fill` in `R/tensor.R`); the dtype crosses between R and C by name through one table. torch never sees an unaligned stream position: that path fills a temporary raw vector.
 
-In a list tree a tensor is a leaf of its own. It has no serialized form, so `mizu_zc_probe` flags a tree that holds one, and a flagged tree (`plan->tensor_tree`) takes the layout at any size, whatever its views, and without the churn check.
+In a list tree a tensor is a leaf of its own. It has no serialized form, so `mizu_zc_probe` flags a tree that holds one, and a flagged tree (`plan->tensor_tree`) takes the layout at any size on a same-language handle, whatever its views, and without the churn check.
 In a flagged same-language tree a lazy ALTREP sibling is a serialized leaf, where it vetoes any other tree. A region-backed descriptor is a remote leaf; the size pass records each by-value tensor on the plan, so the write pass makes no second metadata upcall.
 A foreign tree needs `MIZU_CAP_MIZT`, plus `MIZU_CAP_MIZL_REF` for a region-backed leaf, and only name attributes on the lists that hold a tensor; otherwise the `'I'` writer takes it.
+It also keeps the size gate, its tensors' bytes included, unless one is region-backed: a small tree takes the `'I'` stream, whose scalars reach Python as scalars, where a layout leaf is a length-1 array.
 A list whose names are its only attribute has a portable attribute blob whatever its elements are (`ix_names_encodable`).
 
 A tensor reached any other way (environment, closure, attribute, pairlist) meets `mizu_view_persist_reject`, the persist hook on every output stream, and raises `mizu_error_not_portable`.

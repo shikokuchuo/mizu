@@ -291,6 +291,7 @@ static void mizu_zc_sums_record(mizu_zc_sums *sums, size_t body) {
 typedef struct {
   int reject;
   int tensor;   /* the tree holds a tensor as a list element */
+  int region;   /* one of those is region-backed: it can cross by reference */
 } mizu_zc_probe;
 
 static void mizu_zc_probe_reject(mizu_zc_probe *p, SEXP x);
@@ -448,7 +449,7 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
       return 1;
     }
   } else if (type == VECSXP) {
-    mizu_zc_probe p = { 0, 0 };
+    mizu_zc_probe p = { 0 };
     const size_t probe = mizu_zc_tree_probe(x, gate, &p);
     if (!p.tensor && (probe <= gate || p.reject)) return 0;
     if (plan != NULL) plan->tensor_tree = p.tensor;
@@ -469,8 +470,8 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
    names under the dict-key rules (ATTRS-gated); a serialized leaf or a
    nested view rejects the tree (the interop writer takes it as a copy,
    or declines it at send); a tensor is a leaf of its own (MIZT-gated, and
-   MIZL_REF-gated when it crosses by identifier) and flags the tree past the
-   size gate. Verdict before sum per leaf — a caps
+   MIZL_REF-gated when it crosses by identifier) and flags the tree, whose
+   size gate then waits for the size pass. Verdict before sum per leaf — a caps
    rejection never pays a size walk — and the string verdict's walk
    doubles as the probe's byte sum, so the tree is walked once where the
    separate caps walk and probe walked it twice. Returns the probe sum
@@ -577,9 +578,10 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, mizu_zc_probe *p,
     return lazy ? 0 : total;
   }
   case EXTPTRSXP: {
-    const uint32_t need = MIZU_CAP_MIZT |
-      (mizu_tensor_keeper(x) != R_NilValue ? MIZU_CAP_MIZL_REF : 0);
+    const int region = mizu_tensor_keeper(x) != R_NilValue;
+    const uint32_t need = MIZU_CAP_MIZT | (region ? MIZU_CAP_MIZL_REF : 0);
     p->tensor = mizu_tensor_check(x);
+    p->region |= region;
     p->reject = !p->tensor || (caps & need) != need;
     return 0;
   }
@@ -701,7 +703,7 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
        one did. */
     const size_t gate = mizu_zc_gate(inline_max);
     size_t total = 0;
-    mizu_zc_probe p = { 0, 0 };
+    mizu_zc_probe p = { 0 };
     mizu_zc_sums sums = { .n = 0, .exact = 1 };
     for (R_xlen_t i = 0; i < XLENGTH(x) && !p.reject; i++) {
       SEXP col = VECTOR_ELT(x, i);
@@ -739,17 +741,24 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
   }
   if (!(caps & MIZU_CAP_MIZL)) return 0;
   const size_t gate = mizu_zc_gate(inline_max);
-  mizu_zc_probe p = { 0, 0 };
+  mizu_zc_probe p = { 0 };
   mizu_zc_sums sums = { .n = 0, .exact = 1 };
   const size_t probe = mizu_zc_tree_walk_fx(x, caps, &p, &sums);
   if (p.reject || (probe <= gate && !p.tensor)) return 0;
-  if (plan != NULL) plan->tensor_tree = p.tensor;
+  mizu_view_layout_plan local = { 0 };
+  if (plan == NULL) plan = &local;
+  plan->tensor_tree = p.tensor;
   size_t total = 0;
   if (sums.exact)
     total = mizu_zc_layout_size(x, 1, sums.v, sums.n, plan);
   if (total == 0)
     total = mizu_zc_layout_size(x, 1, NULL, 0, plan);
   if (total == 0) return 0;
+  /* the 'I' stream carries a small tensor and keeps its scalar siblings
+     scalars; a region-backed one has no reference form there */
+  if (probe <= gate && !p.region &&
+      mizu_tensor_plan_size(plan) <= gate - probe)
+    return 0;
   *out_total = total;
   return 1;
 }
