@@ -52,6 +52,7 @@ reference:
   - title: Cross-language interop
     contents:
       - mizu_as_arrow
+      - mizu_as_torch
       - mizu_call
       - mizu_launcher
       - mizu_py_launcher

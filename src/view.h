@@ -284,12 +284,20 @@ typedef struct {
   SEXP root;
   mizu_view_shared_refs refs;
   size_t table_offset, table_size;
+  /* mori-vendor: strip begin tensor-plan-fields */
+  int tensor_tree;   /* set by the embedder: the tree holds a tensor, so a lazy
+                        ALTREP leaf is serialized, not a veto */
+  struct mizu_tensor_src_s *tensor_at, *tensor_last;
+  /* mori-vendor: strip end tensor-plan-fields */
 } mizu_view_layout_plan;
 
 static inline void mizu_view_layout_plan_reset(mizu_view_layout_plan *plan) {
   SEXP root = plan->root != NULL ? plan->root : R_NilValue;
   *plan = (mizu_view_layout_plan) {
     .root = root,
+    /* mori-vendor: strip begin tensor-plan-reset */
+    .tensor_tree = plan->tensor_tree,
+    /* mori-vendor: strip end tensor-plan-reset */
     .refs = { .root = root, .table = root != R_NilValue }
   };
   if (root != R_NilValue) SET_VECTOR_ELT(root, 0, R_NilValue);
@@ -365,6 +373,13 @@ int mizu_view_attrs_match(SEXP x, SEXP id);
    identifier are the same truth, so addr/size match the parsed
    identifier's region. */
 mizu_shm *mizu_view_chain_shm(SEXP x);
+/* The same walk from a keeper. */
+mizu_shm *mizu_view_keeper_shm(SEXP keeper);
+/* mori-vendor: strip begin keeper-name-decl */
+/* The identifier of element index (MIZU_VIEW_INDEX_NONE: the root) under a
+   keeper, R_NilValue when the chain has none. */
+SEXP mizu_view_keeper_name(SEXP keeper, int32_t index);
+/* mori-vendor: strip end keeper-name-decl */
 /* The keeper a vector or string view's data1 pins — the first hop of its
    chain, whatever it is (a region wrap, a parent view's record, an
    embedder's own handle). Borrowed; R_NilValue when x is not a view. */
@@ -486,6 +501,38 @@ typedef SEXP (*mizu_view_attrs_parse_fn)(const unsigned char *buf,
                                          size_t size);
 void mizu_view_set_attrs_parse_hook(mizu_view_attrs_parse_fn parse);
 /* mori-vendor: strip end attrs-hooks-decls */
+
+/* mori-vendor: strip begin tensor-hooks-decl */
+/* Embedder tensor hooks (optional; set once at embedder load). `check` names
+   the external pointers that are tensors. `size` returns a tensor leaf's data
+   span (0 vetoes the tree) and sets *remote when the leaf is an identifier;
+   `write` emits exactly that span and reports the directory entry. `wrap`
+   builds the received object over validated geometry, holding keeper. Unset,
+   an external pointer is a serialized leaf and a tensor layout is an error. */
+typedef struct {
+  int32_t sexptype;
+  int64_t data_size;
+  int64_t length;
+} mizu_view_tensor_leaf;
+typedef struct {
+  int (*check)(SEXP x);
+  size_t (*size)(SEXP x, int foreign, mizu_view_layout_plan *plan, int *remote);
+  void (*write)(unsigned char *dst, size_t capacity, SEXP x,
+                mizu_view_layout_plan *plan, mizu_view_tensor_leaf *leaf);
+  SEXP (*wrap)(const mizu_mizt_geom *geom, int32_t index, SEXP keeper);
+} mizu_view_tensor_hooks;
+void mizu_view_set_tensor_hooks(const mizu_view_tensor_hooks *hooks);
+/* mori-vendor: strip end tensor-hooks-decl */
+
+/* mori-vendor: strip begin persist-check-decl */
+/* Embedder persistence check (optional; set once at embedder load): called
+   with every environment, external pointer and weak reference a serialized
+   stream reaches, and raises on one that must not be serialized. */
+typedef void (*mizu_view_persist_check_fn)(SEXP x);
+void mizu_view_set_persist_check(mizu_view_persist_check_fn check);
+/* The check as an output stream's persist hook: names nothing. */
+SEXP mizu_view_persist_reject(SEXP x, SEXP data);
+/* mori-vendor: strip end persist-check-decl */
 
 // Alignment macro and the MIZS string block geometry -------------------------
 

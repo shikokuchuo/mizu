@@ -12,6 +12,8 @@ The frame is a 16-byte `mizu_slot_hdr` then bytes.
 or class-only integer64 — non-ALTREP atomic vectors, serialization-free), `RAWSPILL` (the same vectors past the inline budget as bare bytes —
 a channel arena chunk (offset in the payload) or a pool spill region (name in the payload, length in aux >> 8); no serialize, no parse; retained like SHM_RAW minus the payload pin).
 
+A tensor never reaches the codec or `R_Serialize`: it has its own top-level gate and list-layout leaf (`zero-copy.md`).
+
 ## Raw-tier reservation
 
 The raw-tier reservation itself — the RAWVEC / arena-RAWSPILL / region-RAWSPILL / flat-SHM_VEC decision tree — is core-owned (`mizu_stage_raw`, vendored `stage_raw.c`;

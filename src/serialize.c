@@ -1,6 +1,23 @@
 #include <R_ext/Utils.h>
 #include "view.h"
 
+#define MIZU_VIEW_PERSIST_HOOK NULL
+/* mori-vendor: strip begin persist-check */
+static mizu_view_persist_check_fn mizu_view_persist_check;
+
+void mizu_view_set_persist_check(mizu_view_persist_check_fn check) {
+  mizu_view_persist_check = check;
+}
+
+SEXP mizu_view_persist_reject(SEXP x, SEXP data) {
+  (void) data;
+  if (mizu_view_persist_check != NULL) mizu_view_persist_check(x);
+  return R_NilValue;
+}
+#undef MIZU_VIEW_PERSIST_HOOK
+#define MIZU_VIEW_PERSIST_HOOK mizu_view_persist_reject
+/* mori-vendor: strip end persist-check */
+
 // Counting pass: compute exact serialized size -------------------------------
 
 static void mizu_view_count_bytes(R_outpstream_t stream, void *src, int len) {
@@ -16,7 +33,8 @@ size_t mizu_view_serialize_count(SEXP object) {
   struct R_outpstream_st out;
 
   R_InitOutPStream(&out, (R_pstream_data_t) &buf, R_pstream_binary_format,
-                   3, NULL, mizu_view_count_bytes, NULL, R_NilValue);
+                   3, NULL, mizu_view_count_bytes, MIZU_VIEW_PERSIST_HOOK,
+                   R_NilValue);
   R_Serialize(object, &out);
 
   return buf.cur;
@@ -85,6 +103,9 @@ static void mizu_view_shared_ref_root(mizu_view_shared_refs *refs, SEXP object) 
 }
 
 static SEXP mizu_view_shared_ref_hook(SEXP object, SEXP data) {
+  /* mori-vendor: strip begin persist-check-shared */
+  mizu_view_persist_reject(object, data);
+  /* mori-vendor: strip end persist-check-shared */
   mizu_view_shared_refs *refs =
     (mizu_view_shared_refs *) R_ExternalPtrAddr(data);
   if (refs->table) refs->count_calls++;
@@ -167,7 +188,8 @@ size_t mizu_view_serialize_into(unsigned char *dst, size_t capacity,
   struct R_outpstream_st out;
 
   R_InitOutPStream(&out, (R_pstream_data_t) &buf, R_pstream_binary_format,
-                   3, NULL, mizu_view_write_fixed, NULL, R_NilValue);
+                   3, NULL, mizu_view_write_fixed, MIZU_VIEW_PERSIST_HOOK,
+                   R_NilValue);
   R_Serialize(object, &out);
 
   return buf.cur;

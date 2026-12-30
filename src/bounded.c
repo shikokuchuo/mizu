@@ -33,7 +33,8 @@ size_t mizu_serialize_bounded(unsigned char *dst, size_t limit, SEXP object) {
   struct R_outpstream_st out;
 
   R_InitOutPStream(&out, (R_pstream_data_t) &b, R_pstream_binary_format,
-                   3, NULL, mizu_write_bounded, NULL, R_NilValue);
+                   3, NULL, mizu_write_bounded, mizu_view_persist_reject,
+                   R_NilValue);
   R_Serialize(object, &out);
 
   return b.total;

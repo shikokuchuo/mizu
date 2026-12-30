@@ -26,6 +26,23 @@ Each wrapped root owns an independent lazy decode context. Accessing plain vecto
 Nested views share their root's cache, separate wraps of one region do not share identities, and a failed decode poisons only the affected wrap. The context's external pointer protects a holder joining the original region keeper and decoded table, so identifier walks, mapping discovery and `REFHELD` marking follow the same chain as other views.
 Plan-less probes retain the old cross-span decline detector as the fallback for shapes the table cannot carry. Interop-form attribute blobs are not spans and never join the table.
 
+### Tensors (MIZT, tag 34)
+
+`src/tensor_r.c` owns the `mizu_tensor` descriptor: an external pointer over a malloc'd record whose first member is the view layer's release record, with the validated geometry, and the keeper (region-backed) or the owning raw vector (stream-backed) in its protected field.
+No tensor package is called at receive. `mizu_tensor_wrap()` is the one region-backed builder, used by `mizu_zc_wrap0`, the list element unwrap and the identifier resolve; it requires `mizu_shm_view_rw()` before any counted add, so a failure leaks no count.
+The view layer reaches it through `mizu_view_tensor_hooks` (check, size, write, wrap), one embedder-only surface: with the hooks unset an external pointer is a serialized leaf and tag 34 an unsupported type.
+
+A top-level tensor has its own gate (`mizu_tensor_stage_r`, ahead of Arrow): REF for a region-backed descriptor, else a MIZT region past the zc gate, else the 0x14 `'I'` stream. A torch tensor always goes by value: torch for R exposes no storage offset, so a re-sent adapter output could name the wrong elements.
+A torch send makes two upcalls (`tensor_meta`, `tensor_fill` in `R/tensor.R`); the dtype crosses between R and C by name through one table. torch never sees an unaligned stream position: that path fills a temporary raw vector.
+
+In a list tree a tensor is a leaf of its own. It has no serialized form, so `mizu_zc_probe` flags a tree that holds one, and a flagged tree (`plan->tensor_tree`) takes the layout at any size, whatever its views, and without the churn check.
+In a flagged same-language tree a lazy ALTREP sibling is a serialized leaf, where it vetoes any other tree. A region-backed descriptor is a remote leaf; the size pass records each by-value tensor on the plan, so the write pass makes no second metadata upcall.
+A foreign tree needs `MIZU_CAP_MIZT`, plus `MIZU_CAP_MIZL_REF` for a region-backed leaf, and only name attributes on the lists that hold a tensor; otherwise the `'I'` writer takes it.
+A list whose names are its only attribute has a portable attribute blob whatever its elements are (`ix_names_encodable`).
+
+A tensor reached any other way (environment, closure, attribute, pairlist) meets `mizu_view_persist_reject`, the persist hook on every output stream, and raises `mizu_error_not_portable`.
+The `mizu_map()` descriptor is such a stream, so a map returns tensors but does not take them.
+
 ### ALTREP inputs
 
 ALTREP inputs are rejected unless `mizu_view_altrep_readable` (view.h) passes:
@@ -77,7 +94,7 @@ The producer drops its loan at the core's retain release points; zero-count regi
 full sweeps on idle / free-list miss).
 A consumer death leaks its counts; the producer's death verdict force-reclaims lent regions (REFHELD-flagged ones — regions whose identifier escaped by reference, whose holder set is wider —
 leak + unlink instead).
-The consumer maps page 0 RW (the refcount word) and the rest RO.
+The consumer maps page 0 RW (the refcount word) and the rest RO. A tensor's pages are the exception: a MIZT region, and the whole mapping of a list region once one of its tensor leaves is read, become RW for in-place tensor operations.
 The layout write runs R code (serialized leaves) between the checkout and `mizu_stage_retain_zc`, so both layout stagers (`mizu_zc_stage`, and the interop writer's zero-copy leaf) check the retain's status and raise without publishing when the checkout was released in between; the `MIZU_TEST_INTEROP_STALE_RETAIN` hook site forces that case.
 
 ## Standalone views: the keeper chain

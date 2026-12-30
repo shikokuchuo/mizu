@@ -184,7 +184,7 @@ typedef struct mizu_r_handle_s {
   MIZU_IDENT(MIZU_LANG_R, MIZU_CAP_MIZS | MIZU_CAP_MIZL | MIZU_CAP_ATTRS | \
              MIZU_CAP_TASKREF | MIZU_CAP_MIZL_REF | MIZU_CAP_MIZL_U64V | \
              MIZU_CAP_LABELED | MIZU_CAP_ORDERED | MIZU_CAP_LABELED_STR | \
-             MIZU_CAP_LABELED_FACTOR)
+             MIZU_CAP_LABELED_FACTOR | MIZU_CAP_MIZT)
 
 /* A same-language stage's own capability word (pymizu's precedent: a task
    frame is same-language by construction, so this build's caps is the
@@ -717,7 +717,7 @@ void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                    int foreign, mizu_view_layout_plan *plan);
 int mizu_zc_stage_same(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                        uint32_t inline_max, mizu_handle *h, mizu_r_handle *ctx,
-                       int reap);
+                       uint32_t caps, int reap);
 SEXP mizu_zc_ref_id(SEXP x, uint32_t max_len, int foreign, uint32_t caps);
 int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
                       uint32_t inline_max, SEXP x, int foreign, uint32_t caps);
@@ -750,6 +750,35 @@ SEXP mizu_zc_view_check_call(SEXP x);
 SEXP mizu_zc_refcount_call(SEXP x);
 SEXP mizu_zc_armed_bytes_call(void);
 SEXP mizu_zc_gc_boundary_set_call(SEXP bytes);
+
+// Dense tensors (tensor_r.c) -------------------------------------------------------
+
+#define MIZU_TENSOR_NO_CAP "a tensor, which the peer cannot read"
+
+/* A mizu_tensor descriptor or a torch tensor. */
+int mizu_tensor_check(SEXP x);
+/* The rest read a descriptor's own state: the release record (NULL for
+   anything else), and the keeper and fresh identifier of a region-backed one
+   (R_NilValue for anything else). */
+mizu_view_owned *mizu_tensor_owned(SEXP x);
+SEXP mizu_tensor_keeper(SEXP x);
+SEXP mizu_tensor_name(SEXP x);
+/* A fresh descriptor over a mapped region, or over a copy of stream bytes. */
+SEXP mizu_tensor_wrap(const mizu_mizt_geom *geom, int32_t index, SEXP keeper);
+SEXP mizu_tensor_from_wire(const unsigned char *layout, size_t size);
+/* Raises on failure; everything it stages is retained on h. */
+void mizu_tensor_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
+                         uint32_t inline_max, mizu_handle *h,
+                         mizu_r_handle *rh, uint32_t caps, int foreign);
+/* The 'I' leaf: its exact size with *out R_alloc'd for the put, or 0 with the
+   reason (and remedy, or NULL) it cannot cross. */
+typedef struct mizu_tensor_src_s mizu_tensor_src;
+size_t mizu_tensor_ix_size(SEXP x, mizu_tensor_src **out, const char **reason,
+                           const char **remedy);
+void mizu_tensor_ix_put(unsigned char *dst, const mizu_tensor_src *src);
+SEXP mizu_tensor_info_call(SEXP x);
+SEXP mizu_tensor_bytes_call(SEXP x);
+SEXP mizu_tensor_export_call(SEXP x);
 
 // Classed error conditions (condition.c) -------------------------------------------
 
@@ -884,6 +913,8 @@ enum {
   MIZU_PRIV_FN_MAP_COLLECT,    /* verbs_pool.c: the map_collect_handle
                                   closure */
   MIZU_PRIV_MORSEL_VERDICTS,   /* map.c: interned abandon verdict labels */
+  MIZU_PRIV_FN_TENSOR_META,    /* tensor_r.c: the torch upcalls */
+  MIZU_PRIV_FN_TENSOR_FILL,
   MIZU_PRIV_MAX
 };
 
@@ -920,6 +951,7 @@ void mizu_pool_init(void);
 void mizu_map_init(void);
 void mizu_zc_init(void);
 void mizu_interop_init(void);
+void mizu_tensor_init(void);
 
 /* map.c's srcref strip, shared with the codec's closure and task writes. */
 extern SEXP mizu_srcref_sym;
@@ -1161,6 +1193,7 @@ enum {
   MIZU_TEST_INTEROP_LONGJMP_VALUE,
   MIZU_TEST_INTEROP_ERR_BUDGET,
   MIZU_TEST_INTEROP_STALE_RETAIN,
+  MIZU_TEST_INTEROP_TENSOR_RW,
   MIZU_TEST_INTEROP_SITE_N
 };
 int mizu_test_interop_trigger(int);

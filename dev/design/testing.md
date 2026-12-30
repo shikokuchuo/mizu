@@ -25,6 +25,11 @@ The probes key on `Sys.which("python3")` — prepend the pymizu venv to `PATH` t
 Use the absolute form `PATH="$HOME/r/pymizu/.venv/bin:$PATH"`: testthat's cwd during the suite makes the relative `../pymizu/.venv/bin` fall through to the system python3 (no pymizu),
 silently skipping all cross-language tests.
 
+## Tensor helpers
+
+`helper-tensor.R` writes MIZT layouts by hand (`tensor_layout()`, `tensor_make()`), so everything but the adapter is tested without torch.
+The torch cases sit behind `skip_if_no_torch()`, which also needs libtorch: CRAN machines can have the package alone. The `torch` CI job runs them.
+
 ## Promise helpers
 
 `helper-promise.R` backs the async tests: `skip_if_no_promises()` (later + promises), `pump_until(cond)` (drive `later::run_now()` until a condition holds — resolutions take two loop turns:

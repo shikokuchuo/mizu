@@ -288,6 +288,13 @@ static void mizu_zc_sums_record(mizu_zc_sums *sums, size_t body) {
   sums->v[sums->n++] = body;
 }
 
+typedef struct {
+  int reject;
+  int tensor;   /* the tree holds a tensor as a list element */
+} mizu_zc_probe;
+
+static void mizu_zc_probe_reject(mizu_zc_probe *p, SEXP x);
+
 /* Lower bound on the MIZL layout size: layout-eligible leaf bytes only
    (headers, directory, attrs, and serialized leaves all excluded), so the
    exact mizu_view_layout_size always exceeds it. Foreign ALTREP leaves
@@ -301,9 +308,12 @@ static void mizu_zc_sums_record(mizu_zc_sums *sums, size_t body) {
    exact. The cap shortens string-leaf walks only; every node is still
    visited, so a non-REF-able view past the clearing point rejects as the
    uncapped walk did. */
-static size_t mizu_zc_tree_probe(SEXP x, size_t budget, int *reject) {
+static size_t mizu_zc_tree_probe(SEXP x, size_t budget, mizu_zc_probe *p) {
   R_CheckStack();   /* deep trees must raise here, not segfault below */
-  if (*reject) return 0;
+  if (p->reject) {
+    mizu_zc_probe_reject(p, x);
+    return 0;
+  }
   if (ALTREP(x)) {
     if (mizu_view_check(x)) {
       /* a REF-able view element crosses as a remote leaf: the
@@ -325,7 +335,7 @@ static size_t mizu_zc_tree_probe(SEXP x, size_t budget, int *reject) {
         UNPROTECT(1);
       }
       if (TYPEOF(x) == VECSXP || R_altrep_data2(x) == R_NilValue) {
-        *reject = 1;
+        mizu_zc_probe_reject(p, x);
         return 0;
       }
     } else if (!mizu_view_altrep_readable(x)) {
@@ -339,21 +349,44 @@ static size_t mizu_zc_tree_probe(SEXP x, size_t budget, int *reject) {
   if (type == VECSXP) {
     R_xlen_t n = XLENGTH(x);
     size_t total = 0;
-    for (R_xlen_t i = 0; i < n && !*reject; i++)
+    for (R_xlen_t i = 0; i < n; i++)
       total += mizu_zc_tree_probe(VECTOR_ELT(x, i),
-                                  total < budget ? budget - total : 0,
-                                  reject);
+                                  total < budget ? budget - total : 0, p);
     return total;
   }
   if (type == LISTSXP) {
     size_t total = 0;
-    for (SEXP s = x; s != R_NilValue && !*reject; s = CDR(s))
+    for (SEXP s = x; s != R_NilValue; s = CDR(s))
       total += mizu_zc_tree_probe(CAR(s),
-                                  total < budget ? budget - total : 0,
-                                  reject);
+                                  total < budget ? budget - total : 0, p);
     return total;
   }
+  if (type == EXTPTRSXP && mizu_tensor_check(x)) p->tensor = 1;
   return 0;
+}
+
+/* Past a rejection only the tensor flag is still open: a tensor has no
+   serialized form, so its tree takes the layout whatever its views. An
+   unwritten view crosses by reference and is not entered. */
+static void mizu_zc_probe_reject(mizu_zc_probe *p, SEXP x) {
+  R_CheckStack();
+  p->reject = 1;
+  if (p->tensor) return;
+  switch (TYPEOF(x)) {
+  case EXTPTRSXP:
+    p->tensor = mizu_tensor_check(x);
+    break;
+  case VECSXP:
+    if (ALTREP(x) && !mizu_view_written(x) && !mizu_view_altrep_readable(x))
+      break;
+    for (R_xlen_t i = 0; i < XLENGTH(x) && !p->tensor; i++)
+      mizu_zc_probe_reject(p, VECTOR_ELT(x, i));
+    break;
+  case LISTSXP:
+    for (SEXP s = x; s != R_NilValue && !p->tensor; s = CDR(s))
+      mizu_zc_probe_reject(p, CAR(s));
+    break;
+  }
 }
 
 /* SHM_VEC eligibility: an object the view layouts cover whose layout
@@ -381,7 +414,10 @@ static size_t mizu_zc_layout_size(SEXP x, int foreign, const size_t *sums,
 
 int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
                      int foreign, mizu_view_layout_plan *plan) {
-  if (plan != NULL) mizu_view_layout_plan_reset(plan);
+  if (plan != NULL) {
+    plan->tensor_tree = 0;
+    mizu_view_layout_plan_reset(plan);
+  }
   int type = TYPEOF(x);
   size_t elt = mizu_view_sizeof_elt(type);
   if (elt != 0) {
@@ -412,8 +448,10 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
       return 1;
     }
   } else if (type == VECSXP) {
-    int reject = 0;
-    if (mizu_zc_tree_probe(x, gate, &reject) <= gate || reject) return 0;
+    mizu_zc_probe p = { 0, 0 };
+    const size_t probe = mizu_zc_tree_probe(x, gate, &p);
+    if (!p.tensor && (probe <= gate || p.reject)) return 0;
+    if (plan != NULL) plan->tensor_tree = p.tensor;
   } else {
     return 0;
   }
@@ -430,12 +468,14 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
    vector (MIZS-gated), a plain factor (ATTRS-gated), or such a tree;
    names under the dict-key rules (ATTRS-gated); a serialized leaf or a
    nested view rejects the tree (the interop writer takes it as a copy,
-   or declines it at send). Verdict before sum per leaf — a caps
+   or declines it at send); a tensor is a leaf of its own (MIZT-gated, and
+   MIZL_REF-gated when it crosses by identifier) and flags the tree past the
+   size gate. Verdict before sum per leaf — a caps
    rejection never pays a size walk — and the string verdict's walk
    doubles as the probe's byte sum, so the tree is walked once where the
    separate caps walk and probe walked it twice. Returns the probe sum
    (unbudgeted: the verdict walks every string element regardless);
-   *reject carries the verdict, mizu_zc_tree_probe's view policy
+   p->reject carries the verdict, mizu_zc_tree_probe's view policy
    preserved: a view passed by a whitelist shape rejects as the probe
    did, and a lazy ALTREP costs 0 (the write copies it through
    *_GET_REGION). The string leaves' body sums are recorded in pre-order
@@ -455,26 +495,26 @@ static int mizu_zc_names_only_attrs(SEXP x) {
 #endif
 }
 
-static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
+static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, mizu_zc_probe *p,
                                    mizu_zc_sums *sums) {
   R_CheckStack();
-  if (*reject) return 0;
+  if (p->reject) return 0;
   switch (TYPEOF(x)) {
   case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP: case RAWSXP:
     if (!ANY_ATTRIB(x)) {
-      if (mizu_view_check(x)) { *reject = 1; return 0; }
+      if (mizu_view_check(x)) { p->reject = 1; return 0; }
     } else if (!mizu_view_is_int64(x)) {
-      if (!(caps & MIZU_CAP_ATTRS)) { *reject = 1; return 0; }
+      if (!(caps & MIZU_CAP_ATTRS)) { p->reject = 1; return 0; }
       /* the whitelisted leaf shapes a region-backed reader homes:
          factor, dim, Date, POSIXct, difftime (the 'I' leaf blob
          carries them), and the labeled shapes when the peer's mask
          carries MIZU_CAP_LABELED — the verdict's own caps word decides */
       const mizu_ixq q = mizu_interop_attrs_qualify(x);
       const uint32_t need = ix_q_caps(q);
-      if (need == 0 || (caps & need) != need) { *reject = 1; return 0; }
+      if (need == 0 || (caps & need) != need) { p->reject = 1; return 0; }
     }
     if (ALTREP(x)) {
-      if (mizu_view_check(x)) { *reject = 1; return 0; }
+      if (mizu_view_check(x)) { p->reject = 1; return 0; }
       if (!mizu_view_altrep_readable(x)) return 0;
     }
     return (size_t) XLENGTH(x) * mizu_view_sizeof_elt(TYPEOF(x));
@@ -482,19 +522,19 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
     /* a view leaf keeps rejecting on generic trees (remote leaves are the
        frame gate's) */
     if (Rf_isS4(x) || mizu_view_check(x) || !(caps & MIZU_CAP_MIZS)) {
-      *reject = 1;
+      p->reject = 1;
       return 0;
     }
     if (ANY_ATTRIB(x)) {
       const mizu_ixq q = mizu_interop_attrs_qualify(x);
       const uint32_t need = ix_q_caps(q);
-      if (need == 0 || (caps & need) != need) { *reject = 1; return 0; }
+      if (need == 0 || (caps & need) != need) { p->reject = 1; return 0; }
     }
     size_t bytes = 0;
-    if (!mizu_interop_strings_utf8(x, &bytes)) { *reject = 1; return 0; }
+    if (!mizu_interop_strings_utf8(x, &bytes)) { p->reject = 1; return 0; }
     const size_t fixed = mizu_view_str_geometry((size_t) XLENGTH(x)).data;
     if (bytes > SIZE_MAX - fixed || fixed + bytes > SIZE_MAX - MIZU_HEADER_SIZE) {
-      *reject = 1;
+      p->reject = 1;
       return 0;
     }
     const size_t body = fixed + bytes;
@@ -503,35 +543,48 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
     return MIZU_HEADER_SIZE + body;
   }
   case VECSXP: {
-    if (Rf_isS4(x) || mizu_view_check(x)) { *reject = 1; return 0; }
+    if (Rf_isS4(x) || mizu_view_check(x)) { p->reject = 1; return 0; }
     const int names_only = mizu_zc_names_only_attrs(x);
     SEXP names = PROTECT(Rf_getAttrib(x, R_NamesSymbol));
     if (names != R_NilValue &&
         (!(caps & MIZU_CAP_ATTRS) || TYPEOF(names) != STRSXP ||
          !mizu_interop_names_ok(names))) {
       UNPROTECT(1);
-      *reject = 1;
+      p->reject = 1;
       return 0;
     }
     /* a lazy ALTREP node costs the probe 0, but the caps walk still
        verdicts its descendants (a latin1 string under one rejects the
        tree); the size pass walks them too, so the recording stands */
     const int lazy = ALTREP(x) && !mizu_view_altrep_readable(x);
+    const int outer = p->tensor;
+    p->tensor = 0;
     size_t total = 0;
-    for (R_xlen_t i = 0; !*reject && i < XLENGTH(x); i++) {
+    for (R_xlen_t i = 0; !p->reject && i < XLENGTH(x); i++) {
       SEXP elt = VECTOR_ELT(x, i);
       if (!names_only && TYPEOF(elt) == STRSXP && ANY_ATTRIB(elt)) {
-        *reject = 1;
+        p->reject = 1;
         break;
       }
-      const size_t body = mizu_zc_tree_walk_fx(elt, caps, reject, sums);
+      const size_t body = mizu_zc_tree_walk_fx(elt, caps, p, sums);
       if (!lazy) total += body;
     }
+    /* the attribute blob of a list that holds a tensor has a portable form
+       for names alone */
+    if (p->tensor && !names_only) p->reject = 1;
+    p->tensor |= outer;
     UNPROTECT(1);
     return lazy ? 0 : total;
   }
+  case EXTPTRSXP: {
+    const uint32_t need = MIZU_CAP_MIZT |
+      (mizu_tensor_keeper(x) != R_NilValue ? MIZU_CAP_MIZL_REF : 0);
+    p->tensor = mizu_tensor_check(x);
+    p->reject = !p->tensor || (caps & need) != need;
+    return 0;
+  }
   default:
-    *reject = 1;
+    p->reject = 1;
     return 0;
   }
 }
@@ -543,7 +596,10 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, int *reject,
    whose shape capability is absent. */
 int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
                              uint32_t caps, mizu_view_layout_plan *plan) {
-  if (plan != NULL) mizu_view_layout_plan_reset(plan);
+  if (plan != NULL) {
+    plan->tensor_tree = 0;
+    mizu_view_layout_plan_reset(plan);
+  }
   const int type = TYPEOF(x);
   const size_t elt = mizu_view_sizeof_elt(type);
   if (elt != 0) {
@@ -645,13 +701,13 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
        one did. */
     const size_t gate = mizu_zc_gate(inline_max);
     size_t total = 0;
-    int reject = 0;
+    mizu_zc_probe p = { 0, 0 };
     mizu_zc_sums sums = { .n = 0, .exact = 1 };
-    for (R_xlen_t i = 0; i < XLENGTH(x) && !reject; i++) {
+    for (R_xlen_t i = 0; i < XLENGTH(x) && !p.reject; i++) {
       SEXP col = VECTOR_ELT(x, i);
       if (TYPEOF(col) == STRSXP && !mizu_view_refable(col)) {
         const int view = mizu_view_check(col);
-        if (view && R_altrep_data2(col) == R_NilValue) { reject = 1; break; }
+        if (view && R_altrep_data2(col) == R_NilValue) { p.reject = 1; break; }
         size_t bytes = 0;
         if (!mizu_interop_strings_utf8(col, &bytes)) return 0;
         const size_t fixed = mizu_view_str_geometry((size_t) XLENGTH(col)).data;
@@ -668,10 +724,10 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
         /* ix_qualify_frame admits atomic and string columns only: the
            probe here never meets a string leaf, so nothing records */
         total += mizu_zc_tree_probe(col, total < gate ? gate - total : 0,
-                                    &reject);
+                                    &p);
       }
     }
-    if (reject || total <= gate) return 0;
+    if (p.reject || total <= gate) return 0;
     total = 0;
     if (sums.exact)
       total = mizu_zc_layout_size(x, 1, sums.v, sums.n, plan);
@@ -683,10 +739,11 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
   }
   if (!(caps & MIZU_CAP_MIZL)) return 0;
   const size_t gate = mizu_zc_gate(inline_max);
-  int reject = 0;
+  mizu_zc_probe p = { 0, 0 };
   mizu_zc_sums sums = { .n = 0, .exact = 1 };
-  if (mizu_zc_tree_walk_fx(x, caps, &reject, &sums) <= gate || reject)
-    return 0;
+  const size_t probe = mizu_zc_tree_walk_fx(x, caps, &p, &sums);
+  if (p.reject || (probe <= gate && !p.tensor)) return 0;
+  if (plan != NULL) plan->tensor_tree = p.tensor;
   size_t total = 0;
   if (sums.exact)
     total = mizu_zc_layout_size(x, 1, sums.v, sums.n, plan);
@@ -702,6 +759,12 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
    identifier walk and the claim's REFHELD mark. */
 static int mizu_zc_ref_foreign_walk(SEXP x, uint32_t caps, mizu_shm *root) {
   R_CheckStack();
+  SEXP keeper = mizu_tensor_keeper(x);
+  if (keeper != R_NilValue) {
+    const uint32_t need = MIZU_CAP_MIZT |
+      (mizu_view_keeper_shm(keeper) != root ? MIZU_CAP_MIZL_REF : 0);
+    return (caps & need) == need;
+  }
   if (!mizu_view_check(x) || Rf_isS4(x)) return 0;
   mizu_shm *region = mizu_view_chain_shm(x);
   if (region == NULL || (region != root && !(caps & MIZU_CAP_MIZL_REF)))
@@ -785,12 +848,14 @@ void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
 
 int mizu_zc_stage_same(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                        uint32_t inline_max, mizu_handle *h, mizu_r_handle *ctx,
-                       int reap) {
+                       uint32_t caps, int reap) {
   SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
   mizu_view_layout_plan plan = { .root = holder };
   size_t total;
   const int eligible = mizu_zc_eligible(x, inline_max, &total, 0, &plan);
-  if (!eligible || mizu_handle_churn(h)) {
+  if (plan.tensor_tree && !(caps & MIZU_CAP_MIZT))
+    mizu_stop_not_portable("a list element", MIZU_TENSOR_NO_CAP, NULL);
+  if (!eligible || (!plan.tensor_tree && mizu_handle_churn(h))) {
     UNPROTECT(1);
     return 0;
   }
@@ -989,6 +1054,19 @@ static SEXP mizu_zc_wrap0(mizu_shm *shm, SEXP name_xp, SEXP rel_xp,
     UNPROTECT(1);
     return view;
   }
+  case MIZU_MAGIC_TENSOR: {
+    mizu_mizt_geom geom;
+    if (mizu_mizt_check(base, (size_t) region_size, &geom) != 0 ||
+        (aux != 0 &&
+         ((uint32_t) mizu_aux_type(aux) != (uint32_t) MIZU_TYPE_TENSOR ||
+          mizu_aux_hi(aux) != (uint64_t) geom.total)))
+      Rf_error("mizu: corrupt payload slot");
+    SEXP tensor = mizu_tensor_wrap(&geom, MIZU_VIEW_INDEX_NONE, name_xp);
+    mizu_view_owned *o = mizu_tensor_owned(tensor);
+    o->release = mizu_zc_rel_fire;
+    o->release_arg = (void *) rel_xp;
+    return tensor;
+  }
   }
   Rf_error("mizu: corrupt payload slot");
 }
@@ -1014,12 +1092,19 @@ SEXP mizu_zc_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
 
 // REF -----------------------------------------------------------------------------
 
-/* The region behind a view: walk data1's protected chain to the shm-tag
-   terminus and read its mizu_shm (mizu's name_xp and the view layer's
-   wraps both terminate there). R_NilValue for anything else. */
+/* The release record of a view or a tensor, NULL for anything else. */
+static mizu_view_owned *mizu_zc_owned(SEXP x) {
+  return mizu_view_check(x) ?
+    (mizu_view_owned *) R_ExternalPtrAddr(R_altrep_data1(x)) :
+    mizu_tensor_owned(x);
+}
+
+/* The region behind a view or a tensor: walk the keeper's protected chain to
+   the shm-tag terminus and read its mizu_shm (mizu's name_xp and the view
+   layer's wraps both terminate there). R_NilValue for anything else. */
 static SEXP mizu_view_terminus(SEXP x) {
-  if (!mizu_view_check(x)) return R_NilValue;
-  SEXP hop = R_ExternalPtrProtected(R_altrep_data1(x));
+  SEXP hop = mizu_view_check(x) ?
+    R_ExternalPtrProtected(R_altrep_data1(x)) : mizu_tensor_keeper(x);
   while (TYPEOF(hop) == EXTPTRSXP) {
     if (R_ExternalPtrTag(hop) == mizu_shm_tag_sym) return hop;
     hop = mizu_view_keeper_next(hop);
@@ -1049,6 +1134,13 @@ void mizu_zc_ref_mark(SEXP x) {
    Fresh identifiers leave UNPROTECTED; the caller protects before any
    allocation. The foreign filter stays ahead of the REFHELD mark. */
 SEXP mizu_zc_ref_id(SEXP x, uint32_t max_len, int foreign, uint32_t caps) {
+  if (mizu_tensor_owned(x) != NULL) {
+    if (!(caps & MIZU_CAP_MIZT)) return R_NilValue;
+    SEXP name = mizu_tensor_name(x);
+    return name != R_NilValue &&
+      (size_t) LENGTH(STRING_ELT(name, 0)) <= (size_t) max_len ?
+      name : R_NilValue;
+  }
   if (!mizu_view_check(x) ||
       (foreign && !mizu_zc_ref_foreign_ok(x, caps)))
     return R_NilValue;
@@ -1117,18 +1209,16 @@ SEXP mizu_zc_ref_read(const unsigned char *payload, uint32_t len,
                                   name_xp));
     /* a path leaf that is itself a view gets the release hook armed (a
        serialized leaf references nothing — no count needed) */
-    if (mizu_view_check(view)) {
-      mizu_view_owned *o = (mizu_view_owned *) R_ExternalPtrAddr(R_altrep_data1(view));
-      if (o != NULL && o->release == NULL) {
-        o->release = mizu_zc_rel_fire;
-        o->release_arg = (void *) rel_xp;
-        mizu_zc_rel_ref((mizu_zc_rel *) R_ExternalPtrAddr(rel_xp), shm);
-        if (TYPEOF(view) == VECSXP) {
-          mizu_view_list *lv =
-            (mizu_view_list *) R_ExternalPtrAddr(R_altrep_data1(view));
-          mizu_zc_mizl_loans(lv->base, lv->region_size,
-                             (mizu_zc_rel *) R_ExternalPtrAddr(rel_xp));
-        }
+    mizu_view_owned *o = mizu_zc_owned(view);
+    if (o != NULL && o->release == NULL) {
+      o->release = mizu_zc_rel_fire;
+      o->release_arg = (void *) rel_xp;
+      mizu_zc_rel_ref((mizu_zc_rel *) R_ExternalPtrAddr(rel_xp), shm);
+      if (TYPEOF(view) == VECSXP) {
+        mizu_view_list *lv =
+          (mizu_view_list *) R_ExternalPtrAddr(R_altrep_data1(view));
+        mizu_zc_mizl_loans(lv->base, lv->region_size,
+                           (mizu_zc_rel *) R_ExternalPtrAddr(rel_xp));
       }
     }
   }
@@ -1184,7 +1274,7 @@ static void mizu_zc_mizl_loan(const char *id, int len, void *ctx) {
   uint32_t magic;
   memcpy(&magic, loan->addr, sizeof magic);
   if (magic != MIZU_MAGIC_VEC && magic != MIZU_MAGIC_STR &&
-      magic != MIZU_MAGIC_LIST) {
+      magic != MIZU_MAGIC_LIST && magic != MIZU_MAGIC_TENSOR) {
     mizu_shm_close(loan, 0);
     return;
   }
@@ -1251,9 +1341,8 @@ static void mizu_zc_mizl_loans(unsigned char *base, int64_t region_size,
    mizu_zc_open as the open hook — so the record pins no mapping of its own;
    the view's keeper chain holds it. */
 static void mizu_zc_wire_resolve(SEXP view, mizu_shm *shm) {
-  if (!mizu_view_check(view)) return;  /* a serialized leaf references nothing */
-  mizu_view_owned *o = (mizu_view_owned *) R_ExternalPtrAddr(R_altrep_data1(view));
-  if (o == NULL || o->release != NULL) return;
+  mizu_view_owned *o = mizu_zc_owned(view);
+  if (o == NULL || o->release != NULL) return;  /* or a serialized leaf */
   mizu_zc_rel *rel = malloc(sizeof(mizu_zc_rel));
   if (rel == NULL)
     Rf_error("mizu: allocation failure");
@@ -1279,7 +1368,7 @@ SEXP mizu_zc_view_check_call(SEXP x) {
   return Rf_ScalarLogical(mizu_view_check(x));
 }
 
-/* c(refcount, flags) of the region behind a view; integer(0) for anything
+/* c(refcount, flags) of the region behind a view or tensor; integer(0) for anything
    else. Reads through the view's own chain (the refcount word is page 0,
    mapped at least RO on every holder). */
 SEXP mizu_zc_refcount_call(SEXP x) {
@@ -1297,8 +1386,7 @@ SEXP mizu_zc_refcount_call(SEXP x) {
    root view; NULL for anything else. Lets a test open the region and read
    the layout bytes. */
 SEXP mizu_zc_view_name_call(SEXP x) {
-  if (!mizu_view_check(x)) return R_NilValue;
-  return mizu_view_shm_name(x);
+  return mizu_view_check(x) ? mizu_view_shm_name(x) : mizu_tensor_name(x);
 }
 
 SEXP mizu_view_align64_call(SEXP bytes) {

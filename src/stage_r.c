@@ -130,6 +130,11 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
     hdr->aux = MIZU_AUX_F_KEEPERLESS;
     return 0;
   }
+  if (mizu_tensor_check(x)) {
+    mizu_tensor_stage_r(x, hdr, payload, inline_max, h, rh, rh->peer_caps,
+                        foreign);
+    return 0;
+  }
   if (mizu_arrow_check(x)) {
     /* an Arrow frame stages off the Arrow buffers via the core writer —
        one MIZL region past the size gate, one 'I' stream at or under it;
@@ -178,7 +183,8 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
     /* a length-1 string's bytes are self-contained: pin nothing */
     return 0;
   } else if (!foreign &&
-             mizu_zc_stage_same(hdr, payload, x, inline_max, h, rh, 1)) {
+             mizu_zc_stage_same(hdr, payload, x, inline_max, h, rh,
+                                rh->peer_caps, 1)) {
     /* eligible objects past the budget go straight to SHM_VEC, skipping
        the arena: arena receive pays a full unserialize and a chunk can
        never hold a view (chunk lifetime tracks ring advance). The churn
@@ -189,7 +195,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
     return 0;
   } else if (foreign &&
              mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps, &plan) &&
-             !mizu_handle_churn(h)) {
+             (plan.tensor_tree || !mizu_handle_churn(h))) {
     /* the foreign zero-copy gate: the baseline layouts plus whatever the
        peer's capability mask advertises; the layout write builds the
        validity-bitmap section for the foreign reader's Arrow exports */
@@ -524,6 +530,11 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
      submitted table is always nested in the list(expr, args) payload and
      rides the codec's frame leaf instead */
   const int foreign = mizu_r_peer_foreign(rh);
+  if (!foreign && mizu_tensor_check((SEXP) obj)) {
+    mizu_tensor_stage_r((SEXP) obj, hdr, payload, inline_max, h, rh,
+                        MIZU_R_CAPS, 0);
+    return 0;
+  }
   if (!foreign && mizu_arrow_check((SEXP) obj)) {
     mizu_arrow_stage_r((SEXP) obj, hdr, payload, inline_max, h, rh,
                        MIZU_R_CAPS, mizu_r_stage_pool);

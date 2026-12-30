@@ -9,8 +9,8 @@
 #' `died`, or `lost` in the result-slot vocabulary of [mizu_pool_info()],
 #' `collected` once the result is taken, or `dropped` when its pool is gone. A
 #' [mizu_call()] task specification prints its qualified name, or the first
-#' line of its source string truncated, and its argument counts. Sentinels
-#' print as their class.
+#' line of its source string truncated, and its argument counts. A received
+#' tensor prints its data type and shape. Sentinels print as their class.
 #' The handle methods never error and never touch the rings, and a handle whose
 #' resources are released (a closed channel, a stopped pool) prints as closed,
 #' so auto-printing is always safe.
@@ -165,5 +165,23 @@ print.mizu_sentinel <- function(x, ...) {
 #' @export
 print.mizu_error_remote <- function(x, ...) {
   cat(sprintf("<mizu_error_remote: %s>\n", conditionMessage(x)))
+  invisible(x)
+}
+
+#' @rdname print.mizu_channel
+#' @export
+print.mizu_tensor <- function(x, ...) {
+  info <- tryCatch(.Call(mizu_tensor_info, x), error = function(e) NULL)
+  cat(
+    if (is.null(info)) {
+      "<mizu_tensor: released>\n"
+    } else {
+      sprintf(
+        "<mizu_tensor: %s [%s]>\n",
+        info[["dtype"]],
+        paste(info[["shape"]], collapse = ", ")
+      )
+    }
+  )
   invisible(x)
 }

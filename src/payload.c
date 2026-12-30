@@ -313,7 +313,8 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
     }
   } else if (mizu_str1_stage(hdr, payload, inline_max, x)) {
     return;
-  } else if (mizu_zc_stage_same(hdr, payload, x, inline_max, h, rh, 0)) {
+  } else if (mizu_zc_stage_same(hdr, payload, x, inline_max, h, rh,
+                                MIZU_R_CAPS, 0)) {
     /* SHM_VEC: view-layout-eligible objects (strings, list trees) past
        the budget and the zc floor — cheap probes keep the layout-size
        walk off the inline path (zc.c). Under churn (the last spill miss
@@ -329,7 +330,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
   if (foreign) {
     if (rawtype == 0 &&
         mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps, &plan) &&
-        !mizu_handle_churn(h)) {
+        (plan.tensor_tree || !mizu_handle_churn(h))) {
       /* the foreign zero-copy gate: the baseline layouts plus whatever
          the submitter's mask advertises; the layout write builds the
          validity-bitmap section for the foreign reader */

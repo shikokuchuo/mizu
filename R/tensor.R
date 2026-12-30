@@ -1,0 +1,88 @@
+# The torch half of the tensor send path, called from src/tensor_r.c. Every `$`
+# on a torch tensor is an R7 dispatch, so each asks for as little as possible.
+
+tensor_meta <- function(x) {
+  list(as.character(x$dtype), dim(x), x$device$type)
+}
+
+tensor_fill <- function(x, buffer, shape, dtype) {
+  dst <- torch::torch_tensor_from_buffer(buffer, shape, dtype)
+  # without this a source that requires grad would keep `dst` and its graph
+  if (x$requires_grad) {
+    x <- x$detach()
+  }
+  dst$copy_(x)
+  NULL
+}
+
+#' Convert a Received Tensor to torch
+#'
+#' A tensor crosses a channel or a pool as itself: send a CPU `torch_tensor`
+#' with [mizu_send()], pass one to [mizu_submit()] or return one from a task,
+#' alone or as an element of a list. It arrives as a `mizu_tensor`, which needs
+#' no tensor package to receive, hold or send on. `mizu_as_torch()` makes a
+#' `torch_tensor` over the same memory, without a copy.
+#'
+#' @section Shared memory:
+#' A large tensor stays in the shared memory region it arrived in. The result
+#' of `mizu_as_torch()` reads and writes that region directly, so an in-place
+#' operation such as `$add_()` is seen by every other process that holds the
+#' same tensor. mizu does not order those accesses: let one process write at a
+#' time, and pass a message to hand the tensor over. Use `$clone()` for a
+#' private copy.
+#'
+#' The region stays in use while the `mizu_tensor` or the tensor returned by
+#' `mizu_as_torch()` is alive. A slice, view or transpose of the returned tensor
+#' does not keep the region: keep the returned tensor for as long as you use
+#' one, or `$clone()` it.
+#'
+#' @section Sending a tensor on:
+#' Sending the `mizu_tensor` again passes on a large tensor without copying it.
+#' Sending a `torch_tensor` always copies, including one returned by
+#' `mizu_as_torch()`.
+#'
+#' A tensor is sent only as the value itself or as a list element. One held in
+#' an environment, a closure or an attribute is an error. A function run by
+#' [mizu_map()] can return tensors, but tensors in `.x` or in the arguments
+#' passed on to the function are also an error.
+#'
+#' @param x a `mizu_tensor`, as received.
+#'
+#' @return A CPU `torch_tensor` that shares memory with `x`. It is an error if
+#'   torch has no equivalent data type (`uint16`, `uint32` and `uint64`).
+#'
+#' @seealso [mizu_as_arrow()] for data frames and vectors.
+#'
+#' @examplesIf requireNamespace("torch", quietly = TRUE) && torch::torch_is_installed()
+#' p <- mizu_pool(1)
+#' x <- torch::torch_randn(200, 100)
+#'
+#' y <- mizu_collect(mizu_submit(p, x, x = x))
+#' y
+#' mizu_as_torch(y)$sum()
+#'
+#' mizu_pool_stop(p)
+#'
+#' @export
+mizu_as_torch <- function(x) {
+  parts <- .Call(mizu_tensor_export, x)
+  if (!requireNamespace("torch", quietly = TRUE)) {
+    stop(
+      "the 'torch' package is required to convert a <mizu_tensor>",
+      call. = FALSE
+    )
+  }
+  strides <- parts[[4L]]
+  out <- if (is.null(strides)) {
+    torch::torch_tensor_from_buffer(parts[[1L]], parts[[3L]], parts[[2L]])
+  } else {
+    torch::torch_tensor_from_buffer(
+      parts[[1L]],
+      parts[[5L]],
+      parts[[2L]]
+    )$as_strided(parts[[3L]], strides)
+  }
+  # the returned tensor borrows the memory: this is what keeps it mapped
+  attr(out, "mizu_tensor") <- x
+  out
+}

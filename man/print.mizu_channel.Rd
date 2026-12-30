@@ -9,6 +9,7 @@
 \alias{print.mizu_map_prepared}
 \alias{print.mizu_sentinel}
 \alias{print.mizu_error_remote}
+\alias{print.mizu_tensor}
 \title{Print Methods for mizu Objects}
 \usage{
 \method{print}{mizu_channel}(x, ...)
@@ -26,6 +27,8 @@
 \method{print}{mizu_sentinel}(x, ...)
 
 \method{print}{mizu_error_remote}(x, ...)
+
+\method{print}{mizu_tensor}(x, ...)
 }
 \arguments{
 \item{x}{the object.}
@@ -45,8 +48,8 @@ the result. The state is \code{pending}, \code{running}, \code{ok}, \code{err}, 
 \code{died}, or \code{lost} in the result-slot vocabulary of \code{\link[=mizu_pool_info]{mizu_pool_info()}},
 \code{collected} once the result is taken, or \code{dropped} when its pool is gone. A
 \code{\link[=mizu_call]{mizu_call()}} task specification prints its qualified name, or the first
-line of its source string truncated, and its argument counts. Sentinels
-print as their class.
+line of its source string truncated, and its argument counts. A received
+tensor prints its data type and shape. Sentinels print as their class.
 The handle methods never error and never touch the rings, and a handle whose
 resources are released (a closed channel, a stopped pool) prints as closed,
 so auto-printing is always safe.

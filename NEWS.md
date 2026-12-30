@@ -2,6 +2,7 @@
 
 ## New features
 
+* `mizu_send()`, `mizu_submit()` and pool results now carry CPU `torch_tensor` objects, alone or in a list, to and from R and Python. They arrive as `mizu_tensor` objects, which need no tensor package, and the new `mizu_as_torch()` converts one to a `torch_tensor` without copying.
 * Added `mizu_recv_batch_async()`, the promise counterpart of `mizu_recv_batch()`, which resolves with up to `n` messages for high-throughput asynchronous receives.
 * `mizu_as_arrow()` now accepts atomic vectors as single Arrow arrays and exports matrices flat in column-major order.
 * `mizu_as_arrow()` now exports map results collected with `.collect = "view"` and received raw vectors without copying.
