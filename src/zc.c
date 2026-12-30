@@ -413,24 +413,20 @@ static size_t mizu_zc_layout_size(SEXP x, int foreign, const size_t *sums,
   return mizu_view_layout_size(x, foreign);
 }
 
-int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
-                     int foreign, mizu_view_layout_plan *plan) {
-  if (plan != NULL) {
-    plan->tensor_tree = 0;
-    mizu_view_layout_plan_reset(plan);
-  }
-  int type = TYPEOF(x);
-  size_t elt = mizu_view_sizeof_elt(type);
+/* The admission half, which needs no plan: *exact is the layout size when
+   the probe already knows it, else 0; *tensor flags a tree holding one. */
+static int mizu_zc_admit(SEXP x, uint32_t inline_max, int foreign,
+                         size_t *exact, int *tensor) {
+  *exact = 0;
+  *tensor = 0;
+  const int type = TYPEOF(x);
+  const size_t elt = mizu_view_sizeof_elt(type);
   if (elt != 0) {
     if (!foreign && ALTREP(x) && !mizu_view_altrep_readable(x)) return 0;
-    size_t data = (size_t) XLENGTH(x) * elt;
-    if (data <= (size_t) inline_max || data < MIZU_ZC_FLOOR) return 0;
-    size_t total = mizu_zc_layout_size(x, foreign, NULL, 0, plan);
-    if (total == 0 || total <= (size_t) inline_max) return 0;
-    *out_total = total;
-    return 1;
+    const size_t data = (size_t) XLENGTH(x) * elt;
+    return data > (size_t) inline_max && data >= MIZU_ZC_FLOOR;
   }
-  size_t gate = mizu_zc_gate(inline_max);
+  const size_t gate = mizu_zc_gate(inline_max);
   if (type == STRSXP) {
     /* a foreign ALTREP string's Elt may materialize it — the probe must
        not touch it (a mizu view is safe: its accessors read the shared
@@ -441,22 +437,30 @@ int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
       return 0;
     const size_t probe = mizu_zc_str_probe(x);
     if (probe == SIZE_MAX || probe <= gate) return 0;
-    if (!ANY_ATTRIB(x)) {
-      /* the probe's sum is the exact layout size here: header + geometry +
-         packed bytes is mizs_size with zero attrs, and the writer's
-         return — the size walk adds nothing */
-      *out_total = probe;
-      return 1;
-    }
-  } else if (type == VECSXP) {
-    mizu_zc_probe p = { 0 };
-    const size_t probe = mizu_zc_tree_probe(x, gate, &p);
-    if (!p.tensor && (probe <= gate || p.reject)) return 0;
-    if (plan != NULL) plan->tensor_tree = p.tensor;
-  } else {
-    return 0;
+    /* without attributes the probe's sum is the exact layout size: header +
+       geometry + packed bytes is mizs_size with zero attrs, and the writer's
+       return — the size walk adds nothing */
+    if (!ANY_ATTRIB(x)) *exact = probe;
+    return 1;
   }
-  size_t total = mizu_zc_layout_size(x, foreign, NULL, 0, plan);
+  if (type != VECSXP) return 0;
+  mizu_zc_probe p = { 0 };
+  const size_t probe = mizu_zc_tree_probe(x, gate, &p);
+  *tensor = p.tensor;
+  return p.tensor || (probe > gate && !p.reject);
+}
+
+int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
+                     int foreign, mizu_view_layout_plan *plan) {
+  if (plan != NULL) {
+    plan->tensor_tree = 0;
+    mizu_view_layout_plan_reset(plan);
+  }
+  size_t total;
+  int tensor;
+  if (!mizu_zc_admit(x, inline_max, foreign, &total, &tensor)) return 0;
+  if (plan != NULL) plan->tensor_tree = tensor;
+  if (total == 0) total = mizu_zc_layout_size(x, foreign, NULL, 0, plan);
   if (total == 0) return 0;
   *out_total = total;
   return 1;
@@ -858,13 +862,18 @@ void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
 int mizu_zc_stage_same(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                        uint32_t inline_max, mizu_handle *h, mizu_r_handle *ctx,
                        uint32_t caps, int reap) {
-  SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
-  mizu_view_layout_plan plan = { .root = holder };
   size_t total;
-  const int eligible = mizu_zc_eligible(x, inline_max, &total, 0, &plan);
-  if (plan.tensor_tree && !(caps & MIZU_CAP_MIZT))
+  int tensor;
+  /* ahead of the plan's allocation: most payloads stop here */
+  if (!mizu_zc_admit(x, inline_max, 0, &total, &tensor)) return 0;
+  if (tensor && !(caps & MIZU_CAP_MIZT))
     mizu_stop_not_portable("a list element", MIZU_TENSOR_NO_CAP, NULL);
-  if (!eligible || (!plan.tensor_tree && mizu_handle_churn(h))) {
+  if (!tensor && mizu_handle_churn(h)) return 0;
+  SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
+  mizu_view_layout_plan plan = { .root = holder, .tensor_tree = tensor };
+  mizu_view_layout_plan_reset(&plan);
+  if (total == 0) total = mizu_zc_layout_size(x, 0, NULL, 0, &plan);
+  if (total == 0) {
     UNPROTECT(1);
     return 0;
   }

@@ -274,6 +274,9 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
     hdr->aux = 0;
     return;
   }
+  /* one raw probe per stage: the code drives the core's raw-tier
+     reservation below (0 on the STR1 / SHM_VEC-layout / codec paths) */
+  int rawtype = mizu_raw_type(x, &rawlen);
   /* a mizu-native view crosses by reference (REF) at any size — required
      once SHM_VEC views exist: the serialize-hook fallback resolves
      uncounted, and the producer could recycle under the far side's view.
@@ -281,14 +284,12 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
      The foreign filter runs ahead of the claim: a view whose layout the
      submitter cannot wrap takes the interop writer below as a value copy
      off the shared pages. */
-  if (mizu_zc_ref_stage(hdr, payload, inline_max, x, foreign,
+  if (rawtype == 0 &&
+      mizu_zc_ref_stage(hdr, payload, inline_max, x, foreign,
                         rh->peer_caps)) {
     mizu_r_pin(h, rh, x);
     return;
   }
-  /* one raw probe per stage: the code drives the core's raw-tier
-     reservation below (0 on the STR1 / SHM_VEC-layout / codec paths) */
-  int rawtype = mizu_raw_type(x, &rawlen);
   if (rawtype != 0) {
     /* the raw tiers (mizu_stage_raw, the core's policy): RAWVEC inline, the
        flat SHM_VEC layout past the zc floor, else a RAWSPILL region — bare
