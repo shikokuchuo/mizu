@@ -43,6 +43,10 @@ The R-side namespace and helper lookups are cached on first use (`arrow_ns()`).
 
 A nested ArrowTabular (a list element, a task argument, the spliced task expression) instead rides one of the codec's Arrow leaves (`SC_FRAME` for a staged region or the self-contained `SC_IX` stream;
 below). The SC_IX reader accepts the frame shape or the bare Date value emitted for a nested date64 array.
+The codec walks attributes too, so a table in an attribute of an in-subset value crosses the same way.
+Where the codec declines the payload (an ALTREP, environment, local closure, tensor or past-gate sibling, or a table that an environment or closure holds), the table reaches `R_Serialize`, which would write a null pointer: `mizu_persist_check` (`src/bounded.c`) raises `mizu_error_not_portable` there for everything `mizu_arrow_check` names, before anything is pulled.
+Other arrow objects (types, schemas) keep R's own serialization.
+A closure's enclosing frame is part of what is serialized, so a table that the closure never uses is refused too.
 Conversion warnings fire after the write half; at a pool publish they fire on the worker and are invisible to the submitter (a documented limit).
 
 ## Receive: `mizu_as_arrow()`

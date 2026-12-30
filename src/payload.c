@@ -431,7 +431,7 @@ SEXP mizu_payload_read(const mizu_slot_hdr *hdr, uint32_t kind,
 #ifdef MIZU_TEST_HOOKS
     mizu_test_read_len_mutation(hdr);
 #endif
-    SEXP v = mizu_zc_ref_read(payload, len, &ctx->gone, zoc);
+    SEXP v = mizu_zc_ref_read(payload, len, hdr->aux, &ctx->gone, zoc);
     return ctx->gone ? NULL : v;
   }
   case MIZU_KIND_RAWSPILL: {

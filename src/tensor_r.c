@@ -80,6 +80,19 @@ SEXP mizu_tensor_name(SEXP x) {
     mizu_view_keeper_name(R_ExternalPtrProtected(x), t->index) : R_NilValue;
 }
 
+uint8_t mizu_tensor_home_get(SEXP x) {
+  const mizu_tensor *t = tensor_get(x);
+  return t != NULL ? t->geom.home : MIZU_TENSOR_HOME_NONE;
+}
+
+int mizu_tensor_home_set(SEXP x, uint8_t home) {
+  if (home == MIZU_TENSOR_HOME_NONE) return 0;
+  mizu_tensor *t = tensor_get(x);
+  if (t == NULL || home > MIZU_TENSOR_HOME_NUMPY) return -1;
+  t->geom.home = home;
+  return 0;
+}
+
 static void tensor_finalizer(SEXP ptr) {
   mizu_tensor *t = (mizu_tensor *) R_ExternalPtrAddr(ptr);
   if (t == NULL) return;
@@ -391,13 +404,6 @@ static void tensor_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
   };
 }
 
-static void tensor_persist_check(SEXP x) {
-  if (mizu_tensor_check(x))
-    mizu_stop_not_portable("x", "a tensor in an environment, closure, "
-                           "pairlist or attribute",
-                           "send it as a list element");
-}
-
 // .Call surface -------------------------------------------------------------------
 
 static const mizu_tensor *tensor_arg(SEXP x) {
@@ -483,5 +489,4 @@ void mizu_tensor_init(void) {
   tensor_class = Rf_mkString("mizu_tensor");
   R_PreserveObject(tensor_class);
   mizu_view_set_tensor_hooks(&hooks);
-  mizu_view_set_persist_check(tensor_persist_check);
 }

@@ -42,7 +42,10 @@ A foreign tree needs `MIZU_CAP_MIZT`, plus `MIZU_CAP_MIZL_REF` for a region-back
 It also keeps the size gate, its tensors' bytes included, unless one is region-backed: a small tree takes the `'I'` stream, whose scalars reach Python as scalars, where a layout leaf is a length-1 array.
 A list whose names are its only attribute has a portable attribute blob whatever its elements are (`ix_names_encodable`).
 
-A tensor reached any other way (environment, closure, attribute, pairlist) meets `mizu_view_persist_reject`, the persist hook on every output stream, and raises `mizu_error_not_portable`.
+A tensor REF carries the descriptor's home in the low byte of its aux (`mizu_tensor_home_get`), and `mizu_zc_ref_read` stores a nonzero one in the new descriptor (`mizu_tensor_home_set`), so a relay through R keeps the type its sender held, whatever home the region records. A home past the last, or one on a target that is not a tensor, is a corrupt slot. The `'I'` ref leaf (0x13) and a remote leaf have no home field: a tensor that crosses in either one takes the region's home.
+
+A tensor reached any other way (environment, closure, attribute, pairlist) meets `mizu_view_persist_reject`, the persist hook on every output stream, whose check (`mizu_persist_check` in `src/bounded.c`) raises `mizu_error_not_portable`.
+The same check refuses Arrow data (`arrow.md`).
 The `mizu_map()` descriptor is such a stream, so a map returns tensors but does not take them.
 
 ### ALTREP inputs

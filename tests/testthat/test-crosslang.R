@@ -1376,6 +1376,39 @@ test_that("a tensor relays through Python by reference, both ways", {
   expect_true(mizu_close(ch, timeout = 10))
 })
 
+test_that("a tensor Python sends on returns as the type it was sent as", {
+  py <- skip_if_no_pymizu()
+  skip_if_no_pytorch(py)
+  ch <- mizu_channel(
+    "
+import numpy as np
+import torch
+x = torch.arange(40000, dtype=torch.float32).reshape(2, 20000)
+ch.send(x)
+t = ch.recv(30)
+assert type(t) is torch.Tensor, type(t)
+ch.send(t.numpy())
+a = ch.recv(30)
+assert type(a) is np.ndarray, type(a)
+ch.send(torch.from_numpy(a))
+b = ch.recv(30)
+assert type(b) is torch.Tensor and torch.equal(b, x), type(b)
+ch.send('ok')
+",
+    launcher = mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  )
+  ids <- character()
+  for (home in c(1L, 2L, 1L)) {
+    x <- mizu_recv(ch, 30)
+    ids <- c(ids, tensor_id(x))
+    expect_identical(tensor_info(x)[["home"]], home)
+    mizu_send(ch, x)
+  }
+  expect_length(unique(ids), 1L)
+  expect_identical(mizu_recv(ch, 30), "ok")
+  expect_true(mizu_close(ch, timeout = 10))
+})
+
 test_that("PyTorch tensors arrive with their type, shape and strides", {
   py <- skip_if_no_pymizu()
   skip_if_no_pytorch(py)

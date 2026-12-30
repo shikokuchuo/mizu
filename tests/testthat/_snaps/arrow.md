@@ -14,6 +14,14 @@
       Error:
       ! mizu: value is not portable to the peer (Arrow nulls cannot cross in a uint8 column (R raw vectors have no NA) at the Arrow frame)
 
+# a table that R would serialize is an error, not a null pointer
+
+    Code
+      mizu_send(p$host, holders$environment)
+    Condition
+      Error:
+      ! mizu: value is not portable to the peer (an Arrow table, stream or array that R would have to serialize at x)
+
 # dictionary declines name the reason
 
     Code

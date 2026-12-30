@@ -33,6 +33,7 @@
 * Large list trees now preserve the identity of shared environments, external pointers and weak references. Peers that use wire format version 1 fail at attach.
 * Queued inline and streaming `mizu_map()` calls now report worker death instead of timing out or waiting indefinitely. Promise-armed inline maps reject likewise.
 * Streaming `mizu_call()` maps preserve `integer64` elements without bit64 and no longer expand the complete input while slicing compact or shared-memory vectors.
+* Sending an Arrow table, record batch, reader or nanoarrow object inside an environment or a closure, or in a list beside a value such as a large vector, `1:10` or an environment, now raises `mizu_error_not_portable`. It previously arrived as an object that errors on first use. A function defined in the same scope as a table holds it too, even when it does not use it.
 * A worker death no longer strands queued `mizu_map()` work when another worker remains alive.
 * A peer's message edits during a read no longer corrupt `mizu_recv()` or `mizu_collect()` results. Zero-copy views also reject more corrupt shared-memory layouts.
 * `mizu_send()` now verifies that Python peers can read re-sent views, including their labels, ordered-factor metadata, and nested list elements. Unsupported views fail at send time or cross by value instead of failing in the peer.

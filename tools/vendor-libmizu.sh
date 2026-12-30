@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="88bded3722f2c439f3e3418a1d70d63a4a70aacf"  # libmizu: Report tensor element counts and export tensor limits
+PIN="c6247807611db2aaa867f521035d1fdfadcb7728"  # libmizu: Carry a tensor's home beside a REF identifier
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

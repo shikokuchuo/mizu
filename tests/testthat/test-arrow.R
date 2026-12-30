@@ -1729,22 +1729,18 @@ test_that("a nested table crosses a channel as a frame leaf", {
   expect_identical(out[[2L]], 1L)
 })
 
-test_that("a non-subset sibling takes the fallback with nothing consumed", {
+test_that("a non-subset sibling is refused with nothing consumed", {
   skip_on_cran_arrow()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
   df <- data.frame(x = 1:3)
   rdr <- arrow::RecordBatchReader$create(arrow::record_batch(df))
-  e <- new.env()
-  e$a <- 1
-  f <- function() e$a # a closure over a local environment: the codec declines
-  mizu_send(p$host, list(rdr, f))
-  out <- mizu_recv(p$peer, 5)
-  expect_true(is.function(out[[2L]]))
-  expect_identical(out[[2L]](), 1)
-  # the serialize fallback shipped the reader's shell; the sender's stream
-  # is still readable
+  f <- local(function() 1, new.env(parent = baseenv()))
+  expect_error(
+    mizu_send(p$host, list(rdr, f)),
+    class = "mizu_error_not_portable"
+  )
   expect_identical(
     nanoarrow::convert_array_stream(nanoarrow::as_nanoarrow_array_stream(rdr)),
     df
@@ -1769,6 +1765,70 @@ test_that("conversion counts fire at a pool publish after the write half", {
   out <- mizu_collect(t, 5)
   expect_true(is_view(out))
   expect_identical(out$i[1:3], c(1L, NA_integer_, NA_integer_))
+})
+
+test_that("a table that R would serialize is an error, not a null pointer", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  pp <- pool_pair()
+  on.exit(pool_end(pp), add = TRUE)
+  tab <- arrow::arrow_table(a = 1:3)
+  holder <- function(...) list2env(list(...), parent = baseenv())
+  refused <- function(x, id) {
+    class <- "mizu_error_not_portable"
+    expect_error(mizu_send(p$host, x), class = class, info = id)
+    expect_error(mizu_submit(pp$ctrl, x, x = x), class = class, info = id)
+  }
+  # no tier carries a table beside these yet
+  siblings <- list(
+    vector = runif(1e5),
+    altrep = 1:10,
+    environment = holder(),
+    closure = local(function() k, holder(k = 1)),
+    tensor = tensor_make(tensor_f32(4))
+  )
+  for (id in names(siblings)) {
+    refused(list(tab, siblings[[id]]), id)
+    refused(list(siblings[[id]], tab), id)
+  }
+  # these stay errors
+  holders <- list(
+    environment = holder(x = tab),
+    closure = local(function() 1, holder(x = tab)),
+    attribute = structure(list(1:10), a = tab)
+  )
+  for (id in names(holders)) {
+    refused(holders[[id]], id)
+    refused(list(holders[[id]], runif(1e5)), id)
+  }
+  expect_snapshot(mizu_send(p$host, holders$environment), error = TRUE)
+  mizu_send(p$host, list(tab, "next"))
+  expect_identical(mizu_recv(p$peer, 5), list(data.frame(a = 1:3), "next"))
+})
+
+test_that("every Arrow class that R cannot serialize is refused", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  skip_if_not_installed("nanoarrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  tab <- arrow::arrow_table(a = 1:3)
+  for (x in list(
+    arrow::record_batch(a = 1:3),
+    arrow::as_record_batch_reader(tab),
+    nanoarrow::as_nanoarrow_array(1:3),
+    nanoarrow::as_nanoarrow_array_stream(data.frame(a = 1:3))
+  )) {
+    expect_error(
+      mizu_send(p$host, list2env(list(a = x), parent = baseenv())),
+      class = "mizu_error_not_portable"
+    )
+  }
+  # a type keeps R's own serialization
+  mizu_send(p$host, list(arrow::int32(), 1:10))
+  expect_identical(mizu_recv(p$peer, 5)[[2L]], 1:10)
 })
 
 test_that("a nested table at or under the gate crosses by value", {
@@ -1834,18 +1894,6 @@ test_that("a table occurring twice dedupes to one frame leaf", {
   expect_identical(out[[2L]], m$want)
 })
 
-test_that("an ALTREP sibling of a table falls back to R_Serialize", {
-  skip_on_cran_arrow()
-  skip_if_not_installed("arrow")
-  p <- channel_pair()
-  on.exit(channel_end(p))
-  m <- arrow_matrix()
-  mizu_send(p$host, list(m$tab, 1:5))
-  out <- mizu_recv(p$peer, 5)
-  expect_true(inherits(out[[1L]], "ArrowTabular"))
-  expect_identical(out[[2L]], 1:5)
-})
-
 test_that("a pre-encoded table respects the codec depth bound", {
   skip_on_cran_arrow()
   skip_if_not_installed("arrow")
@@ -1868,12 +1916,7 @@ test_that("a pre-encoded table respects the codec depth bound", {
   for (i in seq_len(depth + 1L)) {
     x <- list(x)
   }
-  mizu_send(p$host, x)
-  out <- mizu_recv(p$peer, 5)
-  for (i in seq_len(depth + 1L)) {
-    out <- out[[1L]]
-  }
-  expect_s3_class(out, "RecordBatchReader")
+  expect_error(mizu_send(p$host, x), class = "mizu_error_not_portable")
 })
 
 test_that("a frame declined at the stage writes Arrow values directly", {
@@ -2152,7 +2195,7 @@ test_that("an export outlives its map view and a prepared re-run", {
   st2 <- mizu:::map_stage(
     p[["ctrl"]],
     pm[["x"]],
-    function(i) i * 100,
+    local(function(i) i * 100, baseenv()), # `out` cannot be serialized
     pm[["dots"]],
     pm[["template"]],
     pm[["chunks"]]

@@ -271,6 +271,7 @@ extern uint64_t mizu_curpool_ident;
 // Bounded single-pass serialize (bounded.c) ---------------------------------------
 
 size_t mizu_serialize_bounded(unsigned char *dst, size_t limit, SEXP object);
+void mizu_persist_check(SEXP x);
 
 // Compact codec (codec.c) ---------------------------------------------------------
 
@@ -732,7 +733,7 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
 SEXP mizu_zc_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
                   int *gone, mizu_zc_cache *oc);
 SEXP mizu_zc_ref_read(const unsigned char *payload, uint32_t len,
-                      int *gone, mizu_zc_cache *oc);
+                      uint64_t aux, int *gone, mizu_zc_cache *oc);
 SEXP mizu_zc_lookup_wrap(mizu_zc_cache *oc, const unsigned char *name,
                          uint32_t len);
 void mizu_zc_cache_store(mizu_zc_cache *oc, const unsigned char *name,
@@ -764,6 +765,10 @@ int mizu_tensor_check(SEXP x);
 mizu_view_owned *mizu_tensor_owned(SEXP x);
 SEXP mizu_tensor_keeper(SEXP x);
 SEXP mizu_tensor_name(SEXP x);
+/* A descriptor's home, 0 for anything else, and a REF slot's override of it:
+   0 keeps the layout's. -1 for no such home, or a home on anything else. */
+uint8_t mizu_tensor_home_get(SEXP x);
+int mizu_tensor_home_set(SEXP x, uint8_t home);
 /* A fresh descriptor over a mapped region, or over a copy of stream bytes. */
 SEXP mizu_tensor_wrap(const mizu_mizt_geom *geom, int32_t index, SEXP keeper);
 SEXP mizu_tensor_from_wire(const unsigned char *layout, size_t size);

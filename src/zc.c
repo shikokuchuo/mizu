@@ -1147,7 +1147,7 @@ int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
   const size_t len = (size_t) LENGTH(cs);
   hdr->kind = MIZU_KIND_REF;
   hdr->len = (uint32_t) len;
-  hdr->aux = 0;
+  hdr->aux = mizu_tensor_home_get(x);
   memcpy(payload, CHAR(cs), len);
   mizu_zc_ref_mark(x);
   UNPROTECT(1);
@@ -1155,7 +1155,7 @@ int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
 }
 
 SEXP mizu_zc_ref_read(const unsigned char *payload, uint32_t len,
-                     int *gone, mizu_zc_cache *oc) {
+                     uint64_t aux, int *gone, mizu_zc_cache *oc) {
   char buf[MIZU_VIEW_IDENTIFIER_MAX];
   memcpy(buf, payload, len);
   buf[len] = '\0';
@@ -1194,6 +1194,8 @@ SEXP mizu_zc_ref_read(const unsigned char *payload, uint32_t len,
       }
     }
   }
+  if (mizu_tensor_home_set(view, MIZU_AUX_REF_HOME(aux)) != 0)
+    Rf_error("mizu: corrupt payload slot");
   UNPROTECT(3);
   return view;
 }

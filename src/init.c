@@ -493,6 +493,7 @@ void R_init_mizu(DllInfo *dll) {
   mizu_zc_init();
   mizu_interop_init();
   mizu_tensor_init();
+  mizu_view_set_persist_check(mizu_persist_check);
   SEXP wraps = PROTECT(Rf_allocVector(VECSXP, MIZU_VIEW_CACHE_MAX));
   mizu_priv_set(MIZU_PRIV_VIEW_WRAPS, wraps);
   mizu_view_altrep_init(dll, wraps);

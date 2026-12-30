@@ -194,16 +194,38 @@ test_that("a tensor beside a modified or attributed view crosses", {
   expect_identical(y[[2L]][[2L]], as.double(1:20000))
 })
 
-test_that("a tensor crosses beside an Arrow table", {
-  skip_on_cran()
-  skip_if_not_installed("arrow")
-  p <- channel_pair()
+test_that("a reference carries its sender's home", {
+  p <- channel_pair(arena_size = 0)
   on.exit(channel_end(p))
-  y <- tensor_relay(
-    p,
-    list(tensor_make(tensor_f32(4)), arrow::arrow_table(a = 1:3))
-  )
-  expect_tensor(y[[1L]], tensor_f32(4), 4)
+  home <- function(x) tensor_info(x)[["home"]]
+  # x sent as the first message of a fresh channel, its slot's home rewritten
+  sent_with <- function(x, home, read) {
+    q <- channel_pair()
+    on.exit(channel_end(q))
+    mizu_send(q$host, x)
+    nm <- .Call(mizu:::mizu_channel_stat, q$host)[["name"]]
+    rw <- .Call(mizu:::mizu_region_open, nm, TRUE)
+    .Call(mizu:::mizu_poke, rw, 512 + 8, as.raw(home))
+    read(q)
+  }
+  recv <- function(q) mizu_recv(q$peer, 5)
+  bytes <- tensor_f32(20000)
+  root <- tensor_relay(p, tensor_make(bytes))
+  leaf <- tensor_relay(p, list(1, tensor_make(bytes)))[[2L]]
+  for (y in list(root, leaf)) {
+    z <- sent_with(y, 1L, recv)
+    expect_identical(home(z), 1L)
+    expect_identical(tensor_id(z), tensor_id(y))
+    # a relay passes it on, and the region keeps its own
+    again <- tensor_relay(p, z)
+    expect_identical(home(again), 1L)
+    expect_tensor(again, bytes, 20000)
+    expect_identical(home(y), 2L)
+    expect_identical(home(tensor_relay(p, list(z))[[1L]]), 2L)
+    sent_with(y, 3L, expect_corrupt_recv)
+  }
+  x <- tensor_relay(p, runif(20000))
+  sent_with(x, 1L, expect_corrupt_recv)
 })
 
 test_that("a tensor outside a list is an error, not a null pointer", {
