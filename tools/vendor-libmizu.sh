@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="3e88f3fc353f2eb30d6876ed6379bb829cb4a9ce"  # libmizu: Add MIZL tensor leaf and status-returning stage retains
+PIN="88bded3722f2c439f3e3418a1d70d63a4a70aacf"  # libmizu: Report tensor element counts and export tensor limits
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

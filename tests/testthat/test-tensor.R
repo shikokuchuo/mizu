@@ -52,6 +52,11 @@ test_that("a tensor keeps its data type, shape, strides and home", {
   )
   empty <- tensor_make(raw(), shape = c(0, 3))
   expect_tensor(tensor_relay(p, empty), raw(), c(0, 3))
+  # the leading extents alone overflow int64
+  huge <- c(2^30, 2^30, 2^30, 0)
+  empty <- tensor_make(raw(), shape = huge, strides = c(1, 1, 1, 1))
+  expect_tensor(tensor_relay(p, empty), raw(), huge)
+  expect_tensor(tensor_relay(p, list(empty))[[1L]], raw(), huge)
 })
 
 test_that("a region tensor is counted, and re-sent by reference", {

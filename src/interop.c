@@ -1731,12 +1731,7 @@ static void ixw_zc_leaf(mizu_ixw *w, SEXP x) {
     ixw_decline(w, "the zero-copy ref exceeds its reservation", NULL);
     return;
   }
-#ifdef MIZU_TEST_HOOKS
-  if (mizu_test_interop_trigger(MIZU_TEST_INTEROP_STALE_RETAIN))
-    mizu_stage_rollback(w->h);
-#endif
-  if (mizu_stage_retain_zc(w->h, shm) != MIZU_OK)
-    Rf_error("mizu: the staged region was released before its commit");
+  mizu_stage_retain_zc_raise(w->h, shm);
   if (w->plan != NULL) w->plan->zc_ref_size = ref_size;
   IXW_PUT(w, mizu_ix_put_ref, shm->name, (uint32_t) shm->name_len);
 }

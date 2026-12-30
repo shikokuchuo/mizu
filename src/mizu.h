@@ -583,6 +583,9 @@ int mizu_str1_stage(mizu_slot_hdr *hdr, unsigned char *payload,
    root layout's reserved band for its no-clear writer. */
 mizu_shm *mizu_spill_get_raise(mizu_handle *h, size_t n);
 mizu_shm *mizu_spill_get_zc_raise(mizu_handle *h, size_t n);
+/* Commits a zc checkout, raising when R code run since the checkout re-entered
+   a staging verb and released it. */
+void mizu_stage_retain_zc_raise(mizu_handle *h, mizu_shm *shm);
 /* The per-handle pin (stage_r.c): one cons cell pushed on the prot-anchored
    pin chain and registered as the core's opaque token via mizu_stage_pin;
    the drop hook tombstones the cell. The cons precedes mizu_stage_pin, so a
@@ -704,8 +707,6 @@ void mizu_zc_ref_mark(SEXP x);
    layer's embedder open hook, so the wire-resolve cache's mappings carry the
    same protection split as the prep path's, which calls it directly. */
 mizu_shm *mizu_zc_open(const char *name);
-int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
-                     int foreign, mizu_view_layout_plan *plan);
 /* Stage x as SHM_VEC through the handle's services: the region checkout, the
    zc producer-loan retain (mizu_stage_retain_zc performs the refcount store),
    and the pin of x. ctx is the stage hook's binding ctx. foreign is the

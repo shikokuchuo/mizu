@@ -139,7 +139,7 @@ struct mizu_tensor_src_s {
   size_t total;
   int64_t data_bytes;
   int64_t numel;
-  int64_t shape[64];
+  int64_t shape[MIZU_TENSOR_NDIM_MAX];
   struct mizu_tensor_src_s *next;
 };
 
@@ -176,7 +176,7 @@ static const char *tensor_torch_meta(SEXP x, mizu_tensor_src *src,
     *remedy = "x$cpu()";
   } else if (d == NULL) {
     reason = "a tensor of an unsupported dtype";
-  } else if (ndim > 64) {
+  } else if (ndim > (R_xlen_t) MIZU_TENSOR_NDIM_MAX) {
     reason = "a tensor with more than 64 dimensions";
   } else {
     dim = PROTECT(Rf_coerceVector(dim, REALSXP));
@@ -193,7 +193,7 @@ static const char *tensor_torch_meta(SEXP x, mizu_tensor_src *src,
     src->desc.lanes = 1;
     src->desc.device_type = MIZU_DL_CPU;
     src->desc.ndim = (uint32_t) ndim;
-    src->desc.home = 1;
+    src->desc.home = MIZU_TENSOR_HOME_TORCH;
     src->desc.shape = src->shape;
     src->torch = d->torch;
   }
@@ -222,11 +222,8 @@ static const char *tensor_describe(SEXP x, mizu_tensor_src *src,
     const char *reason = tensor_torch_meta(x, src, remedy);
     if (reason != NULL) return reason;
   }
-  src->total = mizu_mizt_size(&src->desc, &src->data_bytes);
+  src->total = mizu_mizt_size(&src->desc, &src->data_bytes, &src->numel);
   if (src->total == 0) return "a tensor too large to describe";
-  src->numel = 1;
-  for (uint32_t i = 0; i < src->desc.ndim; i++)
-    src->numel *= src->desc.shape[i];
   return NULL;
 }
 
@@ -282,22 +279,6 @@ void mizu_tensor_ix_put(unsigned char *dst, const mizu_tensor_src *src) {
 
 // The top-level stage -------------------------------------------------------------
 
-typedef struct {
-  const mizu_tensor_src *src;
-  void *data;
-  mizu_handle *h;
-} tensor_fill_ctx;
-
-static SEXP tensor_fill_run(void *d) {
-  tensor_fill_ctx *c = (tensor_fill_ctx *) d;
-  tensor_fill(c->src, c->data);
-  return R_NilValue;
-}
-
-static void tensor_fill_clean(void *d, Rboolean jump) {
-  if (jump) mizu_stage_rollback(((tensor_fill_ctx *) d)->h);
-}
-
 static size_t tensor_stream_write(void *ctx, unsigned char *dst, size_t limit) {
   const mizu_tensor_src *src = (const mizu_tensor_src *) ctx;
   const size_t head = mizu_ix_put_header(NULL);
@@ -325,16 +306,8 @@ void mizu_tensor_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
   if (src.total > mizu_zc_gate(inline_max) &&
       mizu_tensor_begin(h, &src.desc, caps, hdr, payload, &shm, &data) ==
         MIZU_OK) {
-    tensor_fill_ctx c = { &src, data, h };
-    SEXP cont = PROTECT(R_MakeUnwindCont());
-    R_UnwindProtect(tensor_fill_run, &c, tensor_fill_clean, &c, cont);
-    UNPROTECT(1);
-#ifdef MIZU_TEST_HOOKS
-    if (mizu_test_interop_trigger(MIZU_TEST_INTEROP_STALE_RETAIN))
-      mizu_stage_rollback(h);
-#endif
-    if (mizu_stage_retain_zc(h, shm) != MIZU_OK)
-      Rf_error("mizu: the staged region was released before its commit");
+    tensor_fill(&src, data);
+    mizu_stage_retain_zc_raise(h, shm);
     return;
   }
   mizu_payload_stage_bytes(hdr, payload, inline_max,

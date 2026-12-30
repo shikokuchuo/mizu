@@ -150,6 +150,15 @@ mizu_shm *mizu_spill_get_zc_raise(mizu_handle *h, size_t n) {
   return shm;
 }
 
+void mizu_stage_retain_zc_raise(mizu_handle *h, mizu_shm *shm) {
+#ifdef MIZU_TEST_HOOKS
+  if (mizu_test_interop_trigger(MIZU_TEST_INTEROP_STALE_RETAIN))
+    mizu_stage_rollback(h);
+#endif
+  if (mizu_stage_retain_zc(h, shm) != MIZU_OK)
+    Rf_error("mizu: the staged region was released before its commit");
+}
+
 static unsigned char *payload_reserve(mizu_slot_hdr *hdr,
                                       unsigned char *payload,
                                       uint32_t inline_max, size_t n,
