@@ -88,6 +88,10 @@ appended to by a run; results and history live in Git.
   40% with no change in the long-run mean. Its loop count is kept at about
   20 ms a sample: twice that lets a full collection back into the clock. Cells
   recorded before the row was settled are not comparable with later ones.
+- The fan-out row is settled for the same reason. Unsettled, the fastest of its
+  five samples moved by several percent with the point at which a collection
+  fell, while the long-run mean moved by about 1%. Its recorded values from
+  before the row was settled are not comparable with later ones.
 - Every row that is not `settled` keeps GC time inside the clock, because GC is part of the
   workload. `mizu-bench.R` reduces a row to a `bench::mark` median and
   `mizu-mirai-bench.R` to a best of three, and a median reads well below a

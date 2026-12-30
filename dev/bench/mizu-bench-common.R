@@ -523,7 +523,8 @@ group_fanout <- function(n = 2000L, k = 5L) {
         }),
         "four workers, submit n tasks of sum(runif(2e3)) then collect n",
         c("core", "pool"),
-        rate = TRUE
+        rate = TRUE,
+        settled = TRUE
       )
     )
   )
