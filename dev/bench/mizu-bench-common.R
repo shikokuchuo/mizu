@@ -433,7 +433,8 @@ group_pipelined <- function(n = 10000L, k = 10L) {
         ),
         "one worker, submit_batch and collect_all of n tasks of 1L",
         c("core", "pool"),
-        rate = TRUE
+        rate = TRUE,
+        settled = TRUE
       )
     )
   )

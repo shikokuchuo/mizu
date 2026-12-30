@@ -50,7 +50,7 @@
 # Timings are bench::mark medians over its auto-calibrated iteration
 # counts, after warm-up, with GC time kept in (filter_gc = FALSE) — the
 # streaming row's iterations double as a receive-path stress run. The
-# sequential pool row alone times from a settled heap (mark_gc_ms).
+# `settled` rows time from a settled heap (mark_gc_ms).
 #
 # Run:  Rscript dev/bench/mizu-bench.R
 

@@ -82,7 +82,13 @@ appended to by a run; results and history live in Git.
   sample over sample and resets only at a full collection, a sawtooth from
   about 0.85 to 1.7-1.9 us/task. The channel row makes no handles and needs no
   such treatment.
-- Every other row keeps GC time inside the clock, because GC is part of the
+- The batched pool row is settled for the same reason. Unsettled, its samples
+  ran from 1.4 to 4.2 million tasks/s in a fixed order set by where the full
+  collections fell, so a change of one allocation per task moved the median by
+  40% with no change in the long-run mean. Its loop count is kept at about
+  20 ms a sample: twice that lets a full collection back into the clock. Cells
+  recorded before the row was settled are not comparable with later ones.
+- Every row that is not `settled` keeps GC time inside the clock, because GC is part of the
   workload. `mizu-bench.R` reduces a row to a `bench::mark` median and
   `mizu-mirai-bench.R` to a best of three, and a median reads well below a
   best of three on the jitter-prone rows, so the two reports are not
