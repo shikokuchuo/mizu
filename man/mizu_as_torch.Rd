@@ -34,9 +34,9 @@ time, and pass a message to hand the tensor over. Use \verb{$clone()} for a
 private copy.
 
 The region stays in use while the \code{mizu_tensor} or the tensor returned by
-\code{mizu_as_torch()} is alive. A slice, view or transpose of the returned tensor
-does not keep the region: keep the returned tensor for as long as you use
-one, or \verb{$clone()} it.
+\code{mizu_as_torch()} is alive. A slice, view, transpose or \verb{$detach()} of the
+returned tensor does not keep the region: keep the returned tensor for as
+long as you use one, or \verb{$clone()} it.
 }
 
 \section{Sending a tensor on}{

@@ -35,9 +35,9 @@ tensor_fill <- function(x, buffer, shape, dtype) {
 #' private copy.
 #'
 #' The region stays in use while the `mizu_tensor` or the tensor returned by
-#' `mizu_as_torch()` is alive. A slice, view or transpose of the returned tensor
-#' does not keep the region: keep the returned tensor for as long as you use
-#' one, or `$clone()` it.
+#' `mizu_as_torch()` is alive. A slice, view, transpose or `$detach()` of the
+#' returned tensor does not keep the region: keep the returned tensor for as
+#' long as you use one, or `$clone()` it.
 #'
 #' @section Sending a tensor on:
 #' Sending the `mizu_tensor` again passes on a large tensor without copying it.
@@ -85,7 +85,6 @@ mizu_as_torch <- function(x) {
       parts[[2L]]
     )$as_strided(parts[[3L]], strides)
   }
-  # the returned tensor borrows the memory: this is what keeps it mapped
-  attr(out, "mizu_tensor") <- x
-  out
+  # not an attribute: torch's `$clone()` copies those, and would keep `x` too
+  .Call(mizu_tensor_keep, out, x)
 }

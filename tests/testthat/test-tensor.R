@@ -529,11 +529,13 @@ test_that("the converted tensor keeps the region, and is sent by value", {
   on.exit(channel_end(p))
   y <- tensor_relay(p, torch::torch_arange(1, 10000))
   id <- tensor_id(y)
+  rw <- .Call(mizu:::mizu_region_open, id, TRUE)
   count <- rc_of(y)[[1L]]
   z <- mizu_as_torch(y)
   rm(y)
   gc_cascade()
-  expect_identical(rc_of(attr(z, "mizu_tensor"))[[1L]], count)
+  left <- .Call(mizu:::mizu_peek, rw, 24, 4L)
+  expect_identical(readBin(left, "integer", endian = "little"), count)
 
   z$as_strided_(5000L, 1L, 5000L)
   sent <- tensor_relay(p, z)
@@ -542,6 +544,22 @@ test_that("the converted tensor keeps the region, and is sent by value", {
     mizu_as_torch(sent),
     torch::torch_arange(5001, 10000)
   ))
+})
+
+test_that("a clone of the converted tensor does not keep the region", {
+  skip_on_cran()
+  skip_if_no_torch()
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  y <- tensor_relay(p, torch::torch_ones(10000))
+  rw <- .Call(mizu:::mizu_region_open, tensor_id(y), TRUE)
+  count <- rc_of(y)[[1L]]
+  z <- mizu_as_torch(y)$clone()
+  rm(y)
+  gc_cascade()
+  left <- .Call(mizu:::mizu_peek, rw, 24, 4L)
+  expect_identical(readBin(left, "integer", endian = "little"), count - 1L)
+  expect_identical(z$sum()$item(), 10000)
 })
 
 test_that("a failed copy publishes nothing and the next send succeeds", {

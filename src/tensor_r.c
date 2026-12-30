@@ -465,6 +465,14 @@ SEXP mizu_tensor_export_call(SEXP x) {
   return out;
 }
 
+/* Tie x to the life of out, a torch tensor over its memory. */
+SEXP mizu_tensor_keep_call(SEXP out, SEXP x) {
+  if (TYPEOF(out) != EXTPTRSXP) Rf_error("`out` must be a torch tensor");
+  tensor_arg(x);
+  R_SetExternalPtrProtected(out, x);
+  return out;
+}
+
 // Init ----------------------------------------------------------------------------
 
 void mizu_tensor_init(void) {

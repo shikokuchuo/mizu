@@ -782,6 +782,7 @@ size_t mizu_tensor_plan_size(const mizu_view_layout_plan *plan);
 SEXP mizu_tensor_info_call(SEXP x);
 SEXP mizu_tensor_bytes_call(SEXP x);
 SEXP mizu_tensor_export_call(SEXP x);
+SEXP mizu_tensor_keep_call(SEXP out, SEXP x);
 
 // Classed error conditions (condition.c) -------------------------------------------
 
