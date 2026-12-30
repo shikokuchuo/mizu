@@ -20,7 +20,7 @@
       mizu_send(p$host, holders$environment)
     Condition
       Error:
-      ! mizu: value is not portable to the peer (an Arrow table, stream or array that R would have to serialize at x)
+      ! mizu: value is not portable to the peer (an Arrow table, stream or array in an environment, closure, call, pairlist or attribute at x)
 
 # dictionary declines name the reason
 

@@ -274,6 +274,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
      submitter's capability mask; same-language handles run unchanged */
   const int foreign = mizu_r_peer_foreign(rh);
   size_t rawlen, total;
+  int tables = 0;
   mizu_view_layout_plan plan = { 0 };
   /* NULL stages as the immediate kind: the canonical empty result / ACK
      pays no serialize pass and no receive-side allocation */
@@ -324,7 +325,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
   } else if (mizu_str1_stage(hdr, payload, inline_max, x)) {
     return;
   } else if (mizu_zc_stage_same(hdr, payload, x, inline_max, h, rh,
-                                MIZU_R_CAPS, 0)) {
+                                MIZU_R_CAPS, 0, &tables)) {
     /* SHM_VEC: view-layout-eligible objects (strings, list trees) past
        the budget and the zc floor — cheap probes keep the layout-size
        walk off the inline path (zc.c). Under churn (the last spill miss
@@ -340,7 +341,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
   if (foreign) {
     if (rawtype == 0 &&
         mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps, &plan) &&
-        (plan.tensor_tree || !mizu_handle_churn(h))) {
+        (plan.leaf_tree || !mizu_handle_churn(h))) {
       /* the foreign zero-copy gate: the baseline layouts plus whatever
          the submitter's mask advertises; the layout write builds the
          validity-bitmap section for the foreign reader */
@@ -366,7 +367,8 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
   }
   /* a nested ArrowTabular crosses as the codec's frame leaf (same
      language only — the foreign branch returned above) */
-  if (mizu_frame_tier(hdr, payload, inline_max, x, h)) return;
+  if (mizu_frame_tier(hdr, payload, inline_max, x, h, rh, MIZU_R_CAPS, tables))
+    return;
   /* R_Serialize: the stream may carry a view by reference, so pin only
      when the emit hook fired during the pass — an unpinned stream is
      self-contained and claims keeperless. The flag stays live for the

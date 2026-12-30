@@ -110,6 +110,45 @@ arrow_open_rc mizu_arrow_stage_held(SEXP xp, mizu_handle *h,
    reclaimed by the next send's rollback. */
 void mizu_arrow_warn_raise(const mizu_arrow_warn *warn);
 
+/* The Arrow data of one list tree staged as a layout. The size pass finds each
+   distinct object without reading it, mizu_arrow_leaves_pull then reads each
+   exactly once, and the write pass takes the leaves from here. leaf is NULL
+   until the pull, then the pulled-state extptr (size != 0) or the ordinary
+   value of one the core cannot frame. Entries are R_alloc'd; root is a
+   protected VECSXP(1) that anchors what the pull creates. */
+typedef struct mizu_arrow_leaf_s {
+  SEXP x;
+  SEXP leaf;
+  size_t size;       /* the frame span */
+  size_t count;      /* occurrences the size pass counted without a size */
+  mizu_arrow_warn warn;
+  struct mizu_arrow_leaf_s *next;
+} mizu_arrow_leaf;
+typedef struct mizu_arrow_leaves_s {
+  SEXP root;
+  mizu_arrow_leaf *first, *last, *at;
+  mizu_arrow_warn warn;
+} mizu_arrow_leaves;
+
+mizu_arrow_leaf *mizu_arrow_leaves_add(mizu_arrow_leaves *leaves, SEXP x);
+/* Adopt an object that another tier has already pulled: its pulled state with
+   the core handle open, or its value. The caller roots leaf. */
+void mizu_arrow_leaves_adopt(mizu_arrow_leaves *leaves, SEXP x, SEXP leaf);
+/* Reads every leaf not yet read. *added is what their frames add to a size
+   pass that counted them as empty. 1 = some became ordinary values, so the
+   caller sizes the tree again. */
+int mizu_arrow_leaves_pull(mizu_arrow_leaves *leaves, uint32_t caps,
+                           size_t *added);
+/* After the write: releases the pulled structs and raises the warnings. */
+void mizu_arrow_leaves_finish(mizu_arrow_leaves *leaves);
+/* The view layer's leaf hooks for Arrow data. */
+SEXP mizu_arrow_leaf_value(SEXP x, const mizu_view_layout_plan *plan);
+int mizu_arrow_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
+                         size_t *size, int *remote);
+void mizu_arrow_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
+                           mizu_view_layout_plan *plan,
+                           mizu_view_leaf_entry *leaf);
+
 /* The receive side (mizu_as_arrow): one fused decide-and-fill call over
    the column list (a data frame, or list(vector) with bare TRUE — the
    bare form's gate admits names / dim / dimnames, which the export drops,

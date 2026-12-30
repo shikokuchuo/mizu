@@ -535,6 +535,127 @@ void mizu_arrow_warn_raise(const mizu_arrow_warn *warn) {
     );
 }
 
+// List-layout leaves ------------------------------------------------------------
+
+mizu_arrow_leaf *mizu_arrow_leaves_add(mizu_arrow_leaves *leaves, SEXP x) {
+  mizu_arrow_leaf *l = (mizu_arrow_leaf *) R_alloc(1, sizeof *l);
+  *l = (mizu_arrow_leaf) { .x = x };
+  if (leaves->last != NULL) leaves->last->next = l;
+  else leaves->first = l;
+  leaves->last = l;
+  leaves->at = l;
+  return l;
+}
+
+/* The search resumes at the last hit: the write pass meets the leaves in the
+   order the size pass added them. */
+static mizu_arrow_leaf *arrow_leaf_find(mizu_arrow_leaves *leaves, SEXP x) {
+  for (mizu_arrow_leaf *l = leaves->at; l != NULL; l = l->next)
+    if (l->x == x) return leaves->at = l;
+  for (mizu_arrow_leaf *l = leaves->first; l != leaves->at; l = l->next)
+    if (l->x == x) return leaves->at = l;
+  return NULL;
+}
+
+void mizu_arrow_leaves_adopt(mizu_arrow_leaves *leaves, SEXP x, SEXP leaf) {
+  mizu_arrow_leaf *l = mizu_arrow_leaves_add(leaves, x);
+  l->leaf = leaf;
+  if (TYPEOF(leaf) != EXTPTRSXP) return;
+  mizu_arrow_held *hd = (mizu_arrow_held *) R_ExternalPtrAddr(leaf);
+  MIZU_R_ASSERT(hd != NULL && hd->a != NULL && !hd->vector);
+  l->size = mizu_arrow_size(hd->a);
+}
+
+/* The value of a pulled object the core does not frame. A date64 vector takes
+   the core's own conversion, which keeps it a Date. */
+static SEXP arrow_leaf_convert(SEXP xp, mizu_arrow_warn *warn) {
+  if (((mizu_arrow_held *) R_ExternalPtrAddr(xp))->a == NULL)
+    return mizu_arrow_value(xp);
+  SEXP ix = PROTECT(mizu_arrow_ix_value(xp, warn));
+  SEXP out = mizu_interop_read(RAW(ix), (size_t) XLENGTH(ix));
+  UNPROTECT(1);
+  return out;
+}
+
+int mizu_arrow_leaves_pull(mizu_arrow_leaves *leaves, uint32_t caps,
+                           size_t *added) {
+  int converted = 0;
+  *added = 0;
+  for (mizu_arrow_leaf *l = leaves->first; l != NULL; l = l->next) {
+    if (l->leaf != NULL) continue;
+    SEXP xp = PROTECT(mizu_arrow_pull(l->x));
+    size_t size = 0;
+    if (!mizu_arrow_nonstruct(xp) &&
+        mizu_arrow_try_open_r(xp, caps, &size) != ARROW_OPEN_OK)
+      size = 0;
+    SEXP leaf = PROTECT(size != 0 ? xp : arrow_leaf_convert(xp, &l->warn));
+    SET_VECTOR_ELT(leaves->root, 0,
+                   Rf_cons(leaf, VECTOR_ELT(leaves->root, 0)));
+    UNPROTECT(2);
+    l->leaf = leaf;
+    l->size = size;
+    converted |= size == 0;
+    if (size > (size_t) INT64_MAX - 63 ||
+        (l->count != 0 &&
+         MIZU_VIEW_ALIGN64(size) > ((size_t) INT64_MAX - *added) / l->count))
+      Rf_error("mizu: a list of Arrow data is too large to send");
+    *added += l->count * MIZU_VIEW_ALIGN64(size);
+  }
+  return converted;
+}
+
+void mizu_arrow_leaves_finish(mizu_arrow_leaves *leaves) {
+  mizu_arrow_warn warn = leaves->warn;
+  for (mizu_arrow_leaf *l = leaves->first; l != NULL; l = l->next) {
+    if (l->size != 0)
+      arrow_finish_held((mizu_arrow_held *) R_ExternalPtrAddr(l->leaf));
+    warn.n_range += l->warn.n_range;
+    warn.n_intmin += l->warn.n_intmin;
+    warn.n_int64 += l->warn.n_int64;
+  }
+  mizu_arrow_warn_raise(&warn);
+}
+
+SEXP mizu_arrow_leaf_value(SEXP x, const mizu_view_layout_plan *plan) {
+  if (plan == NULL || plan->tables == NULL) return x;
+  const mizu_arrow_leaf *l = arrow_leaf_find(plan->tables, x);
+  return l != NULL && l->leaf != NULL && l->size == 0 ? l->leaf : x;
+}
+
+int mizu_arrow_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
+                         size_t *size, int *remote) {
+  *size = 0;
+  *remote = 0;
+  if (foreign) return 0;
+  if (plan == NULL || plan->tables == NULL) {
+    mizu_persist_check(x);
+    return 0;
+  }
+  mizu_arrow_leaf *l = arrow_leaf_find(plan->tables, x);
+  if (l == NULL) l = mizu_arrow_leaves_add(plan->tables, x);
+  if (l->leaf == NULL) l->count++;
+  *size = l->size;
+  return 1;
+}
+
+void mizu_arrow_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
+                           mizu_view_layout_plan *plan,
+                           mizu_view_leaf_entry *leaf) {
+  mizu_arrow_leaf *l = plan != NULL && plan->tables != NULL ?
+    arrow_leaf_find(plan->tables, x) : NULL;
+  if (l == NULL || l->size == 0)
+    Rf_error("mizu: layout write disagrees with its size pass");
+  if (l->size > capacity)
+    Rf_error("mizu: layout write exceeds destination capacity");
+  mizu_arrow_held *hd = (mizu_arrow_held *) R_ExternalPtrAddr(l->leaf);
+  mizu_arrow_write(hd->a, dst, &l->warn);
+  *leaf = (mizu_view_leaf_entry) {
+    VECSXP, (int64_t) l->size, hd->schema.n_children
+  };
+}
+
+// The top-level stage -----------------------------------------------------------
+
 typedef struct {
   mizu_arrow *a;
   int vector;

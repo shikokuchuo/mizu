@@ -285,9 +285,10 @@ typedef struct {
   mizu_view_shared_refs refs;
   size_t table_offset, table_size;
   /* mori-vendor: strip begin tensor-plan-fields */
-  int tensor_tree;   /* set by the embedder: the tree holds a tensor, so a lazy
-                        ALTREP leaf is serialized, not a veto */
+  int leaf_tree;     /* set by the embedder: the tree holds one of its leaves, so
+                        a lazy ALTREP leaf is serialized, not a veto */
   struct mizu_tensor_src_s *tensor_at, *tensor_last;
+  struct mizu_arrow_leaves_s *tables;   /* the embedder's, kept by a reset */
   /* mori-vendor: strip end tensor-plan-fields */
 } mizu_view_layout_plan;
 
@@ -296,7 +297,8 @@ static inline void mizu_view_layout_plan_reset(mizu_view_layout_plan *plan) {
   *plan = (mizu_view_layout_plan) {
     .root = root,
     /* mori-vendor: strip begin tensor-plan-reset */
-    .tensor_tree = plan->tensor_tree,
+    .leaf_tree = plan->leaf_tree,
+    .tables = plan->tables,
     /* mori-vendor: strip end tensor-plan-reset */
     .refs = { .root = root, .table = root != R_NilValue }
   };
@@ -503,25 +505,29 @@ void mizu_view_set_attrs_parse_hook(mizu_view_attrs_parse_fn parse);
 /* mori-vendor: strip end attrs-hooks-decls */
 
 /* mori-vendor: strip begin tensor-hooks-decl */
-/* Embedder tensor hooks (optional; set once at embedder load). `check` names
-   the external pointers that are tensors. `size` returns a tensor leaf's data
-   span (0 vetoes the tree) and sets *remote when the leaf is an identifier;
-   `write` emits exactly that span and reports the directory entry. `wrap`
-   builds the received object over validated geometry, holding keeper. Unset,
-   an external pointer is a serialized leaf and a tensor layout is an error. */
+/* Embedder leaf hooks (optional; set once at embedder load), for the tensors
+   and Arrow tables of a list tree. `check` names them. `value` returns the leaf
+   itself, or the ordinary value that takes its place, rooted by the plan.
+   `size` fills a leaf's data span and sets *remote when the leaf is an
+   identifier, or returns 0 to veto the tree; `write` emits exactly that span
+   and reports the directory entry. `wrap` builds a received tensor over
+   validated geometry, holding keeper. Unset, both are serialized leaves and a
+   tensor layout is an error. */
 typedef struct {
   int32_t sexptype;
   int64_t data_size;
   int64_t length;
-} mizu_view_tensor_leaf;
+} mizu_view_leaf_entry;
 typedef struct {
   int (*check)(SEXP x);
-  size_t (*size)(SEXP x, int foreign, mizu_view_layout_plan *plan, int *remote);
+  SEXP (*value)(SEXP x, const mizu_view_layout_plan *plan);
+  int (*size)(SEXP x, int foreign, mizu_view_layout_plan *plan, size_t *span,
+              int *remote);
   void (*write)(unsigned char *dst, size_t capacity, SEXP x,
-                mizu_view_layout_plan *plan, mizu_view_tensor_leaf *leaf);
+                mizu_view_layout_plan *plan, mizu_view_leaf_entry *leaf);
   SEXP (*wrap)(const mizu_mizt_geom *geom, int32_t index, SEXP keeper);
-} mizu_view_tensor_hooks;
-void mizu_view_set_tensor_hooks(const mizu_view_tensor_hooks *hooks);
+} mizu_view_leaf_hooks;
+void mizu_view_set_leaf_hooks(const mizu_view_leaf_hooks *hooks);
 /* mori-vendor: strip end tensor-hooks-decl */
 
 /* mori-vendor: strip begin persist-check-decl */

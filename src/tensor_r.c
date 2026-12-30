@@ -336,13 +336,14 @@ static SEXP tensor_remote_id(SEXP x) {
     LENGTH(STRING_ELT(id, 0)) <= MIZU_VIEW_REF_SPAN_MAX ? id : R_NilValue;
 }
 
-static size_t tensor_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
-                               int *remote) {
+int mizu_tensor_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
+                          size_t *size, int *remote) {
   SEXP id = PROTECT(tensor_remote_id(x));
   const size_t span = id != R_NilValue ? (size_t) LENGTH(STRING_ELT(id, 0)) : 0;
   UNPROTECT(1);
   *remote = span != 0;
-  if (span != 0) return span;
+  *size = span;
+  if (span != 0) return 1;
   mizu_tensor_src *src = (mizu_tensor_src *) R_alloc(1, sizeof *src);
   const char *remedy;
   const char *reason = tensor_describe(x, src, &remedy);
@@ -356,7 +357,8 @@ static size_t tensor_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
     else plan->tensor_at = src;
     plan->tensor_last = src;
   }
-  return src->total;
+  *size = src->total;
+  return 1;
 }
 
 size_t mizu_tensor_plan_size(const mizu_view_layout_plan *plan) {
@@ -366,9 +368,9 @@ size_t mizu_tensor_plan_size(const mizu_view_layout_plan *plan) {
   return total;
 }
 
-static void tensor_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
-                              mizu_view_layout_plan *plan,
-                              mizu_view_tensor_leaf *leaf) {
+void mizu_tensor_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
+                            mizu_view_layout_plan *plan,
+                            mizu_view_leaf_entry *leaf) {
   SEXP id = PROTECT(tensor_remote_id(x));
   if (id != R_NilValue) {
     SEXP cs = STRING_ELT(id, 0);
@@ -376,7 +378,7 @@ static void tensor_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
     if (span > capacity)
       Rf_error("mizu: layout write exceeds destination capacity");
     memcpy(dst, CHAR(cs), span);
-    *leaf = (mizu_view_tensor_leaf) {
+    *leaf = (mizu_view_leaf_entry) {
       MIZU_VIEW_TAG_REF, (int64_t) span, tensor_get(x)->geom.numel
     };
     UNPROTECT(1);
@@ -399,7 +401,7 @@ static void tensor_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
   if (src->total > capacity)
     Rf_error("mizu: layout write exceeds destination capacity");
   tensor_put(dst, src);
-  *leaf = (mizu_view_tensor_leaf) {
+  *leaf = (mizu_view_leaf_entry) {
     MIZU_TYPE_TENSOR, (int64_t) src->total, src->numel
   };
 }
@@ -482,11 +484,7 @@ SEXP mizu_tensor_keep_call(SEXP out, SEXP x) {
 // Init ----------------------------------------------------------------------------
 
 void mizu_tensor_init(void) {
-  static const mizu_view_tensor_hooks hooks = {
-    mizu_tensor_check, tensor_leaf_size, tensor_leaf_write, mizu_tensor_wrap
-  };
   tensor_tag = Rf_install("mizu_tensor");
   tensor_class = Rf_mkString("mizu_tensor");
   R_PreserveObject(tensor_class);
-  mizu_view_set_tensor_hooks(&hooks);
 }

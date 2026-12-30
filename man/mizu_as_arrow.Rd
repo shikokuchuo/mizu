@@ -33,11 +33,9 @@ them.
 Arrow data that R would have to serialize raises \code{mizu_error_not_portable}
 at send, because its pointers mean nothing in another process. This is a
 table, record batch, reader, or nanoarrow array or stream that an
-environment or a closure holds, or that sits in a list beside a tensor, a
-large vector, a compact sequence such as \code{1:10}, an environment, or a
-function defined inside another function. A function defined where a table is
-also a local variable holds that table even if it never uses it. Send the
-table on its own, or convert it with \code{as.data.frame()}.
+environment, a closure or an attribute holds. A function defined where a
+table is also a local variable holds that table even if it never uses it.
+Send the table as a list element, or convert it with \code{as.data.frame()}.
 
 Columns still backed by their received shared-memory pages export zero-copy:
 the stream's buffers point directly into the shared region for attribute-free

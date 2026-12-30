@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <R_ext/Utils.h>
 #include "mizu.h"
+#include "arrow.h"
 
 static SEXP mizu_rel_tag;      /* the release-record extptr */
 static SEXP mizu_shm_tag_sym;  /* installed MIZU_VIEW_TAG_SHM: the chain terminus */
@@ -101,7 +102,34 @@ typedef struct mizu_zc_rel_s mizu_zc_rel;
 static void mizu_zc_mizl_loans(unsigned char *base, int64_t region_size,
                                mizu_zc_rel *rel);
 
+// List leaves: tensors and Arrow data -----------------------------------------------
+
+static int zc_leaf_check(SEXP x) {
+  return mizu_tensor_check(x) || mizu_arrow_check(x);
+}
+
+static SEXP zc_leaf_value(SEXP x, const mizu_view_layout_plan *plan) {
+  return mizu_tensor_check(x) ? x : mizu_arrow_leaf_value(x, plan);
+}
+
+static int zc_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
+                        size_t *size, int *remote) {
+  return mizu_tensor_check(x) ?
+    mizu_tensor_leaf_size(x, foreign, plan, size, remote) :
+    mizu_arrow_leaf_size(x, foreign, plan, size, remote);
+}
+
+static void zc_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
+                          mizu_view_layout_plan *plan,
+                          mizu_view_leaf_entry *leaf) {
+  if (mizu_tensor_check(x)) mizu_tensor_leaf_write(dst, capacity, x, plan, leaf);
+  else mizu_arrow_leaf_write(dst, capacity, x, plan, leaf);
+}
+
 void mizu_zc_init(void) {
+  static const mizu_view_leaf_hooks hooks = {
+    zc_leaf_check, zc_leaf_value, zc_leaf_size, zc_leaf_write, mizu_tensor_wrap
+  };
   mizu_rel_tag = Rf_install("mizu_view_release");
   mizu_shm_tag_sym = Rf_install(MIZU_VIEW_TAG_SHM);
   SEXP marks = PROTECT(Rf_allocVector(VECSXP, 0));
@@ -118,6 +146,7 @@ void mizu_zc_init(void) {
   /* the view layer's resolve cache opens through mizu's split open, so
      every consumer mapping — cached or prep-path — has a writable page 0 */
   mizu_view_set_open_hook(mizu_zc_open);
+  mizu_view_set_leaf_hooks(&hooks);
 }
 
 // View release ------------------------------------------------------------------
@@ -291,6 +320,7 @@ static void mizu_zc_sums_record(mizu_zc_sums *sums, size_t body) {
 typedef struct {
   int reject;
   int tensor;   /* the tree holds a tensor as a list element */
+  int table;    /* the tree holds Arrow data as a list element */
   int region;   /* one of those is region-backed: it can cross by reference */
 } mizu_zc_probe;
 
@@ -365,6 +395,7 @@ static size_t mizu_zc_tree_probe(SEXP x, size_t budget, mizu_zc_probe *p) {
     return total;
   }
   if (type == EXTPTRSXP && mizu_tensor_check(x)) p->tensor = 1;
+  else if (mizu_arrow_check(x)) p->table = 1;
   return 0;
 }
 
@@ -392,11 +423,13 @@ static size_t mizu_zc_layout_size(SEXP x, int foreign, const size_t *sums,
 }
 
 /* The admission half, which needs no plan: *exact is the layout size when
-   the probe already knows it, else 0; *tensor flags a tree holding one. */
+   the probe already knows it, else 0; *tensor and *table flag a tree that
+   holds one. */
 static int mizu_zc_admit(SEXP x, uint32_t inline_max, size_t *exact,
-                         int *tensor) {
+                         int *tensor, int *table) {
   *exact = 0;
   *tensor = 0;
+  *table = 0;
   const int type = TYPEOF(x);
   const size_t elt = mizu_view_sizeof_elt(type);
   if (elt != 0) {
@@ -425,6 +458,7 @@ static int mizu_zc_admit(SEXP x, uint32_t inline_max, size_t *exact,
   mizu_zc_probe p = { 0 };
   const size_t probe = mizu_zc_tree_probe(x, gate, &p);
   *tensor = p.tensor;
+  *table = p.table;
   return p.tensor || (probe > gate && !p.reject);
 }
 
@@ -565,7 +599,7 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, mizu_zc_probe *p,
 int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
                              uint32_t caps, mizu_view_layout_plan *plan) {
   if (plan != NULL) {
-    plan->tensor_tree = 0;
+    plan->leaf_tree = 0;
     mizu_view_layout_plan_reset(plan);
   }
   const int type = TYPEOF(x);
@@ -711,7 +745,7 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
   if (p.reject || (probe <= gate && !p.tensor)) return 0;
   mizu_view_layout_plan local = { 0 };
   if (plan == NULL) plan = &local;
-  plan->tensor_tree = p.tensor;
+  plan->leaf_tree = p.tensor;
   size_t total = 0;
   if (sums.exact)
     total = mizu_zc_layout_size(x, 1, sums.v, sums.n, plan);
@@ -813,28 +847,66 @@ void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
   mizu_stage_retain_zc_raise(h, shm);
 }
 
+/* Size x and stage it. The size pass vetoes ahead of the pull, which consumes a
+   reader; past the pull only an overflow is left, and that raises. */
+static int zc_stage_planned(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
+                            size_t total, mizu_handle *h, mizu_r_handle *ctx,
+                            uint32_t caps, int reap,
+                            mizu_view_layout_plan *plan) {
+  if (total == 0) total = mizu_zc_layout_size(x, 0, NULL, 0, plan);
+  if (total == 0) return 0;
+  if (plan->tables != NULL) {
+    size_t added = 0;
+    if (mizu_arrow_leaves_pull(plan->tables, caps, &added)) {
+      total = mizu_zc_layout_size(x, 0, NULL, 0, plan);
+    } else {
+      total = added > (size_t) INT64_MAX - total ? 0 : total + added;
+      if (plan->table_size != 0) plan->table_offset += added;
+    }
+    if (total == 0) Rf_error("mizu: a list of Arrow data is too large to send");
+  }
+  if (reap) mizu_stage_reap(h);
+  mizu_zc_stage(hdr, payload, x, total, h, ctx, 0, plan);
+  if (plan->tables != NULL) mizu_arrow_leaves_finish(plan->tables);
+  return 1;
+}
+
 int mizu_zc_stage_same(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                        uint32_t inline_max, mizu_handle *h, mizu_r_handle *ctx,
-                       uint32_t caps, int reap) {
+                       uint32_t caps, int reap, int *tables) {
   size_t total;
   int tensor;
   /* ahead of the plan's allocation: most payloads stop here */
-  if (!mizu_zc_admit(x, inline_max, &total, &tensor)) return 0;
+  if (!mizu_zc_admit(x, inline_max, &total, &tensor, tables)) return 0;
   if (tensor && !(caps & MIZU_CAP_MIZT))
     mizu_stop_not_portable("a list element", MIZU_TENSOR_NO_CAP, NULL);
   if (!tensor && mizu_handle_churn(h)) return 0;
+  if (*tables)
+    return mizu_zc_stage_tables(hdr, payload, x, h, ctx, caps, NULL);
   SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
-  mizu_view_layout_plan plan = { .root = holder, .tensor_tree = tensor };
+  mizu_view_layout_plan plan = { .root = holder, .leaf_tree = tensor };
   mizu_view_layout_plan_reset(&plan);
-  if (total == 0) total = mizu_zc_layout_size(x, 0, NULL, 0, &plan);
-  if (total == 0) {
-    UNPROTECT(1);
-    return 0;
-  }
-  if (reap) mizu_stage_reap(h);
-  mizu_zc_stage(hdr, payload, x, total, h, ctx, 0, &plan);
+  const int staged = zc_stage_planned(hdr, payload, x, total, h, ctx, caps,
+                                      reap, &plan);
   UNPROTECT(1);
-  return 1;
+  return staged;
+}
+
+int mizu_zc_stage_tables(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
+                         mizu_handle *h, mizu_r_handle *ctx, uint32_t caps,
+                         mizu_arrow_leaves *pulled) {
+  SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
+  SEXP roots = PROTECT(Rf_allocVector(VECSXP, 1));
+  mizu_arrow_leaves local = { 0 };
+  mizu_arrow_leaves *tables = pulled != NULL ? pulled : &local;
+  tables->root = roots;
+  mizu_view_layout_plan plan = {
+    .root = holder, .leaf_tree = 1, .tables = tables
+  };
+  const int staged = zc_stage_planned(hdr, payload, x, 0, h, ctx, caps, 1,
+                                      &plan);
+  UNPROTECT(2);
+  return staged;
 }
 
 // Receive ---------------------------------------------------------------------------

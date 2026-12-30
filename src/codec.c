@@ -574,8 +574,27 @@ static size_t frame_write_bytes(void *ctx, unsigned char *dst, size_t limit) {
   return frame_walk(dst, limit, w->x, w->plan, 0);
 }
 
+/* The layout for a tree the codec declines after the pull: it takes over what
+   the plan holds, so no stream is read twice. */
+static int frame_stage_layout(mizu_slot_hdr *hdr, unsigned char *payload,
+                              SEXP x, mizu_handle *h, mizu_r_handle *rh,
+                              uint32_t caps, mizu_frameplan *plan) {
+  mizu_arrow_leaves leaves = { .warn = plan->warn };
+  for (int i = 0; i < plan->ncand; i++) {
+    if (plan->ix_size[i] != 0)
+      SET_VECTOR_ELT(plan->anchor, i,
+                     mizu_interop_read(RAW(VECTOR_ELT(plan->anchor, i)),
+                                       plan->ix_size[i]));
+    mizu_arrow_leaves_adopt(
+      &leaves, plan->cand[i],
+      VECTOR_ELT(plan->anchor, i == plan->frame ? plan->ncand : i));
+  }
+  return mizu_zc_stage_tables(hdr, payload, x, h, rh, caps, &leaves);
+}
+
 int mizu_frame_tier(mizu_slot_hdr *hdr, unsigned char *payload,
-                    uint32_t inline_max, SEXP x, mizu_handle *h) {
+                    uint32_t inline_max, SEXP x, mizu_handle *h,
+                    mizu_r_handle *rh, uint32_t caps, int tables) {
   mizu_frameplan plan;
   plan.mode = FP_RECORD;
   plan.anchor = R_NilValue;
@@ -585,9 +604,11 @@ int mizu_frame_tier(mizu_slot_hdr *hdr, unsigned char *payload,
   plan.warn = (mizu_arrow_warn) { 0, 0, 0 };
   /* 1. the record walk: count-only, every table counted as the reserve.
      A decline is the plain pass's non-table node (or past the candidate
-     cap): the serialize fallback runs with nothing consumed. */
+     cap): the layout or the serialize fallback runs with nothing consumed. */
   size_t total = frame_walk(NULL, 0, x, &plan, 0);
-  if (total == 0 || plan.ncand == 0) return 0;
+  if (total == 0 || plan.ncand == 0)
+    return tables &&
+      mizu_zc_stage_tables(hdr, payload, x, h, rh, caps, NULL);
 
   /* 2. pull / open / pre-encode in pre-order. Every representation anchors
      in one PROTECTed vector; a selected frame's pulled-state extptr rides
@@ -639,8 +660,10 @@ int mizu_frame_tier(mizu_slot_hdr *hdr, unsigned char *payload,
     size_t vn = frame_walk(NULL, 0, VECTOR_ELT(plan.anchor, i), &plan,
                            plan.depth[i]);
     if (vn == 0) {
+      const int staged = tables &&
+        frame_stage_layout(hdr, payload, x, h, rh, caps, &plan);
       UNPROTECT(1);
-      return 0;
+      return staged;
     }
     total += (size_t) plan.occ[i] * (vn - 1);
   }

@@ -51,7 +51,7 @@ first-past-the-gate selection stages the `SC_FRAME` region ahead of any stream b
 while a table the core cannot open converts to its value (the conversion bail materializes nanoarrow's lazy top-level columns — the plain codec's framing beats R_Serialize below the gate —
 while a list column's lazy elements still emit through `*_GET_REGION` in the write walk, never expanded on the sender; no path emits a partial stream);
 the resolve is `mizu_view_resolve_id` off `scr_body`, no new view export.
-A nested table in a zc-eligible tree (a sibling leaf past the zc floor) is claimed by `mizu_zc_stage_same` ahead of the codec, and one beside a value the codec declines reaches `R_Serialize`: both raise `mizu_error_not_portable` (`arrow.md`).
+A nested table in a zc-eligible tree (a sibling leaf past the zc floor) is claimed by `mizu_zc_stage_same` ahead of the codec, and one in a tree the codec declines takes the layout at any size (`mizu_zc_stage_tables`, from inside `mizu_frame_tier`): both write it as a nested node of one region (`arrow.md`).
 
 ### Closures and fallbacks
 

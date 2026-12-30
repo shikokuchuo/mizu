@@ -336,12 +336,13 @@ SEXP mizu_empty_args(void);
    codec sites after the plain pass declined: one past-gate ArrowTabular can
    cross as a frame leaf (the tag, a u8 length, the region name) — at most one
    per payload, its stream always INLINE (the core's single-checkout rule).
-   Every other frameable table crosses as a pre-encoded 'I' value leaf.
-   1 = hdr filled (INLINE, ARENA or SHM_RAW, aux stamped); 0 = no ArrowTabular
-   found, past the candidate cap, or the rest of the tree outside the codec
-   subset — the caller's serialize fallback runs with no Arrow stream consumed. */
+   Every other frameable table crosses as a pre-encoded 'I' value leaf. A tree
+   it cannot carry takes the layout (mizu_zc_stage_tables) when tables says that
+   one is a list element. 1 = staged; 0 = the caller's serialize fallback runs,
+   which raises for any Arrow data left. */
 int mizu_frame_tier(mizu_slot_hdr *hdr, unsigned char *payload,
-                    uint32_t inline_max, SEXP x, mizu_handle *h);
+                    uint32_t inline_max, SEXP x, mizu_handle *h,
+                    mizu_r_handle *rh, uint32_t caps, int tables);
 
 // Interchange codec (interop.c) ----------------------------------------------------
 
@@ -719,7 +720,15 @@ void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                    int foreign, mizu_view_layout_plan *plan);
 int mizu_zc_stage_same(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                        uint32_t inline_max, mizu_handle *h, mizu_r_handle *ctx,
-                       uint32_t caps, int reap);
+                       uint32_t caps, int reap, int *tables);
+/* The layout for a tree that holds Arrow data and that no copy tier takes: at
+   any size, whatever its views and the churn verdict. pulled carries what an
+   earlier tier has read off the Arrow streams, or is NULL. 0 = a node vetoes
+   the layout, with nothing pulled here. */
+struct mizu_arrow_leaves_s;
+int mizu_zc_stage_tables(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
+                         mizu_handle *h, mizu_r_handle *ctx, uint32_t caps,
+                         struct mizu_arrow_leaves_s *pulled);
 SEXP mizu_zc_ref_id(SEXP x, uint32_t max_len, int foreign, uint32_t caps);
 int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
                       uint32_t inline_max, SEXP x, int foreign, uint32_t caps);
@@ -784,6 +793,12 @@ size_t mizu_tensor_ix_size(SEXP x, mizu_tensor_src **out, const char **reason,
 void mizu_tensor_ix_put(unsigned char *dst, const mizu_tensor_src *src);
 /* The bytes of the by-value tensors a size pass recorded on the plan. */
 size_t mizu_tensor_plan_size(const mizu_view_layout_plan *plan);
+/* The view layer's leaf hooks for a tensor. */
+int mizu_tensor_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
+                          size_t *size, int *remote);
+void mizu_tensor_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
+                            mizu_view_layout_plan *plan,
+                            mizu_view_leaf_entry *leaf);
 SEXP mizu_tensor_info_call(SEXP x);
 SEXP mizu_tensor_bytes_call(SEXP x);
 SEXP mizu_tensor_export_call(SEXP x);

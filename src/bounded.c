@@ -17,9 +17,9 @@ void mizu_persist_check(SEXP x) {
                            "pairlist or attribute",
                            "send it as a list element");
   if (mizu_arrow_check(x))
-    mizu_stop_not_portable("x", "an Arrow table, stream or array that R "
-                           "would have to serialize",
-                           "send it on its own, or convert it with "
+    mizu_stop_not_portable("x", "an Arrow table, stream or array in an "
+                           "environment, closure, call, pairlist or attribute",
+                           "send it as a list element, or convert it with "
                            "as.data.frame()");
 }
 

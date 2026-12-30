@@ -105,6 +105,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
      reservation below (0 on the NIL / REF / STR1 / codec paths) */
   size_t rawlen;
   int rawtype = mizu_raw_type(x, &rawlen);
+  int tables = 0;
 
   /* NULL is the immediate kind — no serialize pass, no receive alloc */
   if (x == R_NilValue) {
@@ -186,7 +187,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
     return 0;
   } else if (!foreign &&
              mizu_zc_stage_same(hdr, payload, x, inline_max, h, rh,
-                                rh->peer_caps, 1)) {
+                                rh->peer_caps, 1, &tables)) {
     /* eligible objects past the budget go straight to SHM_VEC, skipping
        the arena: arena receive pays a full unserialize and a chunk can
        never hold a view (chunk lifetime tracks ring advance). The churn
@@ -200,7 +201,7 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
     size_t total;
     mizu_view_layout_plan plan = { 0 };
     if (mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps, &plan) &&
-        (plan.tensor_tree || !mizu_handle_churn(h))) {
+        (plan.leaf_tree || !mizu_handle_churn(h))) {
       /* the foreign zero-copy gate: the baseline layouts plus whatever the
          peer's capability mask advertises; the layout write builds the
          validity-bitmap section for the foreign reader's Arrow exports */
@@ -231,7 +232,9 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
   if (!self_contained) {
     /* a nested ArrowTabular crosses as the codec's frame leaf (same
        language only — the foreign branch returned above) */
-    if (mizu_frame_tier(hdr, payload, inline_max, x, h)) return 0;
+    if (mizu_frame_tier(hdr, payload, inline_max, x, h, rh, rh->peer_caps,
+                        tables))
+      return 0;
     mizu_zc_ref_reset();
     n = mizu_serialize_bounded(payload, inline_max, x);
   }
