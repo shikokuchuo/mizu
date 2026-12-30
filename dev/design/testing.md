@@ -29,6 +29,8 @@ silently skipping all cross-language tests.
 
 `helper-tensor.R` writes MIZT layouts by hand (`tensor_layout()`, `tensor_make()`), so everything but the adapter is tested without torch.
 The torch cases sit behind `skip_if_no_torch()`, which also needs libtorch: CRAN machines can have the package alone. The `torch` CI job runs them.
+The cross-language tensor tests sit behind `skip_if_no_pytorch()` (`helper-crosslang.R`), and only that job has PyTorch beside pymizu. The by-reference relay test needs neither torch package.
+A descriptor made with `home = 1` reaches Python as a `torch.Tensor`; the default, 2, reaches it as a numpy array, which returns to R as a tensor only when re-sent whole from its region.
 
 ## Promise helpers
 

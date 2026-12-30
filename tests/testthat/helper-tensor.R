@@ -39,9 +39,10 @@ tensor_make <- function(...) {
   )
 }
 
-tensor_f32 <- function(n) {
-  writeBin(as.double(seq_len(n)), raw(), size = 4L, endian = "little")
+tensor_floats <- function(x) {
+  writeBin(as.double(x), raw(), size = 4L, endian = "little")
 }
+tensor_f32 <- function(n) tensor_floats(seq_len(n))
 
 expect_tensor <- function(x, bytes, shape, dtype = "float32") {
   expect_s3_class(x, "mizu_tensor")

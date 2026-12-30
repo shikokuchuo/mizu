@@ -211,6 +211,33 @@ test_that("a list-tree view arg resolves to the element view on Python workers",
   channel_end(ch)
 })
 
+test_that("Python workers take and return tensors, nested or alone", {
+  py <- skip_if_no_pymizu()
+  skip_if_no_pytorch(py)
+  launcher <- mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  p <- mizu_pool(1L, launcher = launcher)
+  on.exit(mizu_pool_stop(p))
+  run <- function(...) mizu_collect(mizu_submit_call(p, mizu_call(...)), 60)
+
+  x <- tensor_make(tensor_f32(20000), shape = c(100, 200), home = 1)
+  doubled <- run(.source = "x * 2", x = x)
+  expect_length(rc_of(doubled), 2L)
+  expect_tensor(doubled, tensor_floats(2 * 1:20000), c(100, 200))
+
+  same <- run(.source = "x", x = doubled)
+  expect_identical(tensor_id(same), tensor_id(doubled))
+
+  small <- tensor_make(tensor_f32(3), home = 1)
+  y <- run(
+    .source = "{'res': [a['t'] + 1, b.max()], 'n': len(a['v'])}",
+    a = list(t = small, v = as.double(1:20000)),
+    b = x
+  )
+  expect_tensor(y$res[[1L]], tensor_floats(2:4), 3)
+  expect_tensor(y$res[[2L]], tensor_floats(20000), numeric())
+  expect_identical(y$n, 20000L)
+})
+
 test_that("a worker killed mid-task leaks one bounded count, REFHELD set", {
   py <- skip_if_no_pymizu()
   launcher <- mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)

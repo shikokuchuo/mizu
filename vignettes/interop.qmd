@@ -179,6 +179,64 @@ The values survive exactly, but the Arrow schema does not.
 A dictionary returns as a factor, and unsigned integers widen.
 The [dtype matrix](https://shikokuchuo.net/pymizu/user-guide/interop.html#the-dtype-matrix) on the pymizu site has the exact per-dtype correspondence.
 
+## Tensors
+
+A torch tensor crosses in both directions with its data type and shape intact.
+Send a CPU `torch_tensor` from R and Python receives a `torch.Tensor`.
+A tensor from Python arrives as a `mizu_tensor`, and `mizu_as_torch()` converts it without copying:
+
+``` r
+ch <- mizu_channel(
+  r"(
+import torch
+x = ch.recv(30)
+ch.send(torch.softmax(x, dim=1))
+ch.recv(30)
+)",
+  launcher = mizu_py_launcher()
+)
+
+mizu_send(ch, torch::torch_randn(500, 200))
+y <- mizu_recv(ch, timeout = 60)
+y
+#> <mizu_tensor: float32 [500, 200]>
+mizu_as_torch(y)$sum()
+#> torch_tensor
+#> 500
+#> [ CPUFloatType{} ]
+mizu_send(ch, NULL)
+mizu_close(ch)
+```
+
+Tensors also cross as elements of a list, and as the arguments and results of `mizu_submit_call()` tasks.
+R needs the torch package only to create or convert a tensor.
+Without it, a process can still receive a `mizu_tensor` and send it on.
+
+Sent on its own, a tensor of 32 KB or more is written to shared memory once and read in place.
+Sending a received `mizu_tensor` on moves no data, while sending a `torch_tensor` always copies.
+
+Python imports torch when the first tensor from an R torch session arrives, which can take a few seconds.
+Each worker of a pool pays this once, inside the first task that brings it a tensor.
+To keep it out of the real work, first submit one task per worker that only imports torch:
+
+``` r
+warm <- lapply(1:2, function(i) {
+  mizu_submit_call(p, mizu_call(.source = "import torch"))
+})
+mizu_collect_all(warm)
+```
+
+A tensor in shared memory is writable in both languages, and it is one tensor, not a copy for each process.
+An in-place operation in Python, such as `x.mul_(2)`, changes what R sees, and the reverse.
+mizu does not order those writes.
+Let one process write at a time, and send a message to hand the tensor over; use `$clone()` in R or `.clone()` in Python for a private copy.
+
+Some tensors do not cross unchanged:
+
+- a tensor on a GPU, or in Python one that requires grad, is an error at send: move it to the CPU, or detach it, first
+- `uint16`, `uint32` and `uint64` tensors reach R and can be sent on, but R torch has no such types, so `mizu_as_torch()` declines them
+- a NumPy array is not a tensor here: it arrives as an R vector or array
+
 ## Mixed-language pools
 
 Channels move values.

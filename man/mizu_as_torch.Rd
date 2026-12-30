@@ -20,6 +20,10 @@ alone or as an element of a list. It arrives as a \code{mizu_tensor}, which need
 no tensor package to receive, hold or send on. \code{mizu_as_torch()} makes a
 \code{torch_tensor} over the same memory, without a copy.
 }
+\details{
+A Python peer receives a \code{torch_tensor} as a \code{torch.Tensor}, and imports
+torch when the first one arrives, which can take a few seconds.
+}
 \section{Shared memory}{
 
 A large tensor stays in the shared memory region it arrived in. The result

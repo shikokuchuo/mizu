@@ -23,6 +23,9 @@ tensor_fill <- function(x, buffer, shape, dtype) {
 #' no tensor package to receive, hold or send on. `mizu_as_torch()` makes a
 #' `torch_tensor` over the same memory, without a copy.
 #'
+#' A Python peer receives a `torch_tensor` as a `torch.Tensor`, and imports
+#' torch when the first one arrives, which can take a few seconds.
+#'
 #' @section Shared memory:
 #' A large tensor stays in the shared memory region it arrived in. The result
 #' of `mizu_as_torch()` reads and writes that region directly, so an in-place
