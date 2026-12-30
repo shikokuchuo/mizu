@@ -46,6 +46,13 @@ static const tensor_dtype tensor_dtypes[] = {
 };
 #define TENSOR_NDTYPE (sizeof tensor_dtypes / sizeof tensor_dtypes[0])
 
+/* Up to here a torch tensor is cheaper cloned and exported whole than copied
+   in place: `$copy_()` costs more in dispatch than the two extra copies. */
+#define TENSOR_RAW_MAX ((int64_t) 128 << 10)
+
+_Static_assert(TENSOR_RAW_MAX <= INT_MAX,
+               "torch's buffer export counts its bytes in an int");
+
 static const tensor_dtype *tensor_dtype_of(uint8_t code, uint8_t bits) {
   for (size_t i = 0; i < TENSOR_NDTYPE; i++)
     if (tensor_dtypes[i].code == code && tensor_dtypes[i].bits == bits)
@@ -164,11 +171,13 @@ static void tensor_ns(void) {
   SEXP ns = PROTECT(mizu_r_ns());
   SEXP meta = PROTECT(Rf_findFun(Rf_install("tensor_meta"), ns));
   SEXP fill = PROTECT(Rf_findFun(Rf_install("tensor_fill"), ns));
+  SEXP raw = PROTECT(Rf_findFun(Rf_install("tensor_raw"), ns));
   SEXP same = PROTECT(Rf_findFun(Rf_install("tensor_same"), ns));
   mizu_priv_set(MIZU_PRIV_FN_TENSOR_META, meta);
   mizu_priv_set(MIZU_PRIV_FN_TENSOR_FILL, fill);
+  mizu_priv_set(MIZU_PRIV_FN_TENSOR_RAW, raw);
   mizu_priv_set(MIZU_PRIV_FN_TENSOR_SAME, same);
-  UNPROTECT(4);
+  UNPROTECT(5);
 }
 
 /* The region descriptor a mizu_as_torch() result still names exactly, or x.
@@ -264,7 +273,12 @@ static const char *tensor_describe(SEXP x, mizu_tensor_src *src,
   return NULL;
 }
 
-/* Copy the elements to data, aligned for the dtype when x is a torch tensor. */
+static int tensor_by_raw(const mizu_tensor_src *src) {
+  return src->data == NULL && src->data_bytes <= TENSOR_RAW_MAX;
+}
+
+/* Copy the elements to data. torch writes there itself past TENSOR_RAW_MAX,
+   and then needs data aligned for the dtype. */
 static void tensor_fill(const mizu_tensor_src *src, void *data) {
   if (src->data_bytes == 0) return;
   if (src->data != NULL) {
@@ -272,6 +286,15 @@ static void tensor_fill(const mizu_tensor_src *src, void *data) {
     return;
   }
   tensor_ns();
+  if (tensor_by_raw(src)) {
+    SEXP call = PROTECT(Rf_lang2(mizu_priv(MIZU_PRIV_FN_TENSOR_RAW), src->x));
+    SEXP bytes = PROTECT(Rf_eval(call, mizu_priv(MIZU_PRIV_MIZU_NS)));
+    if (TYPEOF(bytes) != RAWSXP || XLENGTH(bytes) != (R_xlen_t) src->data_bytes)
+      Rf_error("mizu: torch exported a tensor of another size");
+    memcpy(data, RAW(bytes), (size_t) src->data_bytes);
+    UNPROTECT(2);
+    return;
+  }
   SEXP loan = PROTECT(R_MakeExternalPtr(data, R_NilValue, R_NilValue));
   SEXP shape = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t) src->desc.ndim));
   for (uint32_t i = 0; i < src->desc.ndim; i++)
@@ -286,7 +309,8 @@ static void tensor_fill(const mizu_tensor_src *src, void *data) {
 static void tensor_put(unsigned char *dst, const mizu_tensor_src *src) {
   void *data = mizu_mizt_write(dst, &src->desc);
   if (data == NULL) Rf_error("mizu: invalid tensor geometry");
-  if (src->data != NULL || ((uintptr_t) data & 63) == 0) {
+  if (src->data != NULL || tensor_by_raw(src) ||
+      ((uintptr_t) data & 63) == 0) {
     tensor_fill(src, data);
     return;
   }
@@ -482,7 +506,21 @@ static SEXP tensor_i32s(const int64_t *v, uint32_t n) {
   return out;
 }
 
-/* list(buffer, dtype, shape, strides or NULL, elements spanned, region-backed) */
+/* torch gives a dimension of 0 a stride as if it were 1, where the layout's
+   contiguous strides multiply the 0 through. */
+static SEXP tensor_torch_strides(const mizu_mizt_geom *g) {
+  SEXP out = tensor_i64s(g->strides, g->ndim);
+  if (!g->contig) return out;
+  double run = 1;
+  for (uint32_t i = g->ndim; i-- > 0;) {
+    REAL(out)[i] = run;
+    run *= g->shape[i] > 1 ? (double) g->shape[i] : 1;
+  }
+  return out;
+}
+
+/* list(buffer, dtype, shape, strides, elements spanned or NULL when contiguous,
+   region-backed) */
 SEXP mizu_tensor_export_call(SEXP x) {
   const mizu_tensor *t = tensor_arg(x);
   const mizu_mizt_geom *g = &t->geom;
@@ -501,10 +539,8 @@ SEXP mizu_tensor_export_call(SEXP x) {
   SET_VECTOR_ELT(out, 0, R_MakeExternalPtr((void *) g->data, R_NilValue, x));
   SET_VECTOR_ELT(out, 1, Rf_mkString(d->torch));
   SET_VECTOR_ELT(out, 2, tensor_i32s(g->shape, g->ndim));
-  if (!g->contig) {
-    SET_VECTOR_ELT(out, 3, tensor_i32s(g->strides, g->ndim));
-    SET_VECTOR_ELT(out, 4, Rf_ScalarInteger((int) span));
-  }
+  SET_VECTOR_ELT(out, 3, tensor_torch_strides(g));
+  if (!g->contig) SET_VECTOR_ELT(out, 4, Rf_ScalarInteger((int) span));
   SET_VECTOR_ELT(out, 5, Rf_ScalarLogical(t->region));
   UNPROTECT(1);
   return out;

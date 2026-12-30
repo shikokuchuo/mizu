@@ -466,7 +466,7 @@ test_that("torch tensors of every data type cross by value", {
     torch::torch_cdouble()
   )
   for (dtype in dtypes) {
-    for (n in c(3L, 5000L)) {
+    for (n in c(3L, 5000L, 70000L)) {
       x <- torch::torch_ones(n, 2L, dtype = dtype)
       for (y in list(tensor_relay(p, x), tensor_relay(p, list(x))[[1L]])) {
         z <- mizu_as_torch(y)
@@ -483,19 +483,28 @@ test_that("transposed, sliced, scalar, empty and grad tensors cross", {
   skip_if_no_torch()
   p <- channel_pair(arena_size = 0)
   on.exit(channel_end(p))
-  x <- torch::torch_randn(60, 50)
-  cases <- list(
-    x$t(),
-    x[2:40, 3:9],
-    x$sum(),
-    torch::torch_empty(0, 3),
-    torch::torch_randn(60, 50, requires_grad = TRUE)
-  )
+  cases <- list(torch::torch_randn(60, 50)$sum(), torch::torch_empty(0, 3))
+  for (rows in c(60L, 600L)) {
+    x <- torch::torch_randn(rows, 100)
+    z <- torch::torch_complex(x, x + 1)
+    cases <- c(
+      cases,
+      x$t(),
+      x[2:(rows - 20L), 3:98],
+      x[, c(1L, 50L, 99L)],
+      x[1L, ]$expand(c(rows, 100L)),
+      torch::torch_conj(z),
+      torch::torch_imag(torch::torch_conj(z)),
+      torch::torch_randn(rows, 100, requires_grad = TRUE)
+    )
+  }
   for (case in cases) {
-    y <- mizu_as_torch(tensor_relay(p, case))
-    expect_identical(dim(y), dim(case))
-    expect_true(torch::torch_equal(y, case$detach()))
-    expect_false(y$requires_grad)
+    for (y in list(tensor_relay(p, case), tensor_relay(p, list(case))[[1L]])) {
+      y <- mizu_as_torch(y)
+      expect_identical(dim(y), dim(case))
+      expect_true(torch::torch_equal(y, case$detach()))
+      expect_false(y$requires_grad)
+    }
   }
 })
 
@@ -578,7 +587,8 @@ test_that("a converted tensor is sent on by reference", {
       home = 1L
     )
   )
-  for (y in list(root, leaf, strided)) {
+  empty <- tensor_relay(p, list(x, torch::torch_empty(3, 0)))[[2L]]
+  for (y in list(root, leaf, strided, empty)) {
     z <- mizu_as_torch(y)
     z$add_(1)$requires_grad_(TRUE)
     for (s in list(tensor_relay(p, z), tensor_relay(p, list(1, z))[[2L]])) {
@@ -650,17 +660,19 @@ test_that("a failed copy publishes nothing and the next send succeeds", {
   skip_if_no_torch()
   p <- channel_pair(arena_size = 0)
   on.exit(channel_end(p))
-  x <- torch::torch_ones(5000)
-  sparse <- torch::torch_sparse_coo_tensor(
-    matrix(1:2, 1L),
-    c(1, 2),
-    size = 5000
-  )
-  expect_error(mizu_send(p$host, sparse))
-  expect_error(mizu_send(p$host, list(x, sparse)))
-  expect_s3_class(mizu_recv(p$peer, 0), "mizu_timeout")
-  y <- tensor_relay(p, list(x, x))
-  expect_true(torch::torch_equal(mizu_as_torch(y[[2L]]), x))
+  for (n in c(5000L, 50000L)) {
+    x <- torch::torch_ones(n)
+    sparse <- torch::torch_sparse_coo_tensor(
+      matrix(1:2, 1L),
+      c(1, 2),
+      size = n
+    )
+    expect_error(mizu_send(p$host, sparse))
+    expect_error(mizu_send(p$host, list(x, sparse)))
+    expect_s3_class(mizu_recv(p$peer, 0), "mizu_timeout")
+    y <- tensor_relay(p, list(x, x))
+    expect_true(torch::torch_equal(mizu_as_torch(y[[2L]]), x))
+  }
 })
 
 test_that("pool tasks take and return torch tensors", {

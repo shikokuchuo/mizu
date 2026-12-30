@@ -1,5 +1,6 @@
 # The torch half of the tensor send path, called from src/tensor_r.c. Every `$`
-# on a torch tensor is an R7 dispatch, so each asks for as little as possible.
+# on a torch tensor is an R7 dispatch, so each asks for as little as possible,
+# and a `torch_*()` function is used wherever one does the same work.
 
 tensor_meta <- function(x) {
   list(as.character(x$dtype), dim(x), x$device$type)
@@ -13,6 +14,14 @@ tensor_fill <- function(x, buffer, shape, dtype) {
   }
   dst$copy_(x)
   NULL
+}
+
+# The clone has storage of its own that holds exactly the elements in order,
+# which is all the buffer export of released torch reads correctly.
+tensor_raw <- function(x) {
+  torch::buffer_from_torch_tensor(
+    torch::torch_clone(x, torch::torch_contiguous_format())
+  )
 }
 
 tensor_same <- function(x, alias) x$is_set_to(alias)
@@ -81,16 +90,19 @@ mizu_as_torch <- function(x) {
       call. = FALSE
     )
   }
+  shape <- parts[[3L]]
   strides <- parts[[4L]]
-  out <- if (is.null(strides)) {
-    torch::torch_tensor_from_buffer(parts[[1L]], parts[[3L]], parts[[2L]])
+  span <- parts[[5L]]
+  out <- if (is.null(span)) {
+    torch::torch_tensor_from_buffer(parts[[1L]], shape, parts[[2L]])
   } else {
-    torch::torch_tensor_from_buffer(
-      parts[[1L]],
-      parts[[5L]],
-      parts[[2L]]
-    )$as_strided(parts[[3L]], strides)
+    torch::torch_as_strided(
+      torch::torch_tensor_from_buffer(parts[[1L]], span, parts[[2L]]),
+      shape,
+      strides
+    )
   }
+  alias <- if (parts[[6L]]) torch::torch_as_strided(out, shape, strides)
   # not an attribute: torch's `$clone()` copies those, and would keep `x` too
-  .Call(mizu_tensor_keep, out, x, if (parts[[6L]]) out$detach())
+  .Call(mizu_tensor_keep, out, x, alias)
 }

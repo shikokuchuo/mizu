@@ -940,6 +940,7 @@ enum {
   MIZU_PRIV_MORSEL_VERDICTS,   /* map.c: interned abandon verdict labels */
   MIZU_PRIV_FN_TENSOR_META,    /* tensor_r.c: the torch upcalls */
   MIZU_PRIV_FN_TENSOR_FILL,
+  MIZU_PRIV_FN_TENSOR_RAW,
   MIZU_PRIV_FN_TENSOR_SAME,
   MIZU_PRIV_MAX
 };

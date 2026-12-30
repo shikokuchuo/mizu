@@ -34,9 +34,12 @@ The view layer reaches it through `mizu_view_leaf_hooks` (check, value, size, wr
 `value` lets a leaf be replaced by an ordinary value, which then takes the ordinary path in both passes. Arrow data uses it, and a converted torch tensor (below).
 
 A top-level tensor has its own gate (`mizu_tensor_stage_r`, ahead of Arrow): REF for a region-backed descriptor, else a MIZT region past the zc gate, else the 0x14 `'I'` stream. A torch tensor goes by value unless it is an unchanged `mizu_as_torch()` result, which `tensor_origin()` replaces with its descriptor.
-torch for R exposes no storage offset, so the test is `$is_set_to()` against an alias (a `$detach()` made at conversion): same storage, offset, shape and strides.
+torch for R exposes no storage offset, so the test is `$is_set_to()` against an alias (a `torch_as_strided()` view made at conversion): same storage, offset, shape and strides.
 Such a REF carries home 1, and in a list tree the leaf `value` hook makes the replacement only when the region's own home is 1, as a remote leaf cannot carry another.
-A torch send makes two upcalls (`tensor_meta`, `tensor_fill` in `R/tensor.R`); the dtype crosses between R and C by name through one table. torch never sees an unaligned stream position: that path fills a temporary raw vector.
+A torch send makes two upcalls (`tensor_meta`, then `tensor_raw` or `tensor_fill` in `R/tensor.R`); the dtype crosses between R and C by name through one table.
+Up to `TENSOR_RAW_MAX` the elements come back as a raw vector (`tensor_raw`: a contiguous clone, exported whole) and C copies them, at any alignment: a `$` on a torch tensor costs more than the two extra copies, and the adapter calls `torch_*()` functions wherever one exists for the same reason.
+The clone is what makes the export exact on released torch, whose `buffer_from_torch_tensor()` reads a storage from its start and counts bytes in an `int`.
+Past it torch writes into the destination (`tensor_fill`), and never sees an unaligned stream position: that path fills a temporary raw vector.
 `mizu_as_torch()` ties the descriptor and, for a region, the alias to the torch tensor through that external pointer's protected field (`mizu_tensor_keep`), not an attribute: torch's `$clone()` and `$detach()` copy attributes, so a private clone would pin the region.
 
 In a list tree a tensor is a leaf of its own. It has no serialized form, so `mizu_zc_probe` flags a tree that holds one, and a flagged tree (`plan->leaf_tree`) takes the layout at any size on a same-language handle, whatever its views, and without the churn check.
