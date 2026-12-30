@@ -44,7 +44,7 @@ void mizu_view_set_open_hook(mizu_view_open_hook_fn hook) {
 }
 /* mori-vendor: strip end wire-hook-setters */
 
-/* mori-vendor: strip begin tensor-hook-setter */
+/* mori-vendor: strip begin leaf-hook-setter */
 static const mizu_view_leaf_hooks *mizu_view_leaf;
 
 void mizu_view_set_leaf_hooks(const mizu_view_leaf_hooks *hooks) {
@@ -56,7 +56,7 @@ static int mizu_view_leaf_check(SEXP x) {
   return (type == EXTPTRSXP || type == ENVSXP) && mizu_view_leaf != NULL &&
     mizu_view_leaf->check(x);
 }
-/* mori-vendor: strip end tensor-hook-setter */
+/* mori-vendor: strip end leaf-hook-setter */
 
 /* VECSXP(1) armed for the write pass of mizu_view_create: the keepers of the
    views emitted by reference, which the new producer must retain */
@@ -1292,17 +1292,6 @@ static SEXP mizu_view_unwrap_element(unsigned char *base, int64_t region_size,
     return mizu_view_unwrap_remote(base, region_size, index, root);
   /* The remote branch below still covers a peer changing the tag between
      this dispatch and the full entry read. */
-  /* mori-vendor: strip begin tensor-element */
-  if (tag == MIZU_TYPE_TENSOR && mizu_view_leaf != NULL) {
-    mizu_mizl_entry leaf;
-    mizu_mizt_geom geom;
-    if (mizu_view_mizl_elem_read(base, (size_t) region_size, index, &leaf,
-                                 root) != 0 ||
-        mizu_mizl_tensor(base, (size_t) region_size, &leaf, &geom) != 0)
-      Rf_error("mizu: invalid element data");
-    return mizu_view_leaf->wrap(&geom, index, keeper);
-  }
-  /* mori-vendor: strip end tensor-element */
 
   mizu_view_elem entry;
   memcpy(&entry, dir, sizeof(mizu_view_elem));
@@ -1341,6 +1330,17 @@ static SEXP mizu_view_unwrap_element(unsigned char *base, int64_t region_size,
     /* The claimed element data must fit within the directory entry's data
        region (minus trailing attributes) */
     size_t elt_size = mizu_view_sizeof_elt(sexptype);
+    /* mori-vendor: strip begin leaf-element */
+    if (elt_size == 0 && mizu_view_leaf != NULL) {
+      mizu_mizl_entry leaf;
+      const int rc = mizu_view_mizl_elem_read(base, (size_t) region_size, index,
+                                              &leaf, root);
+      SEXP value = mizu_view_leaf->element(entry.sexptype,
+                                           rc == 0 ? &leaf : NULL, base,
+                                           (size_t) region_size, index, keeper);
+      if (value != NULL) return value;
+    }
+    /* mori-vendor: strip end leaf-element */
     if (elt_size != 0 &&
         (length < 0 ||
          length > (data_size - attrs_size) / (int64_t) elt_size))
@@ -1872,9 +1872,9 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, void *shared, int foreign,
 
     if (ok != NULL && !foreign) {
       if (ALTREP(elt) && !mizu_view_check(elt) && !mizu_view_altrep_readable(elt)) {
-        /* mori-vendor: strip begin tensor-lazy-size */
+        /* mori-vendor: strip begin leaf-lazy-size */
         serialized = plan != NULL && plan->leaf_tree;
-        /* mori-vendor: strip end tensor-lazy-size */
+        /* mori-vendor: strip end leaf-lazy-size */
         if (!serialized) { *ok = 0; return 0; }
       }
     }
@@ -1882,7 +1882,7 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, void *shared, int foreign,
     int type = TYPEOF(elt);
     size_t elt_size;
 
-    /* mori-vendor: strip begin tensor-leaf-size */
+    /* mori-vendor: strip begin leaf-size */
     if (mizu_view_leaf_check(elt)) {
       int remote = 0;
       if (!mizu_view_leaf->size(elt, foreign, plan, &elt_size, &remote)) {
@@ -1891,7 +1891,7 @@ static size_t mizu_view_nested_size(SEXP x, int *ok, void *shared, int foreign,
       }
       any_remote |= remote;
     } else
-    /* mori-vendor: strip end tensor-leaf-size */
+    /* mori-vendor: strip end leaf-size */
     if (mizu_view_refable(elt)) {
       SEXP id = PROTECT(mizu_view_remote_id(elt));
       if (id != R_NilValue) {
@@ -2023,18 +2023,16 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
 
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP elt = VECTOR_ELT(x, i);
+    int is_remote = 0, serialized = 0;
     /* mori-vendor: strip begin leaf-value-write */
     if (mizu_view_leaf_check(elt)) elt = mizu_view_leaf->value(elt, plan);
+    serialized = !foreign && plan != NULL && plan->leaf_tree &&
+      ALTREP(elt) && !mizu_view_check(elt) && !mizu_view_altrep_readable(elt);
     /* mori-vendor: strip end leaf-value-write */
     int type = TYPEOF(elt);
     mizu_view_elem entry;
     entry.data_offset = (int64_t) cur;
 
-    int is_remote = 0, serialized = 0;
-    /* mori-vendor: strip begin tensor-lazy-write */
-    serialized = !foreign && plan != NULL && plan->leaf_tree &&
-      ALTREP(elt) && !mizu_view_check(elt) && !mizu_view_altrep_readable(elt);
-    /* mori-vendor: strip end tensor-lazy-write */
     if (mizu_view_refable(elt)) {
       SEXP id = PROTECT(mizu_view_remote_id(elt));
       int64_t rlength = 0, rattrs = 0;
@@ -2064,7 +2062,7 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
       UNPROTECT(1);
     }
 
-    /* mori-vendor: strip begin tensor-leaf-write */
+    /* mori-vendor: strip begin leaf-write */
     if (mizu_view_leaf_check(elt)) {
       mizu_view_leaf_entry leaf;
       mizu_view_need(capacity, cur, 0);
@@ -2083,7 +2081,7 @@ static size_t mizu_view_nested_write(unsigned char *base, size_t capacity,
       }
       cur = mizu_view_write_advance(cur, (size_t) leaf.data_size, capacity);
     } else
-    /* mori-vendor: strip end tensor-leaf-write */
+    /* mori-vendor: strip end leaf-write */
     if (is_remote) {
       cur = mizu_view_write_advance(cur, (size_t) entry.data_size, capacity);
     } else if (!serialized &&
@@ -2607,11 +2605,8 @@ static size_t mizu_view_table_write(unsigned char *base, size_t capacity,
 }
 
 static void mizu_view_plan_spent(const mizu_view_layout_plan *plan) {
-  int spent = plan->at == plan->n;
-  /* mori-vendor: strip begin tensor-plan-spent */
-  spent = spent && plan->tensor_at == NULL;
-  /* mori-vendor: strip end tensor-plan-spent */
-  if (!spent) Rf_error("mizu: layout write disagrees with its size pass");
+  if (plan->at != plan->n)
+    Rf_error("mizu: layout write disagrees with its size pass");
 }
 
 static size_t mizu_view_layout_write_impl(unsigned char *base, size_t capacity,
@@ -2873,14 +2868,12 @@ static SEXP mizu_view_dispatch_by_magic(SEXP shm_ptr, const char *err_name) {
   if (magic == MIZU_MAGIC_LIST) return mizu_view_open_list(shm_ptr);
   if (magic == MIZU_MAGIC_VEC) return mizu_view_open_vector(shm_ptr);
   if (magic == MIZU_MAGIC_STR) return mizu_view_open_string(shm_ptr);
-  /* mori-vendor: strip begin tensor-root */
-  if (magic == MIZU_MAGIC_TENSOR && mizu_view_leaf != NULL) {
-    mizu_mizt_geom geom;
-    if (mizu_mizt_check(base, shm->size, &geom) != 0)
-      Rf_error("mizu: invalid or corrupted shared memory region");
-    return mizu_view_leaf->wrap(&geom, MIZU_VIEW_INDEX_NONE, shm_ptr);
+  /* mori-vendor: strip begin leaf-root */
+  if (mizu_view_leaf != NULL) {
+    SEXP value = mizu_view_leaf->root(magic, base, shm->size, shm_ptr);
+    if (value != NULL) return value;
   }
-  /* mori-vendor: strip end tensor-root */
+  /* mori-vendor: strip end leaf-root */
   Rf_error("mizu: invalid or corrupted shared memory region: '%s'",
            err_name != NULL ? err_name : "");
 }
@@ -3348,15 +3341,12 @@ static void mizu_view_root_descriptor(const unsigned char *base,
     memcpy(attrs, base + MIZU_MIZL_ATTRS_SIZE_OFF, 8);
     *length = n;
     *na_free = 0;
-  /* mori-vendor: strip begin tensor-descriptor */
-  } else if (magic == MIZU_MAGIC_TENSOR) {
-    mizu_mizt_geom geom;
-    if (mizu_mizt_check(base, region_size, &geom) != 0)
-      Rf_error("mizu: invalid or corrupted shared memory region");
-    *length = geom.numel;
+  /* mori-vendor: strip begin leaf-descriptor */
+  } else if (mizu_view_leaf != NULL &&
+             mizu_view_leaf->describe(magic, base, region_size, length)) {
     *attrs = 0;
     *na_free = 0;
-  /* mori-vendor: strip end tensor-descriptor */
+  /* mori-vendor: strip end leaf-descriptor */
   } else {
     Rf_error("mizu: invalid or corrupted shared memory region");
   }

@@ -411,18 +411,19 @@ int mizu_tensor_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
     if (foreign) return 0;
     mizu_stop_not_portable("a list element", reason, remedy);
   }
-  if (plan != NULL) {
-    if (plan->tensor_last != NULL) plan->tensor_last->next = src;
-    else plan->tensor_at = src;
-    plan->tensor_last = src;
+  mizu_zc_leaves *leaves = mizu_zc_leaves_of(plan);
+  if (leaves != NULL) {
+    if (leaves->tensor_last != NULL) leaves->tensor_last->next = src;
+    else leaves->tensor_at = src;
+    leaves->tensor_last = src;
   }
   *size = src->total;
   return 1;
 }
 
-size_t mizu_tensor_plan_size(const mizu_view_layout_plan *plan) {
+size_t mizu_tensor_leaves_size(const mizu_zc_leaves *leaves) {
   size_t total = 0;
-  for (const mizu_tensor_src *s = plan->tensor_at; s != NULL; s = s->next)
+  for (const mizu_tensor_src *s = leaves->tensor_at; s != NULL; s = s->next)
     total += s->total;
   return total;
 }
@@ -446,11 +447,12 @@ void mizu_tensor_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
   UNPROTECT(1);
   mizu_tensor_src local;
   const mizu_tensor_src *src = &local;
-  if (plan != NULL) {
-    src = plan->tensor_at;
+  mizu_zc_leaves *leaves = mizu_zc_leaves_of(plan);
+  if (leaves != NULL) {
+    src = leaves->tensor_at;
     if (src == NULL || src->x != x)
       Rf_error("mizu: layout write disagrees with its size pass");
-    plan->tensor_at = src->next;
+    leaves->tensor_at = src->next;
   } else {
     const char *remedy;
     const char *reason = tensor_describe(x, &local, &remedy);
@@ -463,6 +465,35 @@ void mizu_tensor_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
   *leaf = (mizu_view_leaf_entry) {
     MIZU_TYPE_TENSOR, (int64_t) src->total, src->numel
   };
+}
+
+SEXP mizu_tensor_leaf_element(int32_t tag, const mizu_mizl_entry *entry,
+                              const unsigned char *base, size_t size,
+                              int32_t index, SEXP keeper) {
+  if (tag != MIZU_TYPE_TENSOR) return NULL;
+  mizu_mizt_geom geom;
+  if (entry == NULL || mizu_mizl_tensor(base, size, entry, &geom) != 0)
+    Rf_error("mizu: invalid element data");
+  return mizu_tensor_wrap(&geom, index, keeper);
+}
+
+SEXP mizu_tensor_leaf_root(uint32_t magic, const unsigned char *base,
+                           size_t size, SEXP keeper) {
+  if (magic != MIZU_MAGIC_TENSOR) return NULL;
+  mizu_mizt_geom geom;
+  if (mizu_mizt_check(base, size, &geom) != 0)
+    Rf_error("mizu: invalid or corrupted shared memory region");
+  return mizu_tensor_wrap(&geom, MIZU_VIEW_INDEX_NONE, keeper);
+}
+
+int mizu_tensor_leaf_describe(uint32_t magic, const unsigned char *base,
+                              size_t size, int64_t *length) {
+  if (magic != MIZU_MAGIC_TENSOR) return 0;
+  mizu_mizt_geom geom;
+  if (mizu_mizt_check(base, size, &geom) != 0)
+    Rf_error("mizu: invalid or corrupted shared memory region");
+  *length = geom.numel;
+  return 1;
 }
 
 // .Call surface -------------------------------------------------------------------

@@ -616,9 +616,15 @@ void mizu_arrow_leaves_finish(mizu_arrow_leaves *leaves) {
   mizu_arrow_warn_raise(&warn);
 }
 
+static mizu_arrow_leaves *arrow_plan_tables(const mizu_view_layout_plan *plan) {
+  const mizu_zc_leaves *leaves = mizu_zc_leaves_of(plan);
+  return leaves != NULL ? leaves->tables : NULL;
+}
+
 SEXP mizu_arrow_leaf_value(SEXP x, const mizu_view_layout_plan *plan) {
-  if (plan == NULL || plan->tables == NULL) return x;
-  const mizu_arrow_leaf *l = arrow_leaf_find(plan->tables, x);
+  mizu_arrow_leaves *tables = arrow_plan_tables(plan);
+  if (tables == NULL) return x;
+  const mizu_arrow_leaf *l = arrow_leaf_find(tables, x);
   return l != NULL && l->leaf != NULL && l->size == 0 ? l->leaf : x;
 }
 
@@ -627,12 +633,13 @@ int mizu_arrow_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
   *size = 0;
   *remote = 0;
   if (foreign) return 0;
-  if (plan == NULL || plan->tables == NULL) {
+  mizu_arrow_leaves *tables = arrow_plan_tables(plan);
+  if (tables == NULL) {
     mizu_persist_check(x);
     return 0;
   }
-  mizu_arrow_leaf *l = arrow_leaf_find(plan->tables, x);
-  if (l == NULL) l = mizu_arrow_leaves_add(plan->tables, x);
+  mizu_arrow_leaf *l = arrow_leaf_find(tables, x);
+  if (l == NULL) l = mizu_arrow_leaves_add(tables, x);
   if (l->leaf == NULL) l->count++;
   *size = l->size;
   return 1;
@@ -641,8 +648,8 @@ int mizu_arrow_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
 void mizu_arrow_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
                            mizu_view_layout_plan *plan,
                            mizu_view_leaf_entry *leaf) {
-  mizu_arrow_leaf *l = plan != NULL && plan->tables != NULL ?
-    arrow_leaf_find(plan->tables, x) : NULL;
+  mizu_arrow_leaves *tables = arrow_plan_tables(plan);
+  mizu_arrow_leaf *l = tables != NULL ? arrow_leaf_find(tables, x) : NULL;
   if (l == NULL || l->size == 0)
     Rf_error("mizu: layout write disagrees with its size pass");
   if (l->size > capacity)

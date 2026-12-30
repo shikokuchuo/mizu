@@ -1720,10 +1720,7 @@ static void ixw_zc_leaf(mizu_ixw *w, SEXP x) {
     w->failed = 1;
     return;
   }
-  size_t used = plan != NULL ?
-    mizu_view_layout_write_plan_staged((unsigned char *) shm->addr, total, x,
-                                       1, plan) :
-    mizu_view_layout_write_staged((unsigned char *) shm->addr, total, x, 1);
+  const size_t used = mizu_zc_layout_write(shm, total, x, 1, plan);
   if (used > total || (TYPEOF(x) == STRSXP && used != total))
     Rf_error("mizu: layout write disagrees with its size pass");
   const size_t ref_size = 2 + shm->name_len;

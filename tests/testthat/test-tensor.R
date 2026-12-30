@@ -398,6 +398,7 @@ test_that("a hostile tensor leaf is refused", {
   expect_error(corrupt(72, i64raw(8000)), "mizu")
   expect_error(corrupt(88, i64raw(1999)), "mizu")
   expect_error(corrupt(128 + 4, as.raw(9)), "mizu")
+  expect_error(corrupt(80, i32(99L)), "unsupported ALTREP type 99")
 })
 
 test_that("a remote leaf that claims a tensor's length must reach one", {

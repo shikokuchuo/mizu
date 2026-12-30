@@ -284,22 +284,21 @@ typedef struct {
   SEXP root;
   mizu_view_shared_refs refs;
   size_t table_offset, table_size;
-  /* mori-vendor: strip begin tensor-plan-fields */
+  /* mori-vendor: strip begin leaf-plan-fields */
   int leaf_tree;     /* set by the embedder: the tree holds one of its leaves, so
                         a lazy ALTREP leaf is serialized, not a veto */
-  struct mizu_tensor_src_s *tensor_at, *tensor_last;
-  struct mizu_arrow_leaves_s *tables;   /* the embedder's, kept by a reset */
-  /* mori-vendor: strip end tensor-plan-fields */
+  void *embedder;    /* its leaf hooks' own state, kept by a reset */
+  /* mori-vendor: strip end leaf-plan-fields */
 } mizu_view_layout_plan;
 
 static inline void mizu_view_layout_plan_reset(mizu_view_layout_plan *plan) {
   SEXP root = plan->root != NULL ? plan->root : R_NilValue;
   *plan = (mizu_view_layout_plan) {
     .root = root,
-    /* mori-vendor: strip begin tensor-plan-reset */
+    /* mori-vendor: strip begin leaf-plan-reset */
     .leaf_tree = plan->leaf_tree,
-    .tables = plan->tables,
-    /* mori-vendor: strip end tensor-plan-reset */
+    .embedder = plan->embedder,
+    /* mori-vendor: strip end leaf-plan-reset */
     .refs = { .root = root, .table = root != R_NilValue }
   };
   if (root != R_NilValue) SET_VECTOR_ELT(root, 0, R_NilValue);
@@ -504,15 +503,19 @@ typedef SEXP (*mizu_view_attrs_parse_fn)(const unsigned char *buf,
 void mizu_view_set_attrs_parse_hook(mizu_view_attrs_parse_fn parse);
 /* mori-vendor: strip end attrs-hooks-decls */
 
-/* mori-vendor: strip begin tensor-hooks-decl */
-/* Embedder leaf hooks (optional; set once at embedder load), for the tensors
-   and Arrow tables of a list tree. `check` names them. `value` returns the leaf
-   itself, or the ordinary value that takes its place, rooted by the plan.
-   `size` fills a leaf's data span and sets *remote when the leaf is an
-   identifier, or returns 0 to veto the tree; `write` emits exactly that span
-   and reports the directory entry. `wrap` builds a received tensor over
-   validated geometry, holding keeper. Unset, both are serialized leaves and a
-   tensor layout is an error. */
+/* mori-vendor: strip begin leaf-hooks-decl */
+/* Embedder leaf hooks (optional; set once at embedder load), for the objects
+   of a list tree and the layouts this layer does not own. `check` names the
+   objects. `value` returns the leaf itself, or the ordinary value that takes
+   its place, rooted by the plan. `size` fills a leaf's data span and sets
+   *remote when the leaf is an identifier, or returns 0 to veto the tree;
+   `write` emits exactly that span and reports the directory entry.
+   The read hooks validate everything they use and raise on a corrupt layout.
+   Each gets the tag or magic as dispatched on, and declines one that is not
+   its own (NULL, or 0 for `describe`), which this layer then refuses.
+   `element` builds a directory entry's value, holding keeper: entry is the one
+   checked read, NULL when the check failed. `root` builds a region's, and
+   `describe` reads the length an identifier of one claims. */
 typedef struct {
   int32_t sexptype;
   int64_t data_size;
@@ -525,10 +528,16 @@ typedef struct {
               int *remote);
   void (*write)(unsigned char *dst, size_t capacity, SEXP x,
                 mizu_view_layout_plan *plan, mizu_view_leaf_entry *leaf);
-  SEXP (*wrap)(const mizu_mizt_geom *geom, int32_t index, SEXP keeper);
+  SEXP (*element)(int32_t tag, const mizu_mizl_entry *entry,
+                  const unsigned char *base, size_t size, int32_t index,
+                  SEXP keeper);
+  SEXP (*root)(uint32_t magic, const unsigned char *base, size_t size,
+               SEXP keeper);
+  int (*describe)(uint32_t magic, const unsigned char *base, size_t size,
+                  int64_t *length);
 } mizu_view_leaf_hooks;
 void mizu_view_set_leaf_hooks(const mizu_view_leaf_hooks *hooks);
-/* mori-vendor: strip end tensor-hooks-decl */
+/* mori-vendor: strip end leaf-hooks-decl */
 
 /* mori-vendor: strip begin persist-check-decl */
 /* Embedder persistence check (optional; set once at embedder load): called
@@ -556,11 +565,12 @@ SEXP mizu_view_persist_reject(SEXP x, SEXP data);
                 CE_LATIN1 or CE_BYTES); 0 for an NA
      data       offsets[n] bytes — the packed string bytes, no terminators
 
-   validity, offsets and data are Arrow large_utf8's three buffers verbatim,
-   so a consumer that has checked every encoding byte is UTF-8-compatible can
-   hand the block to an Arrow reader without a copy; the encoding section is
-   the R addition (a per-CHARSXP mark Arrow has no home for). Every writer,
-   reader and size oracle takes the section offsets from this one function. */
+   validity, offsets and data are the three buffers of a columnar large_utf8
+   array verbatim, so a consumer that has checked every encoding byte is
+   UTF-8-compatible can hand the block to a columnar reader without a copy; the
+   encoding section is the R addition (a per-CHARSXP mark that format has no
+   home for). Every writer, reader and size oracle takes the section offsets
+   from this one function. */
 typedef struct mizu_view_str_geom_s {
   size_t validity;
   size_t offsets;

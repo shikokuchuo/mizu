@@ -129,7 +129,13 @@ static void zc_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
 
 void mizu_zc_init(void) {
   static const mizu_view_leaf_hooks hooks = {
-    zc_leaf_check, zc_leaf_value, zc_leaf_size, zc_leaf_write, mizu_tensor_wrap
+    .check = zc_leaf_check,
+    .value = zc_leaf_value,
+    .size = zc_leaf_size,
+    .write = zc_leaf_write,
+    .element = mizu_tensor_leaf_element,
+    .root = mizu_tensor_leaf_root,
+    .describe = mizu_tensor_leaf_describe
   };
   mizu_rel_tag = Rf_install("mizu_view_release");
   mizu_shm_tag_sym = Rf_install(MIZU_VIEW_TAG_SHM);
@@ -417,6 +423,8 @@ static size_t mizu_zc_tree_probe(SEXP x, size_t budget, mizu_zc_probe *p) {
    not make. */
 static size_t mizu_zc_layout_size(SEXP x, int foreign, const size_t *sums,
                                   size_t nsums, mizu_view_layout_plan *plan) {
+  mizu_zc_leaves *leaves = mizu_zc_leaves_of(plan);
+  if (leaves != NULL) leaves->tensor_at = leaves->tensor_last = NULL;
   if (plan != NULL)
     return mizu_view_layout_size_plan(x, foreign, sums, nsums, plan);
   if (sums != NULL) return mizu_view_layout_size_sums(x, foreign, sums, nsums);
@@ -602,6 +610,7 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
                              uint32_t caps, mizu_view_layout_plan *plan) {
   if (plan != NULL) {
     plan->leaf_tree = 0;
+    plan->embedder = NULL;
     mizu_view_layout_plan_reset(plan);
   }
   const int type = TYPEOF(x);
@@ -748,6 +757,11 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
   mizu_view_layout_plan local = { 0 };
   if (plan == NULL) plan = &local;
   plan->leaf_tree = p.tensor;
+  if (p.tensor) {
+    mizu_zc_leaves *leaves = (mizu_zc_leaves *) R_alloc(1, sizeof *leaves);
+    *leaves = (mizu_zc_leaves) { 0 };
+    plan->embedder = leaves;
+  }
   size_t total = 0;
   if (sums.exact)
     total = mizu_zc_layout_size(x, 1, sums.v, sums.n, plan);
@@ -757,7 +771,7 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
   /* the 'I' stream carries a small tensor and keeps its scalar siblings
      scalars; a region-backed one has no reference form there */
   if (probe <= gate && !p.region &&
-      mizu_tensor_plan_size(plan) <= gate - probe)
+      mizu_tensor_leaves_size(mizu_zc_leaves_of(plan)) <= gate - probe)
     return 0;
   *out_total = total;
   return 1;
@@ -823,6 +837,19 @@ static int mizu_zc_ref_foreign_ok(SEXP x, uint32_t caps) {
 
 // Stage ----------------------------------------------------------------------------
 
+size_t mizu_zc_layout_write(mizu_shm *shm, size_t total, SEXP x, int foreign,
+                            mizu_view_layout_plan *plan) {
+  unsigned char *base = (unsigned char *) shm->addr;
+  if (plan == NULL)
+    return mizu_view_layout_write_staged(base, total, x, foreign);
+  const size_t used = mizu_view_layout_write_plan_staged(base, total, x,
+                                                         foreign, plan);
+  const mizu_zc_leaves *leaves = mizu_zc_leaves_of(plan);
+  if (leaves != NULL && leaves->tensor_at != NULL)
+    Rf_error("mizu: layout write disagrees with its size pass");
+  return used;
+}
+
 /* Stage x as SHM_VEC: one layout write into a spill region (free-list pop
    or fresh create — the irreducible producer-writes-once floor), refcount
    store 1 (the producer's loan — both the field's only initialization and
@@ -833,11 +860,7 @@ void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                    size_t total, mizu_handle *h, mizu_r_handle *ctx,
                    int foreign, mizu_view_layout_plan *plan) {
   mizu_shm *shm = mizu_spill_get_zc_raise(h, (size_t) total);
-  size_t used = plan != NULL ?
-    mizu_view_layout_write_plan_staged((unsigned char *) shm->addr, total, x,
-                                       foreign, plan) :
-    mizu_view_layout_write_staged((unsigned char *) shm->addr, total, x,
-                                  foreign);
+  const size_t used = mizu_zc_layout_write(shm, total, x, foreign, plan);
   if (used > total || ((!foreign || TYPEOF(x) == STRSXP) && used != total))
     Rf_error("mizu: layout write disagrees with its size pass");
   hdr->kind = MIZU_KIND_SHM_VEC;
@@ -857,9 +880,10 @@ static int zc_stage_planned(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                             mizu_view_layout_plan *plan) {
   if (total == 0) total = mizu_zc_layout_size(x, 0, NULL, 0, plan);
   if (total == 0) return 0;
-  if (plan->tables != NULL) {
+  mizu_arrow_leaves *tables = mizu_zc_leaves_of(plan)->tables;
+  if (tables != NULL) {
     size_t added = 0;
-    if (mizu_arrow_leaves_pull(plan->tables, caps, &added)) {
+    if (mizu_arrow_leaves_pull(tables, caps, &added)) {
       total = mizu_zc_layout_size(x, 0, NULL, 0, plan);
     } else {
       total = added > (size_t) INT64_MAX - total ? 0 : total + added;
@@ -869,7 +893,7 @@ static int zc_stage_planned(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
   }
   if (reap) mizu_stage_reap(h);
   mizu_zc_stage(hdr, payload, x, total, h, ctx, 0, plan);
-  if (plan->tables != NULL) mizu_arrow_leaves_finish(plan->tables);
+  if (tables != NULL) mizu_arrow_leaves_finish(tables);
   return 1;
 }
 
@@ -886,7 +910,10 @@ int mizu_zc_stage_same(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
   if (*tables)
     return mizu_zc_stage_tables(hdr, payload, x, h, ctx, caps, NULL);
   SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
-  mizu_view_layout_plan plan = { .root = holder, .leaf_tree = tensor };
+  mizu_zc_leaves leaves = { 0 };
+  mizu_view_layout_plan plan = {
+    .root = holder, .leaf_tree = tensor, .embedder = &leaves
+  };
   mizu_view_layout_plan_reset(&plan);
   const int staged = zc_stage_planned(hdr, payload, x, total, h, ctx, caps,
                                       reap, &plan);
@@ -902,8 +929,9 @@ int mizu_zc_stage_tables(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
   mizu_arrow_leaves local = { 0 };
   mizu_arrow_leaves *tables = pulled != NULL ? pulled : &local;
   tables->root = roots;
+  mizu_zc_leaves leaves = { .tables = tables };
   mizu_view_layout_plan plan = {
-    .root = holder, .leaf_tree = 1, .tables = tables
+    .root = holder, .leaf_tree = 1, .embedder = &leaves
   };
   const int staged = zc_stage_planned(hdr, payload, x, 0, h, ctx, caps, 1,
                                       &plan);

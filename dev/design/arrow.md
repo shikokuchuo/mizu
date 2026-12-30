@@ -53,7 +53,7 @@ Conversion warnings fire after the write half; at a pool publish they fire on th
 ### List-layout leaves
 
 A list tree that takes the layout writes each table as a nested MIZL node: directory tag `VECSXP`, `attrs_size` 0, `length` the column count, and `data_size` from `mizu_arrow_size`, written by `mizu_arrow_write` at its 64-byte-aligned offset. The frame's attributes sit inside the node, so the list readers need nothing of their own.
-`mizu_arrow_leaves` holds the state, one entry per distinct object, reached through the layout plan's `tables` and the view layer's leaf hooks (`zero-copy.md`).
+`mizu_arrow_leaves` holds the state, one entry per distinct object, reached through the `tables` field of `mizu_zc_leaves` and the view layer's leaf hooks (`zero-copy.md`).
 The order is what keeps a reader from being consumed for nothing, or twice:
 
 1. The size pass records each object and counts it as empty. Every veto and every refused sibling comes out here, with nothing pulled.

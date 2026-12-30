@@ -709,6 +709,9 @@ void mizu_zc_ref_mark(SEXP x);
    layer's embedder open hook, so the wire-resolve cache's mappings carry the
    same protection split as the prep path's, which calls it directly. */
 mizu_shm *mizu_zc_open(const char *name);
+/* The staged layout write into a zc checkout of total bytes; the size used. */
+size_t mizu_zc_layout_write(mizu_shm *shm, size_t total, SEXP x, int foreign,
+                            mizu_view_layout_plan *plan);
 /* Stage x as SHM_VEC through the handle's services: the region checkout, the
    zc producer-loan retain (mizu_stage_retain_zc performs the refcount store),
    and the pin of x. ctx is the stage hook's binding ctx. foreign is the
@@ -791,8 +794,19 @@ typedef struct mizu_tensor_src_s mizu_tensor_src;
 size_t mizu_tensor_ix_size(SEXP x, mizu_tensor_src **out, const char **reason,
                            const char **remedy);
 void mizu_tensor_ix_put(unsigned char *dst, const mizu_tensor_src *src);
-/* The bytes of the by-value tensors a size pass recorded on the plan. */
-size_t mizu_tensor_plan_size(const mizu_view_layout_plan *plan);
+/* The leaf hooks' state behind a layout plan's embedder pointer: the by-value
+   tensors its size pass recorded, in the order the write pass takes them, and
+   the tree's Arrow data (arrow.h), NULL when the tree is not staged for any. */
+typedef struct {
+  mizu_tensor_src *tensor_at, *tensor_last;
+  struct mizu_arrow_leaves_s *tables;
+} mizu_zc_leaves;
+static inline mizu_zc_leaves *mizu_zc_leaves_of(
+    const mizu_view_layout_plan *plan) {
+  return plan != NULL ? (mizu_zc_leaves *) plan->embedder : NULL;
+}
+/* The bytes of the recorded tensors. */
+size_t mizu_tensor_leaves_size(const mizu_zc_leaves *leaves);
 /* The view layer's leaf hooks for a tensor. */
 SEXP mizu_tensor_leaf_value(SEXP x);
 int mizu_tensor_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
@@ -800,6 +814,13 @@ int mizu_tensor_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
 void mizu_tensor_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
                             mizu_view_layout_plan *plan,
                             mizu_view_leaf_entry *leaf);
+SEXP mizu_tensor_leaf_element(int32_t tag, const mizu_mizl_entry *entry,
+                              const unsigned char *base, size_t size,
+                              int32_t index, SEXP keeper);
+SEXP mizu_tensor_leaf_root(uint32_t magic, const unsigned char *base,
+                           size_t size, SEXP keeper);
+int mizu_tensor_leaf_describe(uint32_t magic, const unsigned char *base,
+                              size_t size, int64_t *length);
 SEXP mizu_tensor_info_call(SEXP x);
 SEXP mizu_tensor_bytes_call(SEXP x);
 SEXP mizu_tensor_export_call(SEXP x);

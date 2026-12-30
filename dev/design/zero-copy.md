@@ -29,8 +29,13 @@ Plan-less probes retain the old cross-span decline detector as the fallback for 
 ### Tensors (MIZT, tag 34)
 
 `src/tensor_r.c` owns the `mizu_tensor` descriptor: an external pointer over a malloc'd record whose first member is the view layer's release record, with the validated geometry, and the keeper (region-backed) or the owning raw vector (stream-backed) in its protected field.
-No tensor package is called at receive. `mizu_tensor_wrap()` is the one region-backed builder, used by `mizu_zc_wrap0`, the list element unwrap and the identifier resolve; it requires `mizu_shm_view_rw()` before any counted add, so a failure leaks no count.
-The view layer reaches it through `mizu_view_leaf_hooks` (check, value, size, write, wrap), one embedder-only surface that tensors share with Arrow data (`arrow.md`) and that `src/zc.c` dispatches: with the hooks unset both are serialized leaves and tag 34 an unsupported type.
+No tensor package is called at receive. `mizu_tensor_wrap()` is the one region-backed builder, used by `mizu_zc_wrap0` and the view layer's `element` and `root` hooks (a list element, an identifier's region); it requires `mizu_shm_view_rw()` before any counted add, so a failure leaks no count.
+`src/view.c` and `src/view.h` name no tensor and no Arrow type (`tools/test-hooks.sh` checks this): a leaf kind the layer does not own goes through `mizu_view_leaf_hooks`, one embedder-only surface that `src/zc.c` registers.
+The send hooks (`check`, `value`, `size`, `write`) are shared with Arrow data (`arrow.md`). The read hooks (`element` for a directory tag, `root` and `describe` for a region magic) are the tensor's, and hold all its validation.
+A read hook declines a tag or magic that is not its own, and the layer raises its own error. `element` gets the tag as dispatched on and the entry as `mizu_view_mizl_elem_read()` read it once, so a peer that changes the tag in between is refused.
+With the hooks unset both kinds are serialized leaves and tag 34 an unsupported type.
+The hooks' state for one send is `mizu_zc_leaves` in `src/mizu.h` (the by-value tensor queue and the Arrow leaves), behind the plan's `embedder` pointer, which a plan reset keeps.
+`mizu_zc_layout_size()` clears the queue before each size pass, and `mizu_zc_layout_write()` checks that the write pass consumed it.
 `value` lets a leaf be replaced by an ordinary value, which then takes the ordinary path in both passes. Arrow data uses it, and a converted torch tensor (below).
 
 A top-level tensor has its own gate (`mizu_tensor_stage_r`, ahead of Arrow): REF for a region-backed descriptor, else a MIZT region past the zc gate, else the 0x14 `'I'` stream. A torch tensor goes by value unless it is an unchanged `mizu_as_torch()` result, which `tensor_origin()` replaces with its descriptor.
@@ -43,7 +48,7 @@ Past it torch writes into the destination (`tensor_fill`), and never sees an una
 `mizu_as_torch()` ties the descriptor and, for a region, the alias to the torch tensor through that external pointer's protected field (`mizu_tensor_keep`), not an attribute: torch's `$clone()` and `$detach()` copy attributes, so a private clone would pin the region.
 
 In a list tree a tensor is a leaf of its own. It has no serialized form, so `mizu_zc_probe` flags a tree that holds one, and a flagged tree (`plan->leaf_tree`) takes the layout at any size on a same-language handle, whatever its views, and without the churn check.
-In a flagged same-language tree a lazy ALTREP sibling is a serialized leaf, where it vetoes any other tree. A region-backed descriptor is a remote leaf; the size pass records each by-value tensor on the plan, so the write pass makes no second metadata upcall.
+In a flagged same-language tree a lazy ALTREP sibling is a serialized leaf, where it vetoes any other tree. A region-backed descriptor is a remote leaf; the size pass records each by-value tensor in the plan's `mizu_zc_leaves`, so the write pass makes no second metadata upcall.
 Arrow data flags a tree separately: with no tensor beside it the size gate and the churn check still apply, and the copy tiers come next. Only when they decline does it force the layout, with `leaf_tree` set as for a tensor.
 A foreign tree needs `MIZU_CAP_MIZT`, plus `MIZU_CAP_MIZL_REF` for a region-backed leaf, and only name attributes on the lists that hold a tensor; otherwise the `'I'` writer takes it.
 It also keeps the size gate, its tensors' bytes included, unless one is region-backed: a small tree takes the `'I'` stream, whose scalars reach Python as scalars, where a layout leaf is a length-1 array.
