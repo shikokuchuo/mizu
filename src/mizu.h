@@ -794,6 +794,7 @@ void mizu_tensor_ix_put(unsigned char *dst, const mizu_tensor_src *src);
 /* The bytes of the by-value tensors a size pass recorded on the plan. */
 size_t mizu_tensor_plan_size(const mizu_view_layout_plan *plan);
 /* The view layer's leaf hooks for a tensor. */
+SEXP mizu_tensor_leaf_value(SEXP x);
 int mizu_tensor_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
                           size_t *size, int *remote);
 void mizu_tensor_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
@@ -802,7 +803,7 @@ void mizu_tensor_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
 SEXP mizu_tensor_info_call(SEXP x);
 SEXP mizu_tensor_bytes_call(SEXP x);
 SEXP mizu_tensor_export_call(SEXP x);
-SEXP mizu_tensor_keep_call(SEXP out, SEXP x);
+SEXP mizu_tensor_keep_call(SEXP out, SEXP x, SEXP alias);
 
 // Classed error conditions (condition.c) -------------------------------------------
 
@@ -939,6 +940,7 @@ enum {
   MIZU_PRIV_MORSEL_VERDICTS,   /* map.c: interned abandon verdict labels */
   MIZU_PRIV_FN_TENSOR_META,    /* tensor_r.c: the torch upcalls */
   MIZU_PRIV_FN_TENSOR_FILL,
+  MIZU_PRIV_FN_TENSOR_SAME,
   MIZU_PRIV_MAX
 };
 

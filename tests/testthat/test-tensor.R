@@ -544,7 +544,7 @@ test_that("a region reused after a vector is writable as a tensor", {
   expect_lt(length(unique(ids)), length(ids))
 })
 
-test_that("the converted tensor keeps the region, and is sent by value", {
+test_that("the converted tensor keeps the region", {
   skip_on_cran()
   skip_if_no_torch()
   p <- channel_pair(arena_size = 0)
@@ -558,14 +558,75 @@ test_that("the converted tensor keeps the region, and is sent by value", {
   gc_cascade()
   left <- .Call(mizu:::mizu_peek, rw, 24, 4L)
   expect_identical(readBin(left, "integer", endian = "little"), count)
+  expect_identical(tensor_id(tensor_relay(p, z)), id)
+})
 
-  z$as_strided_(5000L, 1L, 5000L)
-  sent <- tensor_relay(p, z)
-  expect_false(identical(tensor_id(sent), id))
-  expect_true(torch::torch_equal(
-    mizu_as_torch(sent),
-    torch::torch_arange(5001, 10000)
-  ))
+test_that("a converted tensor is sent on by reference", {
+  skip_on_cran()
+  skip_if_no_torch()
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  x <- torch::torch_randn(100, 200)
+  root <- tensor_relay(p, x)
+  leaf <- tensor_relay(p, list(1, x))[[2L]]
+  strided <- tensor_relay(
+    p,
+    tensor_make(
+      tensor_f32(20000),
+      shape = c(100, 200),
+      strides = c(1, 100),
+      home = 1L
+    )
+  )
+  for (y in list(root, leaf, strided)) {
+    z <- mizu_as_torch(y)
+    z$add_(1)$requires_grad_(TRUE)
+    for (s in list(tensor_relay(p, z), tensor_relay(p, list(1, z))[[2L]])) {
+      expect_identical(tensor_id(s), tensor_id(y))
+      expect_true(refheld(s))
+      expect_true(torch::torch_equal(mizu_as_torch(s), z$detach()))
+    }
+  }
+})
+
+test_that("a converted tensor that names other elements is sent by value", {
+  skip_on_cran()
+  skip_if_no_torch()
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  y <- tensor_relay(p, torch::torch_randn(200, 200))
+  changes <- list(
+    function(z) z$as_strided_(c(100L, 200L), c(200L, 1L), 200L),
+    function(z) z$t_(),
+    function(z) z$unsqueeze_(1L),
+    function(z) z$set_data(torch::torch_ones(200, 200)),
+    function(z) z$detach(),
+    function(z) z[1:100, ]
+  )
+  for (change in changes) {
+    z <- mizu_as_torch(y)
+    out <- change(z)
+    z <- if (inherits(out, "torch_tensor")) out else z
+    for (s in list(tensor_relay(p, z), tensor_relay(p, list(z))[[1L]])) {
+      expect_false(identical(tensor_id(s), tensor_id(y)))
+      expect_true(torch::torch_equal(mizu_as_torch(s), z))
+    }
+  }
+})
+
+test_that("a converted tensor is sent as a torch tensor, whatever it was", {
+  skip_on_cran()
+  skip_if_no_torch()
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p))
+  y <- tensor_relay(p, tensor_make(tensor_f32(20000), home = 2L))
+  z <- mizu_as_torch(y)
+  root <- tensor_relay(p, z)
+  leaf <- tensor_relay(p, list(z))[[1L]]
+  expect_identical(tensor_id(root), tensor_id(y))
+  expect_false(identical(tensor_id(leaf), tensor_id(y)))
+  expect_identical(tensor_info(root)[["home"]], 1L)
+  expect_identical(tensor_info(leaf)[["home"]], 1L)
 })
 
 test_that("a clone of the converted tensor does not keep the region", {

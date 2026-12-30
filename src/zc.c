@@ -109,7 +109,8 @@ static int zc_leaf_check(SEXP x) {
 }
 
 static SEXP zc_leaf_value(SEXP x, const mizu_view_layout_plan *plan) {
-  return mizu_tensor_check(x) ? x : mizu_arrow_leaf_value(x, plan);
+  return mizu_tensor_check(x) ? mizu_tensor_leaf_value(x) :
+    mizu_arrow_leaf_value(x, plan);
 }
 
 static int zc_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
@@ -578,7 +579,8 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, mizu_zc_probe *p,
     return lazy ? 0 : total;
   }
   case EXTPTRSXP: {
-    const int region = mizu_tensor_keeper(x) != R_NilValue;
+    const int region =
+      mizu_tensor_keeper(mizu_tensor_leaf_value(x)) != R_NilValue;
     const uint32_t need = MIZU_CAP_MIZT | (region ? MIZU_CAP_MIZL_REF : 0);
     p->tensor = mizu_tensor_check(x);
     p->region |= region;

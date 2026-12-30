@@ -213,7 +213,8 @@ R needs the torch package only to create or convert a tensor.
 Without it, a process can still receive a `mizu_tensor` and send it on.
 
 Sent on its own, a tensor of 32 KB or more is written to shared memory once and read in place.
-Sending a received `mizu_tensor` on moves no data, while sending a `torch_tensor` always copies.
+Sending a received `mizu_tensor` on moves no data, and neither does sending the tensor that `mizu_as_torch()` made from it.
+Any other `torch_tensor` is copied.
 
 Python imports torch when the first tensor from an R torch session arrives, which can take a few seconds.
 Each worker of a pool pays this once, inside the first task that brings it a tensor.

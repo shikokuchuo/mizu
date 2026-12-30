@@ -15,6 +15,8 @@ tensor_fill <- function(x, buffer, shape, dtype) {
   NULL
 }
 
+tensor_same <- function(x, alias) x$is_set_to(alias)
+
 #' Convert a Received Tensor to torch
 #'
 #' A tensor crosses a channel or a pool as itself: send a CPU `torch_tensor`
@@ -41,8 +43,12 @@ tensor_fill <- function(x, buffer, shape, dtype) {
 #'
 #' @section Sending a tensor on:
 #' Sending the `mizu_tensor` again passes on a large tensor without copying it.
-#' Sending a `torch_tensor` always copies, including one returned by
-#' `mizu_as_torch()`.
+#' So does sending the tensor returned by `mizu_as_torch()`, and the receiver
+#' then shares its memory: use `$clone()` to send a private copy. Any other
+#' `torch_tensor` is copied, including a slice, view, transpose or `$detach()`
+#' of the returned tensor, and the returned tensor itself once an operation
+#' such as `$t_()` has changed its shape or layout in place. It is also copied
+#' as a list element if it was last sent from Python as a numpy array.
 #'
 #' A tensor is sent only as the value itself or as a list element. One held in
 #' an environment, a closure or an attribute is an error. A function run by
@@ -86,5 +92,5 @@ mizu_as_torch <- function(x) {
     )$as_strided(parts[[3L]], strides)
   }
   # not an attribute: torch's `$clone()` copies those, and would keep `x` too
-  .Call(mizu_tensor_keep, out, x)
+  .Call(mizu_tensor_keep, out, x, if (parts[[6L]]) out$detach())
 }

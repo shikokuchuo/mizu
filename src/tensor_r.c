@@ -14,6 +14,7 @@ typedef struct {
   mizu_mizt_geom geom;
   int32_t index;
   int region;
+  uint8_t region_home;   /* geom.home until a REF overrides that */
 } mizu_tensor;
 
 _Static_assert(offsetof(mizu_tensor, owned) == 0,
@@ -111,6 +112,7 @@ static SEXP tensor_new(const mizu_mizt_geom *geom, int32_t index, int region,
   t->geom = *geom;
   t->index = index;
   t->region = region;
+  t->region_home = geom->home;
   R_SetExternalPtrAddr(out, t);
   UNPROTECT(1);
   return out;
@@ -162,9 +164,31 @@ static void tensor_ns(void) {
   SEXP ns = PROTECT(mizu_r_ns());
   SEXP meta = PROTECT(Rf_findFun(Rf_install("tensor_meta"), ns));
   SEXP fill = PROTECT(Rf_findFun(Rf_install("tensor_fill"), ns));
+  SEXP same = PROTECT(Rf_findFun(Rf_install("tensor_same"), ns));
   mizu_priv_set(MIZU_PRIV_FN_TENSOR_META, meta);
   mizu_priv_set(MIZU_PRIV_FN_TENSOR_FILL, fill);
-  UNPROTECT(3);
+  mizu_priv_set(MIZU_PRIV_FN_TENSOR_SAME, same);
+  UNPROTECT(4);
+}
+
+/* The region descriptor a mizu_as_torch() result still names exactly, or x.
+   In-place operations can change what x names: the alias kept beside the
+   descriptor holds the original storage, offset, shape and strides. */
+static SEXP tensor_origin(SEXP x) {
+  if (R_ExternalPtrTag(x) == tensor_tag || R_ExternalPtrAddr(x) == NULL)
+    return x;
+  SEXP keep = R_ExternalPtrProtected(x);
+  if (TYPEOF(keep) != VECSXP || XLENGTH(keep) != 2) return x;
+  SEXP from = VECTOR_ELT(keep, 0);
+  const mizu_tensor *t = tensor_get(from);
+  if (t == NULL || !t->region) return x;
+  tensor_ns();
+  SEXP call = PROTECT(Rf_lang3(mizu_priv(MIZU_PRIV_FN_TENSOR_SAME), x,
+                               VECTOR_ELT(keep, 1)));
+  SEXP same = PROTECT(Rf_eval(call, mizu_priv(MIZU_PRIV_MIZU_NS)));
+  const int unchanged = Rf_asLogical(same) == TRUE;
+  UNPROTECT(2);
+  return unchanged ? from : x;
 }
 
 static const char *tensor_torch_meta(SEXP x, mizu_tensor_src *src,
@@ -306,8 +330,10 @@ void mizu_tensor_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
                          mizu_r_handle *rh, uint32_t caps, int foreign) {
   if (!(caps & MIZU_CAP_MIZT))
     mizu_stop_not_portable("x", MIZU_TENSOR_NO_CAP, NULL);
-  if (mizu_zc_ref_stage(hdr, payload, inline_max, x, foreign, caps)) {
-    mizu_r_pin(h, rh, x);
+  SEXP from = tensor_origin(x);
+  if (mizu_zc_ref_stage(hdr, payload, inline_max, from, foreign, caps)) {
+    if (from != x) hdr->aux = MIZU_TENSOR_HOME_TORCH;
+    mizu_r_pin(h, rh, from);
     return;
   }
   mizu_tensor_src src;
@@ -334,6 +360,15 @@ static SEXP tensor_remote_id(SEXP x) {
   SEXP id = mizu_tensor_name(x);
   return id != R_NilValue &&
     LENGTH(STRING_ELT(id, 0)) <= MIZU_VIEW_REF_SPAN_MAX ? id : R_NilValue;
+}
+
+/* A remote leaf arrives with its region's home, so a torch tensor takes one
+   only over a torch region. */
+SEXP mizu_tensor_leaf_value(SEXP x) {
+  if (TYPEOF(x) != EXTPTRSXP) return x;
+  SEXP from = tensor_origin(x);
+  return from != x && tensor_get(from)->region_home == MIZU_TENSOR_HOME_TORCH ?
+    from : x;
 }
 
 int mizu_tensor_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
@@ -447,9 +482,10 @@ static SEXP tensor_i32s(const int64_t *v, uint32_t n) {
   return out;
 }
 
-/* list(buffer, dtype, shape, strides or NULL, elements spanned) */
+/* list(buffer, dtype, shape, strides or NULL, elements spanned, region-backed) */
 SEXP mizu_tensor_export_call(SEXP x) {
-  const mizu_mizt_geom *g = &tensor_arg(x)->geom;
+  const mizu_tensor *t = tensor_arg(x);
+  const mizu_mizt_geom *g = &t->geom;
   const tensor_dtype *d = tensor_dtype_of(g->code, g->bits);
   if (d->torch == NULL)
     Rf_error("torch for R has no %s dtype", d->name);
@@ -461,7 +497,7 @@ SEXP mizu_tensor_export_call(SEXP x) {
   if (!fits)
     Rf_error("torch for R cannot address a dimension, stride or strided "
              "extent past 2^31 - 1");
-  SEXP out = PROTECT(Rf_allocVector(VECSXP, 5));
+  SEXP out = PROTECT(Rf_allocVector(VECSXP, 6));
   SET_VECTOR_ELT(out, 0, R_MakeExternalPtr((void *) g->data, R_NilValue, x));
   SET_VECTOR_ELT(out, 1, Rf_mkString(d->torch));
   SET_VECTOR_ELT(out, 2, tensor_i32s(g->shape, g->ndim));
@@ -469,15 +505,21 @@ SEXP mizu_tensor_export_call(SEXP x) {
     SET_VECTOR_ELT(out, 3, tensor_i32s(g->strides, g->ndim));
     SET_VECTOR_ELT(out, 4, Rf_ScalarInteger((int) span));
   }
+  SET_VECTOR_ELT(out, 5, Rf_ScalarLogical(t->region));
   UNPROTECT(1);
   return out;
 }
 
-/* Tie x to the life of out, a torch tensor over its memory. */
-SEXP mizu_tensor_keep_call(SEXP out, SEXP x) {
+/* Tie x to the life of out, a torch tensor over its memory; alias is a second
+   tensor over the same elements for tensor_origin(), or NULL. */
+SEXP mizu_tensor_keep_call(SEXP out, SEXP x, SEXP alias) {
   if (TYPEOF(out) != EXTPTRSXP) Rf_error("`out` must be a torch tensor");
   tensor_arg(x);
-  R_SetExternalPtrProtected(out, x);
+  SEXP keep = PROTECT(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(keep, 0, x);
+  SET_VECTOR_ELT(keep, 1, alias);
+  R_SetExternalPtrProtected(out, keep);
+  UNPROTECT(1);
   return out;
 }
 

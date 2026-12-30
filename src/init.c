@@ -427,7 +427,7 @@ static const R_CallMethodDef CallEntries[] = {
   MIZU_CALL_ENTRY("mizu_tensor_info", mizu_tensor_info_call, 1),
   MIZU_CALL_ENTRY("mizu_tensor_bytes", mizu_tensor_bytes_call, 1),
   MIZU_CALL_ENTRY("mizu_tensor_export", mizu_tensor_export_call, 1),
-  MIZU_CALL_ENTRY("mizu_tensor_keep", mizu_tensor_keep_call, 2),
+  MIZU_CALL_ENTRY("mizu_tensor_keep", mizu_tensor_keep_call, 3),
 #ifdef MIZU_TEST_HOOKS
   MIZU_CALL_ENTRY("mizu_test_notify_longjmp", mizu_test_notify_longjmp, 1),
   MIZU_CALL_ENTRY("mizu_test_notify_endpoint_failure_set", mizu_test_notify_endpoint_failure_set, 1),
