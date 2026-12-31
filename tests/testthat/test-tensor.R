@@ -569,7 +569,9 @@ test_that("transposed, sliced, scalar, empty and grad tensors cross", {
     )
   }
   for (case in cases) {
+    contiguous <- rev(cumprod(c(1, rev(dim(case)))))[-1L]
     for (y in list(tensor_relay(p, case), tensor_relay(p, list(case))[[1L]])) {
+      expect_identical(tensor_info(y)[["strides"]], contiguous)
       y <- mizu_as_torch(y)
       expect_identical(dim(y), dim(case))
       expect_true(torch::torch_equal(y, case$detach()))

@@ -1441,6 +1441,7 @@ ch.recv(30)
   # a slice that skips elements is gathered at send
   stepped <- mizu_recv(ch, 30)
   expect_tensor(stepped, tensor_floats(seq(1, 40000, 2)), c(200, 100))
+  expect_identical(tensor_info(stepped)[["strides"]], c(100, 1))
 
   small <- mizu_recv(ch, 30)
   expect_length(rc_of(small), 0L)

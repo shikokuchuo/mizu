@@ -37,6 +37,9 @@ tensor_same <- function(x, alias) x$is_set_to(alias)
 #' A Python peer receives a `torch_tensor` as a `torch.Tensor`, and imports
 #' torch when the first one arrives, which can take a few seconds.
 #'
+#' Only the values are sent, not the autograd graph: a tensor that requires grad
+#' arrives with `requires_grad` `FALSE`.
+#'
 #' @section Shared memory:
 #' A large tensor stays in the shared memory region it arrived in. The result
 #' of `mizu_as_torch()` reads and writes that region directly, so an in-place
@@ -56,7 +59,9 @@ tensor_same <- function(x, alias) x$is_set_to(alias)
 #' then shares its memory: use `$clone()` to send a private copy. Any other
 #' `torch_tensor` is copied, including a slice, view, transpose or `$detach()`
 #' of the returned tensor, and the returned tensor itself once an operation
-#' such as `$t_()` has changed its shape or layout in place.
+#' such as `$t_()` has changed its shape or layout in place. A tensor sent on
+#' without a copy keeps its strides, and a copied `torch_tensor` arrives
+#' contiguous.
 #'
 #' A Python peer receives a tensor as the type it was last sent as. To keep
 #' that type, a list element or a task argument is copied if Python sent the

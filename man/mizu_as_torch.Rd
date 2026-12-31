@@ -23,6 +23,9 @@ no tensor package to receive, hold or send on. \code{mizu_as_torch()} makes a
 \details{
 A Python peer receives a \code{torch_tensor} as a \code{torch.Tensor}, and imports
 torch when the first one arrives, which can take a few seconds.
+
+Only the values are sent, not the autograd graph: a tensor that requires grad
+arrives with \code{requires_grad} \code{FALSE}.
 }
 \section{Shared memory}{
 
@@ -46,7 +49,9 @@ So does sending the tensor returned by \code{mizu_as_torch()}, and the receiver
 then shares its memory: use \verb{$clone()} to send a private copy. Any other
 \code{torch_tensor} is copied, including a slice, view, transpose or \verb{$detach()}
 of the returned tensor, and the returned tensor itself once an operation
-such as \verb{$t_()} has changed its shape or layout in place.
+such as \verb{$t_()} has changed its shape or layout in place. A tensor sent on
+without a copy keeps its strides, and a copied \code{torch_tensor} arrives
+contiguous.
 
 A Python peer receives a tensor as the type it was last sent as. To keep
 that type, a list element or a task argument is copied if Python sent the
