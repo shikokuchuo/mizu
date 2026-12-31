@@ -1582,8 +1582,7 @@ static SEXP mizu_view_dispatch_by_magic(SEXP shm_ptr, const char *err_name);
 void mizu_view_shm_finalizer(SEXP ptr) {
   mizu_shm *shm = (mizu_shm *) R_ExternalPtrAddr(ptr);
   if (shm != NULL) {
-    mizu_shm_close_stack(shm, 0);
-    free(shm);
+    mizu_shm_close_heap(shm, 0);
     R_ClearExternalPtr(ptr);
   }
 }

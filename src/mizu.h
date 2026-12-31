@@ -1201,7 +1201,7 @@ SEXP mizu_map_timeout_call(void);
 #ifdef MIZU_TEST_HOOKS
 SEXP mizu_test_map_gather(SEXP, SEXP, SEXP, SEXP, SEXP);
 #endif
-int mizu_map_view_locate(SEXP keeper, char *name, size_t name_cap,
+int mizu_map_view_locate(SEXP keeper, mizu_shm **region,
                          int64_t *off, int *type, int64_t *length,
                          const void **data, int **clean);
 /* rng.c */
@@ -1232,6 +1232,11 @@ SEXP mizu_test_view_table_state(SEXP);
 SEXP mizu_test_view_persistent_name(SEXP, SEXP);
 SEXP mizu_test_view_region_alive(SEXP);
 SEXP mizu_test_view_geometry(void);
+#ifndef _WIN32
+SEXP mizu_test_mapping_hold(SEXP);
+SEXP mizu_test_mapping_drop(void);
+SEXP mizu_test_array_release_offthread(SEXP);
+#endif
 SEXP mizu_test_view_cache_anchor(SEXP);
 SEXP mizu_test_nil_pin(SEXP);
 SEXP mizu_test_batch_anchor(SEXP, SEXP);

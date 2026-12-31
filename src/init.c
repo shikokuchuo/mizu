@@ -451,6 +451,11 @@ static const R_CallMethodDef CallEntries[] = {
   MIZU_CALL_ENTRY("mizu_test_view_persistent_name", mizu_test_view_persistent_name, 2),
   MIZU_CALL_ENTRY("mizu_test_view_region_alive", mizu_test_view_region_alive, 1),
   MIZU_CALL_ENTRY("mizu_test_view_geometry", mizu_test_view_geometry, 0),
+#ifndef _WIN32
+  MIZU_CALL_ENTRY("mizu_test_mapping_hold", mizu_test_mapping_hold, 1),
+  MIZU_CALL_ENTRY("mizu_test_mapping_drop", mizu_test_mapping_drop, 0),
+  MIZU_CALL_ENTRY("mizu_test_array_release_offthread", mizu_test_array_release_offthread, 1),
+#endif
   MIZU_CALL_ENTRY("mizu_test_view_cache_anchor", mizu_test_view_cache_anchor, 1),
   MIZU_CALL_ENTRY("mizu_test_nil_pin", mizu_test_nil_pin, 1),
   MIZU_CALL_ENTRY("mizu_test_batch_anchor", mizu_test_batch_anchor, 2),

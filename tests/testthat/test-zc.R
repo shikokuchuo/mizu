@@ -956,6 +956,21 @@ test_that("view creation unwinds through result ownership transfer", {
   expect_identical(.Call(mizu:::mizu_test_view_region_alive, NULL), FALSE)
 })
 
+test_that("a mapping held in C outlives its view and unmaps once", {
+  skip_if_no_test_hooks()
+  skip_on_os("windows")
+  value <- runif(10000L)
+  view <- .Call(mizu:::mizu_test_view_create, value, 0L)
+  expect_identical(.Call(mizu:::mizu_test_mapping_hold, view), 2L)
+  rm(view)
+  gc_cascade()
+  expect_identical(.Call(mizu:::mizu_test_view_region_alive, NULL), FALSE)
+  expect_identical(
+    .Call(mizu:::mizu_test_mapping_drop),
+    c(1, value[[1L]], 0)
+  )
+})
+
 test_that("a created view retains the views it emits as remote leaves", {
   skip_if_no_test_hooks()
   create <- function(x) .Call(mizu:::mizu_test_view_create, x, 0L)

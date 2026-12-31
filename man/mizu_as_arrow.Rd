@@ -43,8 +43,8 @@ double, integer, \code{integer64}, raw, and character views (raw as \code{uint8}
 character as \code{large_string}). This covers any column backed by a shared
 region (the frame's own columns, columns referencing another region, received
 views assembled into a data frame, and the output of a \code{\link[=mizu_map]{mizu_map()}} collected
-with \code{.collect = "view"}), with one reference held per region. A region whose
-producer has exited affects only its own columns, which fall back to copying.
+with \code{.collect = "view"}), with one reference held per region, and it holds
+after the process that sent the data has exited.
 Everything else (factors, Date, POSIXct and difftime columns, logical
 vectors, and materialized or never-shared columns) is copied, per column
 through \code{nanoarrow::as_nanoarrow_array()}. The copy gives the same Arrow type

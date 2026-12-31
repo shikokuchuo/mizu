@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="c6247807611db2aaa867f521035d1fdfadcb7728"  # libmizu: Carry a tensor's home beside a REF identifier
+PIN="a33efe6ec2e1be15301f7320c90eda94aa166256"  # libmizu: Let several holders share one region mapping
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

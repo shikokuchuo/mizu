@@ -222,10 +222,9 @@ appended to by a run; results and history live in Git.
   materialized, or the row silently measures a copy or serialize tier.
 - Arrow rows (`arrow-bench.R`) use a 2e5-row, five-column table (double, int32,
   string, dictionary, timestamp), about 6 MB as a frame; the small-table round
-  trip has an irreducible floor of about 51 us, the nanoarrow pull. Two fixture
-  traps: the source region's producer must still be alive at the export, and
-  `arrow_table(as.data.frame(tab))` hands the same buffers back, so it is not a
-  fresh-table control.
+  trip has an irreducible floor of about 51 us, the nanoarrow pull. A fixture
+  trap: `arrow_table(as.data.frame(tab))` hands the same buffers back, so it is
+  not a fresh-table control.
 
 ### Floors, gaps and dropped approaches
 

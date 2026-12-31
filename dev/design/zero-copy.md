@@ -119,6 +119,9 @@ The layout write runs R code (serialized leaves) between the checkout and `mizu_
 
 ## Standalone views: the keeper chain
 
+Two counts: the region refcount in the shared header stops the producer from recycling the region, and `mizu_shm.refs`, local to the process, stops the mapping from being unmapped.
+A view's shm extptr is one holder of the mapping, and its finalizer drops that hold (`mizu_shm_close_heap`). C code that keeps the memory past the view takes both counts while the view is reachable, on a mapping whose page 0 is writable (every counted view or creator mapping), and drops the region count only in the process that took it.
+The host copies that the producer wraps `memcpy` hold no reference and never reach a counted close.
 A `mizu_view_create()` producer owns its region name through R objects only: `view -> shm extptr -> host extptr`, the host finalizer unlinking the name.
 A view emitted by reference into the region being written (a tag-33 remote leaf, or an identifier from a `Serialized_state` method inside an attribute blob, closure or environment) has its data1 keeper consed onto a list anchored in the new host extptr's protected slot (`mizu_view_emit`),
 so the referenced name lives exactly as long as the referring producer, recursively.

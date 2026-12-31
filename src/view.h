@@ -213,7 +213,7 @@ static inline int mizu_view_root_type(SEXP x) {
 }
 
 /* SHM extptr finalizers, defined alongside the wrap constructors that
-   register them: mizu_view_shm_finalizer releases this side's mapping only;
+   register them: mizu_view_shm_finalizer drops one hold on this side's mapping only;
    mizu_view_host_finalizer releases the SHM name/handle via
    mizu_shm_host_release. */
 void mizu_view_shm_finalizer(SEXP ptr);

@@ -719,6 +719,84 @@ test_that("mizu_as_arrow holds the region past the frame", {
   expect_identical(rc_of(v)[1L], base)
 })
 
+test_that("an export keeps its values while the region's producer sends on", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("nanoarrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  x <- runif(6000)
+  s <- rep(c("a", "b", NA), 2000)
+  mizu_send(p$host, data.frame(x = x, s = s))
+  out <- mizu_recv(p$peer, 5)
+  src <- view_name(out)
+  ex <- arrow_export(list(out$x, out$s))
+  expect_identical(ex$kinds, arrow_kinds("double", "string"))
+  reused <- function() {
+    names <- character()
+    for (i in 1:20) {
+      mizu_send(p$host, data.frame(x = -x, s = rep("z", 6000)))
+      got <- mizu_recv(p$peer, 5)
+      names <- c(names, view_name(got))
+      rm(got)
+      gc()
+    }
+    src %in% names
+  }
+  rm(out)
+  gc_cascade()
+  expect_identical(reused(), FALSE)
+  expect_identical(array_value(ex$arrays[[1L]], nanoarrow::na_double()), x)
+  expect_identical(
+    array_value(ex$arrays[[2L]], nanoarrow::na_large_string()),
+    s
+  )
+  rm(ex)
+  gc_cascade()
+  expect_identical(reused(), TRUE)
+})
+
+test_that("exports of one region release independently, in either order", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  df <- prov_frame()
+  out <- prov_recv(p, arrow::arrow_table(df))
+  src <- view_name(out)
+  v <- out$x
+  base <- rc_of(v)[1L]
+  for (first in 1:2) {
+    tabs <- lapply(1:2, function(i) arrow::as_arrow_table(mizu_as_arrow(out)))
+    expect_identical(rc_of(v)[1L], base + 2L)
+    tabs[[first]] <- NULL
+    gc_cascade()
+    expect_identical(rc_of(v)[1L], base + 1L)
+    back <- prov_back(p, tabs[[1L]])
+    expect_identical(col_regions(back), rep(src, 3L))
+    expect_identical(as.data.frame(tabs[[1L]]), df)
+    rm(tabs, back)
+    gc_cascade()
+    expect_identical(rc_of(v)[1L], base)
+  }
+})
+
+test_that("an export releases its region off the R thread", {
+  skip_if_no_test_hooks()
+  skip_on_os("windows")
+  skip_if_not_installed("nanoarrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  x <- runif(6000)
+  mizu_send(p$host, x)
+  v <- mizu_recv(p$peer, 5)
+  base <- rc_of(v)[1L]
+  ex <- arrow_export(list(v))
+  expect_identical(rc_of(v)[1L], base + 1L)
+  .Call(mizu:::mizu_test_array_release_offthread, ex$arrays[[1L]])
+  expect_identical(rc_of(v)[1L], base)
+  expect_identical(v[], x)
+})
+
 test_that("mizu_as_arrow converts the copy-path classes", {
   skip_on_cran_arrow()
   skip_if_not_installed("arrow")
@@ -1138,7 +1216,7 @@ test_that("a materialized remote column copies", {
   expect_identical(col, x)
 })
 
-test_that("a dead referenced region degrades only its own columns", {
+test_that("a frame keeps its values after a referenced region's end closes", {
   skip_on_cran_arrow()
   skip_if_not_installed("arrow")
   p1 <- channel_pair()
@@ -1469,14 +1547,16 @@ test_that("the provenance registry caps admission and unregisters", {
     mizu_as_arrow(out)
   })
   # past the cap an export carries no provenance: its columns copy
-  back <- prov_back(p, arrow::as_arrow_table(mizu_as_arrow(out)))
-  expect_false(src %in% col_regions(back))
+  late <- prov_recv(p, arrow::arrow_table(prov_frame()))
+  late_src <- view_name(late)
+  back <- prov_back(p, arrow::as_arrow_table(mizu_as_arrow(late)))
+  expect_false(late_src %in% col_regions(back))
   back <- prov_back(p, arrow::as_arrow_table(held[[1L]]))
   expect_identical(col_regions(back), rep(src, 3L))
   rm(held, back)
   gc_cascade()
-  back <- prov_back(p, arrow::as_arrow_table(mizu_as_arrow(out)))
-  expect_identical(col_regions(back), rep(src, 3L))
+  back <- prov_back(p, arrow::as_arrow_table(mizu_as_arrow(late)))
+  expect_identical(col_regions(back), rep(late_src, 3L))
 })
 
 test_that("a forked child starts with an empty provenance registry", {
@@ -2532,7 +2612,7 @@ test_that("a list-view column takes the copy path", {
   expect_identical(arrow_export(df)$kinds[[2L]], arrow_kinds("copy"))
 })
 
-test_that("a dead producer degrades only its own columns to the copy path", {
+test_that("an export still borrows after its producer exits", {
   skip_on_os("windows") # kernel objects have no unlink step to observe
   skip_if_not_installed("nanoarrow")
   skip_if_no_child_mizu()
@@ -2540,14 +2620,15 @@ test_that("a dead producer degrades only its own columns to the copy path", {
     set.seed(42)
     mizu_send(ch, runif(40000))
     set.seed(43)
-    mizu_send(ch, runif(40000))
+    mizu_send(ch, data.frame(b = runif(40000)))
     # hold until the host has both views — exiting earlier unlinks the
     # regions ahead of a slow host's recv (valgrind CI gate)
     mizu_recv(ch, 30)
   }))
   on.exit(mizu_close(ch))
   v1 <- mizu_recv(ch, 30)
-  v2 <- mizu_recv(ch, 30)
+  frame <- mizu_recv(ch, 30)
+  v2 <- frame$b
   expect_true(is_view(v1))
   mizu_send(ch, NULL)
   # the peer quits after its sends; its region names unlink at exit
@@ -2556,7 +2637,7 @@ test_that("a dead producer degrades only its own columns to the copy path", {
       tryCatch(
         .Call(
           mizu:::mizu_region_open,
-          .Call(mizu:::mizu_zc_view_name, v1),
+          view_name(frame),
           FALSE
         ),
         error = function(e) e
@@ -2566,12 +2647,22 @@ test_that("a dead producer degrades only its own columns to the copy path", {
   ))
   df <- data.frame(a = v1, b = v2)
   ex <- arrow_export(df)
-  expect_identical(ex$kinds, arrow_kinds("double_copy", "double_copy"))
-  # the values still read off the surviving consumer mappings
+  expect_identical(ex$kinds, arrow_kinds("double", "double"))
   set.seed(42)
-  expect_identical(df$a[], runif(40000))
+  a <- runif(40000)
   set.seed(43)
-  expect_identical(df$b[], runif(40000))
+  b <- runif(40000)
+  skip_if_not_installed("arrow")
+  tab <- arrow::as_arrow_table(mizu_as_arrow(frame))
+  rm(df, v1, v2, frame)
+  gc_cascade()
+  dbl <- nanoarrow::na_double()
+  expect_identical(array_value(ex$arrays[[1L]], dbl), a)
+  expect_identical(array_value(ex$arrays[[2L]], dbl), b)
+  # no peer can open the region by name now, so the column crosses by value
+  p <- channel_pair()
+  on.exit(channel_end(p), add = TRUE)
+  expect_identical(prov_back(p, tab)$b[], b)
 })
 
 test_that("arrow_ptype keeps dictionary and int64 column forms", {

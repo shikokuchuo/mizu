@@ -155,10 +155,10 @@ void mizu_arrow_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
    and the class-only integer64 mark). Every region-backed column locates
    uniformly through its own view identifier (a bare root by magic, a path
    through mizu_view_path_entry); a `.collect = "view"` map output locates
-   through its keeper, the map handle, and borrows through an uncounted
-   mapping of the map region. Returns the per-column arrow_export_kind codes
-   and fills every nonzero column's pre-allocated ArrowArray in place, one counted
-   loan per distinct layout region. An export with a column that is a
+   through its keeper, the map handle. Returns the per-column
+   arrow_export_kind codes and fills every nonzero column's pre-allocated
+   ArrowArray in place, holding each distinct view mapping once, with a region
+   count except on a map region. An export with a column that is a
    depth-1 leaf of an MIZL root joins the provenance registry
    (process-global, capped, unregistered at the holder's last release) for
    the send side's remote-leaf match; a map output area and a copy never
