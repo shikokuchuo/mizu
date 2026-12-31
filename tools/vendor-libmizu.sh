@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="a33efe6ec2e1be15301f7320c90eda94aa166256"  # libmizu: Let several holders share one region mapping
+PIN="1a2a9be7ee7146882c96ab146aba4c10b05d4fc7"  # libmizu: Add MIZT tensor interop (#56)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
