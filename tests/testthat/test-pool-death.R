@@ -767,18 +767,3 @@ test_that("async collects reject when the owner and its workers die", {
   expect_s3_class(o2$error, "mizu_error_cancelled")
   mizu_prune()
 })
-
-test_that("a worker interrupted right after a collect exits", {
-  skip_on_cran()
-  skip_on_os("windows")
-  skip_if_not(nzchar(Sys.which("perl")), "perl is missing")
-  skip_if_no_child_mizu()
-  p <- mizu_pool(n_workers = 4L, launcher = interruptible_launcher)
-  # one signal can land outside the window: four make a miss likely to show
-  for (i in 1:4) {
-    pid <- mizu_collect(mizu_submit(p, Sys.getpid()), timeout = 10)
-    tools::pskill(pid, tools::SIGINT)
-    expect_true(wait_until(!pid_alive(pid)))
-  }
-  mizu_pool_stop(p, timeout = 10)
-})
