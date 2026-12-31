@@ -92,6 +92,11 @@ appended to by a run; results and history live in Git.
   five samples moved by several percent with the point at which a collection
   fell, while the long-run mean moved by about 1%. Its recorded values from
   before the row was settled are not comparable with later ones.
+- The pipelined pool row is settled for the same reason. Unsettled, two builds
+  whose long-run means agreed within 2% read up to 5% apart in either
+  direction, with every pair on the same side: the build fixed where the
+  collections fell. Its recorded values from before the row was settled are
+  not comparable with later ones.
 - Every row that is not `settled` keeps GC time inside the clock, because GC is part of the
   workload. `mizu-bench.R` reduces a row to a `bench::mark` median and
   `mizu-mirai-bench.R` to a best of three, and a median reads well below a

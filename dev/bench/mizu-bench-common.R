@@ -400,7 +400,8 @@ group_pipelined <- function(n = 10000L, k = 10L) {
         ),
         "one worker, submit n tasks of 1L then collect n",
         c("core", "pool"),
-        rate = TRUE
+        rate = TRUE,
+        settled = TRUE
       ),
       # exprs is built once outside the timed loop, as a real caller hoists it.
       bench_row(
