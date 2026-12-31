@@ -59,7 +59,7 @@ So mizu, like pymizu, uses neither form for a descriptor whose home differs from
 
 The identifier of a list element has a path (`name[1]`), which its reader follows through the list layout. `mizu_zc_ref_id()`, shared by the top-level REF and the interchange ref gate, therefore needs `MIZU_CAP_MIZL` as well as `MIZU_CAP_MIZT` for such a tensor (`mizu_tensor_is_leaf()`), and `MIZU_CAP_MIZT` alone for the root of its own region. Without the bit the tensor is copied. `MIZU_CAP_MIZL_REF` has no part in this: it covers the remote leaves of a list directory.
 
-A tensor reached any other way (environment, closure, attribute, pairlist) meets `mizu_view_persist_reject`, the persist hook on every output stream, whose check (`mizu_persist_check` in `src/bounded.c`) raises `mizu_error_not_portable`.
+A tensor that is an element of a nested pairlist crosses as the same list element does, since the layout walks the pairlist as a list. A tensor reached any other way (environment, closure, attribute, including a pairlist's own attribute) meets `mizu_view_persist_reject`, the persist hook on every output stream, whose check (`mizu_persist_check` in `src/bounded.c`) raises `mizu_error_not_portable`.
 The same check refuses Arrow data (`arrow.md`).
 The `mizu_map()` descriptor is such a stream, so a map returns tensors but does not take them.
 
@@ -104,6 +104,8 @@ Top-level, nested-task and `mizu_view_create()` writes carry the matching plan; 
 The string walks take one `STRING_PTR_RO` call per walk on R >= 4.5 via view.h's `mizu_view_str_base`/`mizu_view_str_elt` (ALTREP keeps STRING_ELT — a data-pointer request could materialize a view);
 the residual R-vs-pymizu string-stage gap is libR's call-based CHARSXP accessors (LENGTH/R_CHAR), the public-API floor (the Calibration section of `dev/bench/notes.md`).
 Top-level pairlists stay on the serialize tiers (MIZL coerces LISTSXP to VECSXP; an S4 pairlist would lose the bit in the coercion).
+A pairlist nested in a list is coerced: it arrives as a list when the whole value rides MIZL, and as a pairlist on the serialize tiers.
+Keeping its type would make it a serialized leaf, which copies its vectors instead of viewing them and refuses the tensors and Arrow data in it, as neither has a serialized form.
 
 ## Lifetime (cross-process refcount)
 

@@ -1861,6 +1861,20 @@ test_that("a nested table crosses a channel as a frame leaf", {
   expect_identical(out[[2L]], 1L)
 })
 
+test_that("a table in a nested pairlist crosses", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  m <- arrow_matrix()
+  for (pad in list(1, runif(1e5))) {
+    mizu_send(p$host, list(pairlist(m$tab), pad))
+    out <- mizu_recv(p$peer, 5)
+    expect_identical(out[[1L]][[1L]], m$want)
+    expect_equal(out[[2L]], pad)
+  }
+})
+
 test_that("a refused list leaves its reader unread", {
   skip_on_cran_arrow()
   skip_if_not_installed("arrow")

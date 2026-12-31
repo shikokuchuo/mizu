@@ -62,6 +62,11 @@ The blocking collect verbs' refusal ("one consumer per result") is `mizu_r_notif
 The task kind settles the scan's preset `value` (a `mizu_caught` box rejects; the call-site settle of an already-terminal task falls back to `mizu_pool_collect_settle` — every failure boxed,
 no handler frame per task); the collective forms keep one tryCatch per collection.
 
+## Owner death
+
+The core arm and the task announce cancel an orphaned pool's live tasks before the re-check that follows them, so a drain the owner's death woke finds every waiter terminal and rejects it with `mizu_error_cancelled`, as does an enroll after the death.
+A submit that races that cancel can publish after it, and its promise may then never settle.
+
 ## Discipline
 
 Discipline: the enroll runs ahead of `promise()`'s action (it converts action errors into rejections, but a conflict, a spin channel or a stale task is a call-site error),

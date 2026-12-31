@@ -722,3 +722,63 @@ test_that("a killed worker's claimed task reads died at the state verb", {
   expect_s3_class(err, "mizu_error_worker_died")
   expect_true(mizu_pool_stop(p, timeout = 10))
 })
+
+test_that("async collects reject when the owner and its workers die", {
+  skip_if_no_promises()
+  skip_if_no_child_mizu()
+  o <- orphanable_pool()
+  s <- mizu_pool_attach(o[["token"]])
+  gate <- tfile()
+  hold <- function() {
+    mizu_submit(
+      s,
+      while (!file.exists(gate)) {
+        Sys.sleep(0.05)
+      },
+      gate = gate
+    )
+  }
+  obs <- list(
+    single = observe(mizu_collect_async(hold())),
+    all = observe(mizu_collect_all_async(list(hold(), hold()))),
+    any = observe(mizu_collect_any_async(list(hold(), hold()))),
+    map = observe(promises::as.promise(mizu_map(
+      s,
+      1:4,
+      function(i, gate) {
+        while (!file.exists(gate)) {
+          Sys.sleep(0.05)
+        }
+      },
+      gate = gate
+    )))
+  )
+  sync <- hold()
+  late <- hold()
+  lapply(o[["pids"]], kill_hard)
+  expect_true(pump_settled(obs, stall = 10))
+  expect_all_equal(
+    vapply(obs, function(x) inherits(x$error, "mizu_error_cancelled"), NA),
+    TRUE
+  )
+  expect_error(mizu_collect(sync, timeout = 0), class = "mizu_error_cancelled")
+  o2 <- observe(mizu_collect_async(late))
+  expect_true(pump_settled(list(o2), stall = 10))
+  expect_s3_class(o2$error, "mizu_error_cancelled")
+  mizu_prune()
+})
+
+test_that("a worker interrupted right after a collect exits", {
+  skip_on_cran()
+  skip_on_os("windows")
+  skip_if_not(nzchar(Sys.which("perl")), "perl is missing")
+  skip_if_no_child_mizu()
+  p <- mizu_pool(n_workers = 4L, launcher = interruptible_launcher)
+  # one signal can land outside the window: four make a miss likely to show
+  for (i in 1:4) {
+    pid <- mizu_collect(mizu_submit(p, Sys.getpid()), timeout = 10)
+    tools::pskill(pid, tools::SIGINT)
+    expect_true(wait_until(!pid_alive(pid)))
+  }
+  mizu_pool_stop(p, timeout = 10)
+})

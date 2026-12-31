@@ -237,6 +237,50 @@ parked_pool <- function(n_workers, ...) {
   p
 }
 
+# A pool owned by another process, with one worker: its join token and the
+# pids to kill, owner first.
+orphanable_pool <- function() {
+  f <- tfile()
+  mizu:::mizu_spawn(sprintf(
+    '
+    library(mizu)
+    p <- mizu_pool(n_workers = 1L, max_submitters = 2L)
+    writeLines(c(mizu_pool_info(p)$token, as.character(Sys.getpid()),
+                 as.character(mizu_pool_dump(p)$workers$pid[1L])), %s)
+    Sys.sleep(60)
+  ',
+    deparse(f)
+  ))
+  testthat::expect_true(wait_for_file(f, timeout = 30))
+  testthat::expect_true(wait_until(length(readLines(f)) == 3L))
+  lines <- readLines(f)
+  list(token = lines[[1L]], pids = as.integer(lines[-1L]))
+}
+
+# A background job starts with SIGINT ignored, and R keeps it that way: the
+# exec shim restores the default first.
+interruptible_launcher <- function(token, slot) {
+  expr <- sprintf(
+    ".libPaths(c(%s)); mizu:::worker_main('%s', %dL)",
+    paste(sQuote(.libPaths(), FALSE), collapse = ", "),
+    token,
+    as.integer(slot)
+  )
+  system2(
+    "perl",
+    shQuote(c(
+      "-e",
+      '$SIG{INT} = "DEFAULT"; exec @ARGV',
+      mizu:::rscript_path(),
+      "-e",
+      expr
+    )),
+    stdout = FALSE,
+    stderr = FALSE,
+    wait = FALSE
+  )
+}
+
 pool_stats_parked <- function(p, n) {
   pool_wait_parked(p, n)
   mizu_pool_stats(p)
