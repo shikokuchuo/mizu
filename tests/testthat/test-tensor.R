@@ -198,22 +198,11 @@ test_that("a reference carries its sender's home", {
   p <- channel_pair(arena_size = 0)
   on.exit(channel_end(p))
   home <- function(x) tensor_info(x)[["home"]]
-  # x sent as the first message of a fresh channel, its slot's home rewritten
-  sent_with <- function(x, home, read) {
-    q <- channel_pair()
-    on.exit(channel_end(q))
-    mizu_send(q$host, x)
-    nm <- .Call(mizu:::mizu_channel_stat, q$host)[["name"]]
-    rw <- .Call(mizu:::mizu_region_open, nm, TRUE)
-    .Call(mizu:::mizu_poke, rw, 512 + 8, as.raw(home))
-    read(q)
-  }
-  recv <- function(q) mizu_recv(q$peer, 5)
   bytes <- tensor_f32(20000)
   root <- tensor_relay(p, tensor_make(bytes))
   leaf <- tensor_relay(p, list(1, tensor_make(bytes)))[[2L]]
   for (y in list(root, leaf)) {
-    z <- sent_with(y, 1L, recv)
+    z <- tensor_sent_as(y, 1L)
     expect_identical(home(z), 1L)
     expect_identical(tensor_id(z), tensor_id(y))
     # a relay passes it on, and the region keeps its own
@@ -221,11 +210,18 @@ test_that("a reference carries its sender's home", {
     expect_identical(home(again), 1L)
     expect_tensor(again, bytes, 20000)
     expect_identical(home(y), 2L)
-    expect_identical(home(tensor_relay(p, list(z))[[1L]]), 2L)
-    sent_with(y, 3L, expect_corrupt_recv)
+    # a list element's reference has no home, so only the region's own fits
+    copied <- tensor_relay(p, list(z))[[1L]]
+    expect_identical(home(copied), 1L)
+    expect_false(tensor_id(copied) == tensor_id(y))
+    expect_tensor(copied, bytes, 20000)
+    kept <- tensor_relay(p, list(y))[[1L]]
+    expect_identical(home(kept), 2L)
+    expect_identical(tensor_id(kept), tensor_id(y))
+    tensor_sent_as(y, 3L, expect_corrupt_recv)
   }
   x <- tensor_relay(p, runif(20000))
-  sent_with(x, 1L, expect_corrupt_recv)
+  tensor_sent_as(x, 1L, expect_corrupt_recv)
 })
 
 test_that("a tensor outside a list is an error, not a null pointer", {
@@ -379,6 +375,48 @@ test_that("a foreign pool task takes and returns tensors", {
   expect_tensor(y, bytes, 20000)
   expect_tensor(run(list(y), "MIZT", "MIZL", "TASKREF")[[1L]], bytes, 20000)
   expect_error(run(tensor_make(bytes)), "a tensor, which the peer cannot read")
+})
+
+test_that("a foreign call or list keeps the sender's home", {
+  pool <- pool_pair()
+  on.exit(pool_end(pool))
+  run <- function(x) {
+    ident <- py_ident(caps("MIZT", "MIZL", "MIZL_REF", "TASKREF"))
+    spec <- mizu_call("base::identity", x)
+    t <- .Call(mizu:::mizu_pool_submit_spec, pool$ctrl, spec, Inf, ident)
+    pool_step(pool)
+    mizu_collect(t, 5)
+  }
+  p <- channel_pair(arena_size = 0)
+  on.exit(channel_end(p), add = TRUE)
+  # the last peer reads no remote leaf, which a copy does not need
+  full <- foreign_pair(caps("MIZT", "MIZL", "MIZL_REF"), arena_size = 0)
+  on.exit(channel_end(full), add = TRUE)
+  layout <- foreign_pair(caps("MIZT", "MIZL"), arena_size = 0)
+  on.exit(channel_end(layout), add = TRUE)
+  # an element of a list region has an identifier at either size
+  for (n in c(16, 20000)) {
+    bytes <- tensor_f32(n)
+    y <- tensor_relay(p, list(1, tensor_make(bytes)))[[2L]]
+    z <- tensor_sent_as(y, 1L)
+    expect_identical(tensor_id(z), tensor_id(y))
+    copies <- list(
+      run(z),
+      run(list(z, 1))[[1L]],
+      tensor_relay(full, list(z, 1))[[1L]],
+      tensor_relay(layout, list(z, 1))[[1L]]
+    )
+    for (x in copies) {
+      expect_tensor(x, bytes, n)
+      expect_identical(tensor_info(x)[["home"]], 1L)
+      expect_false(identical(tensor_id(x), tensor_id(y)))
+    }
+    kept <- list(run(y), run(list(y, 1))[[1L]])
+    for (x in kept) {
+      expect_identical(tensor_info(x)[["home"]], 2L)
+      expect_identical(tensor_id(x), tensor_id(y))
+    }
+  }
 })
 
 test_that("a hostile tensor leaf is refused", {
@@ -638,6 +676,14 @@ test_that("a converted tensor is sent as a torch tensor, whatever it was", {
   expect_false(identical(tensor_id(leaf), tensor_id(y)))
   expect_identical(tensor_info(root)[["home"]], 1L)
   expect_identical(tensor_info(leaf)[["home"]], 1L)
+
+  # a torch region last sent as a numpy array
+  y <- tensor_relay(p, tensor_make(tensor_f32(20000), home = 1L))
+  z <- mizu_as_torch(tensor_sent_as(y, 2L))
+  expect_identical(tensor_info(tensor_relay(p, z))[["home"]], 1L)
+  leaf <- tensor_relay(p, list(z))[[1L]]
+  expect_identical(tensor_info(leaf)[["home"]], 1L)
+  expect_tensor(leaf, tensor_f32(20000), 20000)
 })
 
 test_that("a clone of the converted tensor does not keep the region", {

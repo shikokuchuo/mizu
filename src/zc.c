@@ -587,8 +587,7 @@ static size_t mizu_zc_tree_walk_fx(SEXP x, uint32_t caps, mizu_zc_probe *p,
     return lazy ? 0 : total;
   }
   case EXTPTRSXP: {
-    const int region =
-      mizu_tensor_keeper(mizu_tensor_leaf_value(x)) != R_NilValue;
+    const int region = mizu_tensor_by_ref(mizu_tensor_leaf_value(x));
     const uint32_t need = MIZU_CAP_MIZT | (region ? MIZU_CAP_MIZL_REF : 0);
     p->tensor = mizu_tensor_check(x);
     p->region |= region;

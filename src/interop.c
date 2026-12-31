@@ -1761,8 +1761,10 @@ static void ixw_node(mizu_ixw *w, SEXP x) {
       IXW_PUT(w, mizu_ix_put_ref, CHAR(cs), (uint32_t) LENGTH(cs));
       return;
     }
-    SEXP id = PROTECT(mizu_zc_ref_id(x, MIZU_VIEW_REF_SPAN_MAX,
-                                    w->h != NULL, w->caps));
+    SEXP id = PROTECT(mizu_tensor_check(x) && !mizu_tensor_by_ref(x) ?
+                        R_NilValue :
+                        mizu_zc_ref_id(x, MIZU_VIEW_REF_SPAN_MAX,
+                                       w->h != NULL, w->caps));
     if (id != R_NilValue) {
       SEXP cs = STRING_ELT(id, 0);
       IXW_PUT(w, mizu_ix_put_ref, CHAR(cs), (uint32_t) LENGTH(cs));

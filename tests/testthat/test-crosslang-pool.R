@@ -238,6 +238,43 @@ test_that("Python workers take and return tensors, nested or alone", {
   expect_identical(y$n, 20000L)
 })
 
+test_that("a relayed tensor reaches Python as the type last sent", {
+  py <- skip_if_no_pymizu()
+  skip_if_no_pytorch(py)
+  launcher <- mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  p <- mizu_pool(1L, launcher = launcher)
+  on.exit(mizu_pool_stop(p))
+  ch <- mizu_channel(
+    "
+x = ch.recv(30)
+ch.send(x)
+ch.send(x.numpy())
+for _ in range(2):
+    x = ch.recv(30)
+    ch.send(type(x[0] if isinstance(x, list) else x).__name__)
+ch.recv(30)
+",
+    launcher = launcher
+  )
+  mizu_send(ch, tensor_make(tensor_f32(20000), home = 1))
+  tensor <- mizu_recv(ch, 60)
+  array <- mizu_recv(ch, 30)
+  expect_identical(tensor_id(array), tensor_id(tensor))
+  type <- function(x, source) {
+    call <- mizu_call(NULL, x, .source = source)
+    mizu_collect(mizu_submit_call(p, call), 60)
+  }
+  expect_identical(type(tensor, "type(_1).__name__"), "Tensor")
+  expect_identical(type(array, "type(_1).__name__"), "ndarray")
+  expect_identical(type(list(array), "type(_1[0]).__name__"), "ndarray")
+  for (x in list(array, list(array))) {
+    mizu_send(ch, x)
+    expect_identical(mizu_recv(ch, 30), "ndarray")
+  }
+  mizu_send(ch, 0)
+  expect_true(mizu_close(ch, timeout = 10))
+})
+
 test_that("a worker killed mid-task leaks one bounded count, REFHELD set", {
   py <- skip_if_no_pymizu()
   launcher <- mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)

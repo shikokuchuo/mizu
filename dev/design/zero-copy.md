@@ -40,7 +40,7 @@ The hooks' state for one send is `mizu_zc_leaves` in `src/mizu.h` (the by-value 
 
 A top-level tensor has its own gate (`mizu_tensor_stage_r`, ahead of Arrow): REF for a region-backed descriptor, else a MIZT region past the zc gate, else the 0x14 `'I'` stream. A torch tensor goes by value unless it is an unchanged `mizu_as_torch()` result, which `tensor_origin()` replaces with its descriptor.
 torch for R exposes no storage offset, so the test is `$is_set_to()` against an alias (a `torch_as_strided()` view made at conversion): same storage, offset, shape and strides.
-Such a REF carries home 1, and in a list tree the leaf `value` hook makes the replacement only when the region's own home is 1, as a remote leaf cannot carry another.
+Such a REF carries home 1, and in a list tree the leaf `value` hook makes the replacement only when the region's own home and the descriptor's are both 1: a remote leaf cannot carry another, and a copy would take the descriptor's.
 A torch send makes two upcalls (`tensor_meta`, then `tensor_raw` or `tensor_fill` in `R/tensor.R`); the dtype crosses between R and C by name through one table.
 Up to `TENSOR_RAW_MAX` the elements come back as a raw vector (`tensor_raw`: a contiguous clone, exported whole) and C copies them, at any alignment: a `$` on a torch tensor costs more than the two extra copies, and the adapter calls `torch_*()` functions wherever one exists for the same reason.
 The clone is what makes the export exact on released torch, whose `buffer_from_torch_tensor()` reads a storage from its start and counts bytes in an `int`.
@@ -48,13 +48,14 @@ Past it torch writes into the destination (`tensor_fill`), and never sees an una
 `mizu_as_torch()` ties the descriptor and, for a region, the alias to the torch tensor through that external pointer's protected field (`mizu_tensor_keep`), not an attribute: torch's `$clone()` and `$detach()` copy attributes, so a private clone would pin the region.
 
 In a list tree a tensor is a leaf of its own. It has no serialized form, so `mizu_zc_probe` flags a tree that holds one, and a flagged tree (`plan->leaf_tree`) takes the layout at any size on a same-language handle, whatever its views, and without the churn check.
-In a flagged same-language tree a lazy ALTREP sibling is a serialized leaf, where it vetoes any other tree. A region-backed descriptor is a remote leaf; the size pass records each by-value tensor in the plan's `mizu_zc_leaves`, so the write pass makes no second metadata upcall.
+In a flagged same-language tree a lazy ALTREP sibling is a serialized leaf, where it vetoes any other tree. A region-backed descriptor is a remote leaf when it still has its region's home; the size pass records each by-value tensor in the plan's `mizu_zc_leaves`, so the write pass makes no second metadata upcall.
 Arrow data flags a tree separately: with no tensor beside it the size gate and the churn check still apply, and the copy tiers come next. Only when they decline does it force the layout, with `leaf_tree` set as for a tensor.
 A foreign tree needs `MIZU_CAP_MIZT`, plus `MIZU_CAP_MIZL_REF` for a region-backed leaf, and only name attributes on the lists that hold a tensor; otherwise the `'I'` writer takes it.
 It also keeps the size gate, its tensors' bytes included, unless one is region-backed: a small tree takes the `'I'` stream, whose scalars reach Python as scalars, where a layout leaf is a length-1 array.
 A list whose names are its only attribute has a portable attribute blob whatever its elements are (`ix_names_encodable`).
 
 A tensor REF carries the descriptor's home in the low byte of its aux (`mizu_tensor_home_get`), and `mizu_zc_ref_read` stores a nonzero one in the new descriptor (`mizu_tensor_home_set`), so a relay through R keeps the type its sender held, whatever home the region records. A home past the last, or one on a target that is not a tensor, is a corrupt slot. The `'I'` ref leaf (0x13) and a remote leaf have no home field: a tensor that crosses in either one takes the region's home.
+So mizu, like pymizu, uses neither form for a descriptor whose home differs from its region's, and copies it with its own home. `mizu_tensor_by_ref()` is the one predicate: the layout probe's capability need, the size and write passes and the interchange ref gate all ask it. A region with home 0 differs from every descriptor home but 0, because each reader picks its own type for it.
 
 A tensor reached any other way (environment, closure, attribute, pairlist) meets `mizu_view_persist_reject`, the persist hook on every output stream, whose check (`mizu_persist_check` in `src/bounded.c`) raises `mizu_error_not_portable`.
 The same check refuses Arrow data (`arrow.md`).

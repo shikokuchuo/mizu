@@ -781,6 +781,9 @@ SEXP mizu_tensor_name(SEXP x);
    0 keeps the layout's. -1 for no such home, or a home on anything else. */
 uint8_t mizu_tensor_home_get(SEXP x);
 int mizu_tensor_home_set(SEXP x, uint8_t home);
+/* Whether x can cross as a list or call-spec reference, which has no home
+   field: a region-backed descriptor whose home is its region's own. */
+int mizu_tensor_by_ref(SEXP x);
 /* A fresh descriptor over a mapped region, or over a copy of stream bytes. */
 SEXP mizu_tensor_wrap(const mizu_mizt_geom *geom, int32_t index, SEXP keeper);
 SEXP mizu_tensor_from_wire(const unsigned char *layout, size_t size);

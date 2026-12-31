@@ -56,8 +56,13 @@ tensor_same <- function(x, alias) x$is_set_to(alias)
 #' then shares its memory: use `$clone()` to send a private copy. Any other
 #' `torch_tensor` is copied, including a slice, view, transpose or `$detach()`
 #' of the returned tensor, and the returned tensor itself once an operation
-#' such as `$t_()` has changed its shape or layout in place. It is also copied
-#' as a list element if it was last sent from Python as a numpy array.
+#' such as `$t_()` has changed its shape or layout in place.
+#'
+#' A Python peer receives a tensor as the type it was last sent as. To keep
+#' that type, a list element or a task argument is copied if Python sent the
+#' tensor on as another type than it was first sent as, such as a
+#' `torch.Tensor` sent on as a numpy array. The tensor returned by
+#' `mizu_as_torch()` is copied there if Python last sent it as a numpy array.
 #'
 #' A tensor is sent only as the value itself or as a list element. One held in
 #' an environment, a closure or an attribute is an error. A function run by

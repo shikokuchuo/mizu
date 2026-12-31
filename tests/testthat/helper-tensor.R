@@ -57,6 +57,18 @@ tensor_relay <- function(p, x) {
   mizu_recv(p[["peer"]], 5)
 }
 
+# x sent as the first message of a fresh channel, its slot's home rewritten: the
+# REF a peer writes to send its tensor on as another type.
+tensor_sent_as <- function(x, home, read = function(p) mizu_recv(p$peer, 5)) {
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  mizu_send(p$host, x)
+  nm <- .Call(mizu:::mizu_channel_stat, p$host)[["name"]]
+  rw <- .Call(mizu:::mizu_region_open, nm, TRUE)
+  .Call(mizu:::mizu_poke, rw, 512 + 8, as.raw(home))
+  read(p)
+}
+
 skip_if_no_torch <- function() {
   testthat::skip_if_not_installed("torch")
   testthat::skip_if_not(torch::torch_is_installed(), "libtorch is missing")

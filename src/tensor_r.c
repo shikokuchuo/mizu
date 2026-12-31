@@ -93,6 +93,11 @@ uint8_t mizu_tensor_home_get(SEXP x) {
   return t != NULL ? t->geom.home : MIZU_TENSOR_HOME_NONE;
 }
 
+int mizu_tensor_by_ref(SEXP x) {
+  const mizu_tensor *t = tensor_get(x);
+  return t != NULL && t->region && t->geom.home == t->region_home;
+}
+
 int mizu_tensor_home_set(SEXP x, uint8_t home) {
   if (home == MIZU_TENSOR_HOME_NONE) return 0;
   mizu_tensor *t = tensor_get(x);
@@ -381,18 +386,19 @@ void mizu_tensor_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
 // The list-layout leaf ------------------------------------------------------------
 
 static SEXP tensor_remote_id(SEXP x) {
+  if (!mizu_tensor_by_ref(x)) return R_NilValue;
   SEXP id = mizu_tensor_name(x);
   return id != R_NilValue &&
     LENGTH(STRING_ELT(id, 0)) <= MIZU_VIEW_REF_SPAN_MAX ? id : R_NilValue;
 }
 
-/* A remote leaf arrives with its region's home, so a torch tensor takes one
-   only over a torch region. */
+/* A converted torch tensor crosses as torch whatever its descriptor's home, so
+   the descriptor replaces it only when it says the same. */
 SEXP mizu_tensor_leaf_value(SEXP x) {
   if (TYPEOF(x) != EXTPTRSXP) return x;
   SEXP from = tensor_origin(x);
-  return from != x && tensor_get(from)->region_home == MIZU_TENSOR_HOME_TORCH ?
-    from : x;
+  return from != x && mizu_tensor_by_ref(from) &&
+    mizu_tensor_home_get(from) == MIZU_TENSOR_HOME_TORCH ? from : x;
 }
 
 int mizu_tensor_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,

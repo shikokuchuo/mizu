@@ -46,8 +46,13 @@ So does sending the tensor returned by \code{mizu_as_torch()}, and the receiver
 then shares its memory: use \verb{$clone()} to send a private copy. Any other
 \code{torch_tensor} is copied, including a slice, view, transpose or \verb{$detach()}
 of the returned tensor, and the returned tensor itself once an operation
-such as \verb{$t_()} has changed its shape or layout in place. It is also copied
-as a list element if it was last sent from Python as a numpy array.
+such as \verb{$t_()} has changed its shape or layout in place.
+
+A Python peer receives a tensor as the type it was last sent as. To keep
+that type, a list element or a task argument is copied if Python sent the
+tensor on as another type than it was first sent as, such as a
+\code{torch.Tensor} sent on as a numpy array. The tensor returned by
+\code{mizu_as_torch()} is copied there if Python last sent it as a numpy array.
 
 A tensor is sent only as the value itself or as a list element. One held in
 an environment, a closure or an attribute is an error. A function run by
