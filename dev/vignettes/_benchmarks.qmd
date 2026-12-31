@@ -3,10 +3,6 @@ title: "Benchmarks"
 format:
   html:
     toc: true
-vignette: >
-  %\VignetteIndexEntry{Benchmarks}
-  %\VignetteEngine{quarto::html}
-  %\VignetteEncoding{UTF-8}
 ---
 
 ```{r}

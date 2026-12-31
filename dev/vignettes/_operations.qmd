@@ -3,10 +3,6 @@ title: "Operations"
 format:
   html:
     toc: true
-vignette: >
-  %\VignetteIndexEntry{Operations}
-  %\VignetteEngine{quarto::html}
-  %\VignetteEncoding{UTF-8}
 ---
 
 ```{r}

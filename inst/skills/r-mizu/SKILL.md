@@ -302,7 +302,8 @@ matrices, dates, Arrow tables and CPU torch tensors cross, large ones without
 copying. `POSIXlt`, S4 objects and data.tables raise `mizu_error_not_portable`
 (fields `path`, `reason`, `remedy`). A Python exception raises
 `mizu_error_remote` at collect. `mizu_as_arrow()` and `mizu_as_torch()` convert
-received data without copying. See `vignette("interop", package = "mizu")`.
+received data without copying. See
+<https://shikokuchuo.net/mizu/articles/interop.html>.
 
 ## Converting from other frameworks
 
@@ -331,7 +332,7 @@ To pass a whole environment, as `mirai(expr, environment())` does:
   `mizu_pool(4L, launcher = mizu_launcher(stdout = "out.log", stderr = "err.log"))`.
 - `mizu_pool_dump(p)` is the first tool for a pool that hangs;
   `mizu_pool_info(p)` and `mizu_pool_stats(p)` give state and counters. See
-  `vignette("operations", package = "mizu")`.
+  <https://shikokuchuo.net/mizu/articles/operations.html>.
 - Linux containers need `/dev/shm` sized for the data in flight
   (`docker run --shm-size=4g`).
 - Pool and channel handles do not survive `fork()`: keep them out of

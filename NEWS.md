@@ -13,6 +13,7 @@
 
 ## Improvements
 
+* The vignettes are now articles on the [package website](https://shikokuchuo.net/mizu/) and are no longer installed with the package.
 * Faster pool operations with self-contained payloads.
 * Faster one-shot streaming `mizu_call()` maps over ordinary atomic vectors.
 * `mizu_send()` no longer requires nanoarrow for Arrow tables and record batch readers with supported column types.

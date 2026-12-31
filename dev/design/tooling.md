@@ -1,6 +1,6 @@
 # Verification and build tooling
 
-R-binding vendor, debug/hook, rchk, sanitizer, benchmark and vignette tooling. Core authority: `../libmizu/DESIGN.md`.
+R-binding vendor, debug/hook, rchk, sanitizer, benchmark and article tooling. Core authority: `../libmizu/DESIGN.md`.
 
 ## Vendor verification and hook builds
 
@@ -109,9 +109,10 @@ A platform is one host; its record stores CPU string and OS family, and only tha
 
 At every release, re-measure each host using the release `record` step with `--platform <id>`, required once multiple record files exist. New toolchains/OS versions need no flag; the next `record` stores them.
 
-## Vignettes
+## Articles
 
-- Quarto pre-computes vignettes: `precompile.R` renders `dev/vignettes/_{name}.qmd` to static `vignettes/{name}.qmd` with engine `quarto::html`. Build-time chunks do not execute, but Quarto CLI is required.
+- The long-form docs are pkgdown articles, not package vignettes: `.Rbuildignore` leaves `vignettes/` out of the tarball, and the package has no `VignetteBuilder`. Only the site build needs Quarto, listed in the website needs of `DESCRIPTION`.
+- Quarto pre-computes them: `precompile.R` renders `dev/vignettes/_{name}.qmd` to static `vignettes/{name}.qmd`, so the site build executes no chunks.
 - After editing a `_`-prefixed source, re-run `precompile.R` with the installed package (for spawned children), bench, mirai and ggplot2 (for benchmark chunks).
 - Following pymizu's docs boundaries: `mizu` (slim overview hub), `channels`, `pools`, `map`, `interop`, `benchmarks`, `operations`.
 - Sync `_pkgdown.yml` `articles:` when adding one. Every section needs `navbar:`; otherwise pkgdown renders navbar "Articles" as a flat link, not a dropdown.

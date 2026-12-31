@@ -34,14 +34,11 @@ Suggests:
     mori,
     nanoarrow,
     promises,
-    quarto,
     testthat (>= 3.0.0),
     torch (>= 0.17.0)
-VignetteBuilder:
-    quarto
 Config/build/compilation-database: true
 Config/Needs/bench: bench
-Config/Needs/website: tidyverse/tidytemplate
+Config/Needs/website: tidyverse/tidytemplate, quarto
 Config/roxygen2/markdown: TRUE
 Config/roxygen2/version: 8.1.2
 Config/testthat/edition: 3

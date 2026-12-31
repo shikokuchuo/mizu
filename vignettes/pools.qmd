@@ -3,10 +3,6 @@ title: "Task pools"
 format:
   html:
     toc: true
-vignette: >
-  %\VignetteIndexEntry{Task pools}
-  %\VignetteEngine{quarto::html}
-  %\VignetteEncoding{UTF-8}
 ---
 
 `mizu_pool()` builds on the same shared-memory transport as a channel.

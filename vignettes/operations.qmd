@@ -3,10 +3,6 @@ title: "Operations"
 format:
   html:
     toc: true
-vignette: >
-  %\VignetteIndexEntry{Operations}
-  %\VignetteEngine{quarto::html}
-  %\VignetteEncoding{UTF-8}
 ---
 
 This article covers deployment settings for mizu processes, and what happens when one of them dies.

@@ -3,10 +3,6 @@ title: "Parallel map"
 format:
   html:
     toc: true
-vignette: >
-  %\VignetteIndexEntry{Parallel map}
-  %\VignetteEngine{quarto::html}
-  %\VignetteEncoding{UTF-8}
 ---
 
 `mizu_map()` maps a function over a vector or list on the pool and returns a map handle immediately, just as `mizu_submit()` returns a task.
