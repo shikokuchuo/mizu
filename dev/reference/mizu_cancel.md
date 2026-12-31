@@ -4,7 +4,13 @@ Cancellation is advisory: it never interrupts running code. The worker
 skips a task that is still queued. A task already executing runs to
 completion, and its result is dropped. Collecting a cancelled handle
 raises `mizu_error_cancelled` (see
-[mizu_error](https://shikokuchuo.net/mizu/dev/reference/mizu_error.md)).
+[mizu_error](https://shikokuchuo.net/mizu/dev/reference/mizu_error.md)),
+however long after the cancel. A cancelled task counts as finished at
+once:
+[`mizu_collect_any()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_any.md)
+and
+[`mizu_collect_all()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_all.md)
+report it with its `index` without waiting for the other tasks.
 
 ## Usage
 

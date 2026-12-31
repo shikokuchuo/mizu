@@ -109,6 +109,9 @@ for.</p>
 the first such task. Only the reported handle is consumed. Every other
 handle, including those ahead of it, stays valid and collectible. A timeout
 consumes nothing, so every handle stays valid and collectible.</p>
+<p>A task already cancelled with <code><a href="mizu_cancel.html">mizu_cancel()</a></code> cannot succeed, so the call
+does not wait for the others: it raises at once, for that task or for a
+task ahead of it that has already failed.</p>
     </div>
 
     <div class="section level2">

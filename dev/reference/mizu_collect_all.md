@@ -62,6 +62,11 @@ Every other handle, including those ahead of it, stays valid and
 collectible. A timeout consumes nothing, so every handle stays valid and
 collectible.
 
+A task already cancelled with
+[`mizu_cancel()`](https://shikokuchuo.net/mizu/dev/reference/mizu_cancel.md)
+cannot succeed, so the call does not wait for the others: it raises at
+once, for that task or for a task ahead of it that has already failed.
+
 ## Examples
 
 ``` r

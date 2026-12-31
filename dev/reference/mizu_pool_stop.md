@@ -35,6 +35,10 @@ otherwise, with a warning (the workers still exit on their own).
 
 ## Details
 
+Submitting to the stopped handle raises `mizu_error_stopped`. Collecting
+a task it still held raises `mizu_error_cancelled`, and a result that
+was not collected before the stop is lost.
+
 A stop also rejects every promise still pending on the pool (task
 promises,
 [`mizu_collect_all_async()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_all_async.md)

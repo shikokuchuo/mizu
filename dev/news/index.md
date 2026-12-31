@@ -78,6 +78,15 @@
 
 ### Fixes
 
+- Collecting a task cancelled with
+  [`mizu_cancel()`](https://shikokuchuo.net/mizu/dev/reference/mizu_cancel.md)
+  now always raises `mizu_error_cancelled`. It previously raised an
+  unclassed error once a worker had passed the task.
+- After
+  [`mizu_pool_stop()`](https://shikokuchuo.net/mizu/dev/reference/mizu_pool_stop.md),
+  submitting to the pool now raises `mizu_error_stopped` and collecting
+  one of its tasks raises `mizu_error_cancelled`.
+- Unclassed errors no longer list `mizu_error` twice in their class.
 - [`mizu_collect_async()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_all_async.md),
   [`mizu_collect_all_async()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_all_async.md),
   [`mizu_collect_any_async()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_all_async.md)

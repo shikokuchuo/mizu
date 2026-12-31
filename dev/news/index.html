@@ -91,7 +91,10 @@
 </ul></div>
 <div class="section level3">
 <h3 id="fixes-development-version">Fixes<a class="anchor" aria-label="anchor" href="#fixes-development-version"></a></h3>
-<ul><li>
+<ul><li>Collecting a task cancelled with <code><a href="../reference/mizu_cancel.html">mizu_cancel()</a></code> now always raises <code>mizu_error_cancelled</code>. It previously raised an unclassed error once a worker had passed the task.</li>
+<li>After <code><a href="../reference/mizu_pool_stop.html">mizu_pool_stop()</a></code>, submitting to the pool now raises <code>mizu_error_stopped</code> and collecting one of its tasks raises <code>mizu_error_cancelled</code>.</li>
+<li>Unclassed errors no longer list <code>mizu_error</code> twice in their class.</li>
+<li>
 <code><a href="../reference/mizu_collect_all_async.html">mizu_collect_async()</a></code>, <code><a href="../reference/mizu_collect_all_async.html">mizu_collect_all_async()</a></code>, <code><a href="../reference/mizu_collect_all_async.html">mizu_collect_any_async()</a></code> and map promises on a pool joined with <code><a href="../reference/mizu_pool_attach.html">mizu_pool_attach()</a></code> now reject with <code>mizu_error_cancelled</code> when the process that created the pool dies and no worker is left. They previously stayed pending until the next call that used the pool.</li>
 <li>A pool worker started by a custom launcher now responds more reliably to an interrupt that arrives just after it finishes a task.</li>
 <li>Task errors now retain their causes, map indices, and function context where possible.</li>

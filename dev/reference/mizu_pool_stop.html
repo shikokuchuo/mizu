@@ -97,7 +97,10 @@ own).</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>A stop also rejects every promise still pending on the pool (task promises,
+    <p>Submitting to the stopped handle raises <code>mizu_error_stopped</code>. Collecting a
+task it still held raises <code>mizu_error_cancelled</code>, and a result that was not
+collected before the stop is lost.</p>
+<p>A stop also rejects every promise still pending on the pool (task promises,
 <code><a href="mizu_collect_all_async.html">mizu_collect_all_async()</a></code> and <code><a href="mizu_collect_all_async.html">mizu_collect_any_async()</a></code> collections, and
 map promises) with <code>mizu_error_stopped</code>.</p>
     </div>
