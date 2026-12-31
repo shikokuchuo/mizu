@@ -23,11 +23,12 @@ static SEXP mizu_cond_msg(const char *subclass, const char **fnames, int nf,
   for (int i = 0; i < nf; i++)
     SET_STRING_ELT(names, 2 + i, Rf_mkChar(fnames[i]));
   Rf_setAttrib(cond, R_NamesSymbol, names);
-  SEXP klass = PROTECT(Rf_allocVector(STRSXP, 4));
-  SET_STRING_ELT(klass, 0, Rf_mkChar(subclass));
-  SET_STRING_ELT(klass, 1, Rf_mkChar("mizu_error"));
-  SET_STRING_ELT(klass, 2, Rf_mkChar("error"));
-  SET_STRING_ELT(klass, 3, Rf_mkChar("condition"));
+  const int sub = strcmp(subclass, "mizu_error") != 0;
+  SEXP klass = PROTECT(Rf_allocVector(STRSXP, 3 + sub));
+  if (sub) SET_STRING_ELT(klass, 0, Rf_mkChar(subclass));
+  SET_STRING_ELT(klass, sub, Rf_mkChar("mizu_error"));
+  SET_STRING_ELT(klass, sub + 1, Rf_mkChar("error"));
+  SET_STRING_ELT(klass, sub + 2, Rf_mkChar("condition"));
   Rf_setAttrib(cond, R_ClassSymbol, klass);
   UNPROTECT(3);                    /* cond, names, klass */
   return cond;

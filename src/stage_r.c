@@ -612,8 +612,7 @@ static void *mizu_r_read_pool_impl(const mizu_slot_hdr *hdr, uint32_t kind,
     return mizu_caught_cond("mizu_error_task_lost",
                             "mizu: task lost: payload region vanished");
   case MIZU_RS_CANCEL:
-    return mizu_caught_cond("mizu_error_cancelled",
-                            "mizu: task cancelled or pool stopped");
+    return mizu_caught_cond("mizu_error_cancelled", MIZU_R_MSG_CANCELLED);
   }
   return NULL;
 }

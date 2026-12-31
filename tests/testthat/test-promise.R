@@ -1454,6 +1454,39 @@ test_that("a failed map-promise enroll leaves the handle collectible", {
   expect_s3_class(mizu_collect(m, 0), "mizu_timeout")
 })
 
+test_that("async collects reject a freed cancelled task as cancelled", {
+  skip_if_no_promises()
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  ctrl <- p[["ctrl"]]
+  gone <- mizu_submit(ctrl, "never")
+  expect_true(mizu_cancel(gone))
+  pool_step(p)
+  pending <- mizu_submit(ctrl, "runs")
+  o1 <- observe(mizu_collect_async(gone))
+  o2 <- observe(mizu_collect_any_async(list(gone, pending)))
+  o3 <- observe(mizu_collect_all_async(list(pending, gone)))
+  expect_true(pump_until(function() settled(o1) && settled(o2) && settled(o3)))
+  expect_s3_class(o1$error, "mizu_error_cancelled")
+  expect_s3_class(o2$error, "mizu_error_cancelled")
+  expect_identical(o2$error[["index"]], 1L)
+  expect_s3_class(o3$error, "mizu_error_cancelled")
+  expect_identical(o3$error[["index"]], 2L)
+  expect_identical(.Call(mizu:::mizu_pool_notify_count, ctrl), 0L)
+  pool_step(p)
+  expect_identical(mizu_collect(pending, timeout = 5), "runs")
+})
+
+test_that("a task promise after the controller's stop rejects as cancelled", {
+  skip_if_no_promises()
+  ctrl <- .Call(mizu:::mizu_pool_create, 1L, 8L, 64L, 64L, 64L, 256L)
+  t <- mizu_submit(ctrl, 1L)
+  mizu_pool_stop(ctrl, timeout = 0)
+  o <- observe(mizu_collect_async(t))
+  expect_true(pump_until(function() settled(o)))
+  expect_s3_class(o$error, "mizu_error_cancelled")
+})
+
 test_that("pool stop rejects every enrolled waiter with mizu_error_stopped", {
   skip_if_no_promises()
   p <- pool_pair()

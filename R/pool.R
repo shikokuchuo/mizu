@@ -597,6 +597,10 @@ mizu_collect_any <- function(tasks, timeout = Inf) {
 #' handle, including those ahead of it, stays valid and collectible. A timeout
 #' consumes nothing, so every handle stays valid and collectible.
 #'
+#' A task already cancelled with [mizu_cancel()] cannot succeed, so the call
+#' does not wait for the others: it raises at once, for that task or for a
+#' task ahead of it that has already failed.
+#'
 #' @param tasks a non-empty list of task handles from [mizu_submit()] on
 #'   the same pool handle.
 #' @param timeout seconds to wait for every task to reach a terminal state
@@ -629,7 +633,10 @@ mizu_collect_all <- function(tasks, timeout = Inf) {
 #' Cancellation is advisory: it never interrupts running code. The
 #' worker skips a task that is still queued. A task already executing
 #' runs to completion, and its result is dropped. Collecting a cancelled
-#' handle raises `mizu_error_cancelled` (see [mizu_error]).
+#' handle raises `mizu_error_cancelled` (see [mizu_error]), however long
+#' after the cancel. A cancelled task counts as finished at once:
+#' [mizu_collect_any()] and [mizu_collect_all()] report it with its `index`
+#' without waiting for the other tasks.
 #'
 #' On a map handle from [mizu_map()] / [mizu_map_run()], the shared cancel word
 #' of the map is set: executing runners stop within about one batch of their
@@ -674,6 +681,10 @@ mizu_cancel <- function(task) {
 #' up to `timeout` seconds for the workers to exit cleanly, and deletes the
 #' shared region and the liveness files. The handle is dead afterwards, and
 #' stopping it again does nothing. Only the creating process can stop a pool.
+#'
+#' Submitting to the stopped handle raises `mizu_error_stopped`. Collecting a
+#' task it still held raises `mizu_error_cancelled`, and a result that was not
+#' collected before the stop is lost.
 #'
 #' A stop also rejects every promise still pending on the pool (task promises,
 #' [mizu_collect_all_async()] and [mizu_collect_any_async()] collections, and

@@ -41,6 +41,7 @@ C registry in `notify_r.c` hangs off handle `mizu_r_notify`.
 
 - One entry/consumer caches task words, avoiding extptr reads in scans; `mizu_pool_task_state` is total on stale words. Parallel VECSXP preserves waiter environments.
 - `mizu_pool_notify_enroll` fuses conflict check, per-slot announces, endpoint arm, terminal probe. Conflict check is linear, or throwaway open addressing past T×W crossover. Arm once/cycle; fence if armed.
+- Task/any/all sets holding a binding-cancelled handle (`mizu_r_task_cancelled`, see `pool.md`) return terminal after the conflict check, registering nothing: the freed slot cannot be probed, and the settle collect reports `mizu_error_cancelled`.
 - Announce, then probe terminal before notify/endpoint/registry allocation. Published tasks settle at call site without arm: return `TRUE`, register nothing. Re-check after arm.
 - `mizu_pool_notify_scan` per wake: re-arm waking publish's cleared edge, return up to `max` settled waiters in registry order, unlinked with announces withdrawn. R drain loops scan/settle/scan until empty scan proves re-armed word saw nothing.
 - Batch settled task waiters through `mizu_pool_collect_terminal` before unlink. Preset waiter `value`; box item failures as handle-record `mizu_caught`. Batch-live words (DIED take-back) stay enrolled.

@@ -8,6 +8,7 @@ static SEXP mizu_task_tag;
 static SEXP mizu_sig_tag;
 static SEXP mizu_class_pool;
 static SEXP mizu_class_task;
+static SEXP mizu_cancelled_sym;
 static SEXP mizu_pool_map_cap_names;
 
 static void mizu_pool_finalizer(SEXP xp);
@@ -18,6 +19,7 @@ void mizu_pool_init(void) {
   mizu_pool_tag = Rf_install("mizu_pool");
   mizu_task_tag = Rf_install("mizu_task");
   mizu_sig_tag = Rf_install("mizu_sig");
+  mizu_cancelled_sym = Rf_install("mizu_cancelled");
   mizu_class_pool = Rf_mkString("mizu_pool");
   R_PreserveObject(mizu_class_pool);
   mizu_class_task = Rf_mkString("mizu_task");
@@ -44,6 +46,14 @@ static mizu_r_handle *pool_get(SEXP xp) {
 
 static mizu_pool *pool_core(SEXP xp) {
   return (mizu_pool *) pool_get(xp)->core;
+}
+
+/* The submit family's unwrap: mizu_pool_stop leaves the controller's core
+   handle allocated but released, which the core reports as a closed handle. */
+static mizu_r_handle *pool_get_running(SEXP xp) {
+  mizu_r_handle *h = pool_get(xp);
+  if (h->stopped) mizu_stop("mizu_error_stopped", "mizu: pool stopped");
+  return h;
 }
 
 static mizu_r_handle *pool_get_worker(SEXP xp) {
@@ -132,6 +142,9 @@ static void mizu_task_finalizer(SEXP xp) {
   SEXP pool_xp = R_ExternalPtrProtected(xp);
   mizu_r_handle *h = TYPEOF(pool_xp) == EXTPTRSXP ?
     (mizu_r_handle *) R_ExternalPtrAddr(pool_xp) : NULL;
+  if (h != NULL && h->cancelled_tasks > 0 &&
+      Rf_getAttrib(xp, mizu_cancelled_sym) != R_NilValue)
+    h->cancelled_tasks--;
   /* the finalizer release: cancels a pending task, frees a terminal one —
      advisory and total (every edge folds to 0), so safe for a stale
      handle, a released pool, or a forked child (guarded) alike */
@@ -153,6 +166,31 @@ static mizu_task task_get(SEXP xp, mizu_r_handle **h_out) {
   *h_out = h;
   mizu_task t = { (uint64_t) word };
   return t;
+}
+
+/* The worker frees a cancelled slot when it skips or finishes the task, and
+   the core then reads the handle as collected: the cancel outcome has to be
+   remembered here. A stopped pool's tasks are cancelled alike. */
+int mizu_r_task_cancelled(const mizu_r_handle *h, SEXP xp) {
+  return h->stopped ||
+    (h->cancelled_tasks > 0 &&
+     Rf_getAttrib(xp, mizu_cancelled_sym) != R_NilValue);
+}
+
+static R_xlen_t tasks_first_cancelled(const mizu_r_handle *h, SEXP tasks) {
+  const R_xlen_t n = XLENGTH(tasks);
+  if (!h->stopped && h->cancelled_tasks == 0) return n;
+  for (R_xlen_t i = 0; i < n; i++)
+    if (mizu_r_task_cancelled(h, VECTOR_ELT(tasks, i))) return i;
+  return n;
+}
+
+NORET static void pool_raise_cancelled(R_xlen_t i) {
+  SEXP cond = PROTECT(mizu_cond_make("mizu_error_cancelled",
+                                     MIZU_R_MSG_CANCELLED));
+  cond = PROTECT(mizu_cond_set_index(cond, (int) i + 1));
+  mizu_cond_signal(cond);
+  UNPROTECT(2);                  /* unreachable: mizu_cond_signal is NORET */
 }
 
 // Small helpers -------------------------------------------------------------------
@@ -426,7 +464,7 @@ static void pool_check_task_args(SEXP args) {
    modes. */
 static SEXP pool_submit(SEXP xp, SEXP payload, SEXP timeout, int flags,
                         mizu_submit_mode mode) {
-  mizu_pool *p = pool_core(xp);
+  mizu_pool *p = (mizu_pool *) pool_get_running(xp)->core;
   mizu_task t;
   mizu_status st = mizu_pool_submit_flags(p, (void *) payload,
                                        (uint16_t) flags, &t,
@@ -467,7 +505,7 @@ static void pool_check_native(mizu_r_handle *h) {
 SEXP mizu_pool_submit_expr(SEXP xp, SEXP expr, SEXP args, SEXP timeout,
                            SEXP flags_sexp) {
   pool_check_task_args(args);
-  pool_check_native(pool_get(xp));
+  pool_check_native(pool_get_running(xp));
   SEXP payload = PROTECT(Rf_allocVector(VECSXP, 2));
   SET_VECTOR_ELT(payload, 0, expr);
   SET_VECTOR_ELT(payload, 1, args);
@@ -552,7 +590,7 @@ static void mizu_spec_submit_clean(void *data) {
 
 SEXP mizu_pool_submit_spec(SEXP xp, SEXP spec, SEXP timeout,
                            SEXP ident_sexp) {
-  mizu_r_handle *h = pool_get(xp);
+  mizu_r_handle *h = pool_get_running(xp);
   const uint64_t word = pool_word(h);
   if (word == 0)
     Rf_error("mizu: no worker has joined this pool");
@@ -578,7 +616,7 @@ SEXP mizu_pool_submit_spec(SEXP xp, SEXP spec, SEXP timeout,
 /* The pool's worker identity word as c(lang, caps), or NULL while no
    worker has joined (the map guard and the test suite read it). */
 SEXP mizu_pool_ident_call(SEXP xp) {
-  const uint64_t word = pool_word(pool_get(xp));
+  const uint64_t word = pool_word(pool_get_running(xp));
   if (word == 0) return R_NilValue;
   SEXP out = PROTECT(Rf_allocVector(INTSXP, 2));
   INTEGER(out)[0] = MIZU_IDENT_LANG(word);
@@ -602,7 +640,7 @@ SEXP mizu_pool_submit_try(SEXP xp, SEXP payload, SEXP deadline,
    a join ticket nested. */
 SEXP mizu_pool_submit_map_runner(SEXP xp, SEXP name, SEXP ordinal,
                                  SEXP generation, SEXP seed, SEXP deadline) {
-  mizu_r_handle *h = pool_get(xp);
+  mizu_r_handle *h = pool_get_running(xp);
   if (pool_word(h) == 0)
     Rf_error("mizu: no worker has joined this pool");
   SEXP seed2 = PROTECT(
@@ -728,7 +766,7 @@ SEXP mizu_pool_submit_batch_call(SEXP xp, SEXP exprs, SEXP args, SEXP timeout,
   if (TYPEOF(exprs) != VECSXP)
     Rf_error("mizu: exprs must be a list of expressions");
   pool_check_task_args(args);
-  pool_check_native(pool_get(xp));
+  pool_check_native(pool_get_running(xp));
   mizu_pool *p = pool_core(xp);
   R_xlen_t n = XLENGTH(exprs);
   mizu_batch_supply supply;
@@ -851,6 +889,15 @@ static SEXP pool_collect_impl(SEXP xp, SEXP timeout, mizu_collect_mode mode) {
   mizu_r_handle *h;
   mizu_task t = task_get(xp, &h);
   mizu_r_notify_refuse(h, &t, 1);
+  if (mizu_r_task_cancelled(h, xp)) {
+    /* validated ahead of the outcome, as the core call would */
+    (void) mizu_r_timeout_arg(timeout);
+    SEXP box = PROTECT(mizu_caught_cond("mizu_error_cancelled",
+                                        MIZU_R_MSG_CANCELLED));
+    if (mode == COLLECT_RAISE) mizu_cond_signal(VECTOR_ELT(box, 0));
+    UNPROTECT(1);
+    return box;
+  }
   void *v = NULL;
   mizu_r_recv_begin(h);
   mizu_status st =
@@ -950,12 +997,22 @@ SEXP mizu_pool_collect_any_call(SEXP tasks, SEXP timeout) {
   R_xlen_t n;
   mizu_pool *p = tasks_get(tasks, &ts, &h, &n);
   mizu_r_notify_refuse(h, ts, (size_t) n);
+  double timeout_ms = mizu_timeout_ms(mizu_r_timeout_arg(timeout));
+  /* a cancelled handle is terminal already: only the handles ahead of it
+     can report first, and only if one is terminal now */
+  const R_xlen_t live = tasks_first_cancelled(h, tasks);
+  if (live < n) timeout_ms = 0;
   void *v = NULL;
   size_t idx = 0;
-  mizu_r_recv_begin(h);
-  mizu_status st = mizu_pool_collect_any(p, ts, (size_t) n, &idx, &v,
-                                       mizu_timeout_ms(mizu_r_timeout_arg(timeout)));
-  if (st == MIZU_TIMEOUT) return mizu_sent_timeout;
+  mizu_status st = MIZU_TIMEOUT;
+  if (live > 0) {
+    mizu_r_recv_begin(h);
+    st = mizu_pool_collect_any(p, ts, (size_t) live, &idx, &v, timeout_ms);
+  }
+  if (st == MIZU_TIMEOUT) {
+    if (live < n) pool_raise_cancelled(live);
+    return mizu_sent_timeout;
+  }
   if (st == MIZU_ERR) pool_collect_raise(h, p);
   SEXP val = PROTECT((SEXP) v);
   int index = (int) idx + 1;   /* R 1-based */
@@ -981,6 +1038,37 @@ SEXP mizu_pool_collect_any_call(SEXP tasks, SEXP timeout) {
   return out;
 }
 
+/* The set holds a cancelled handle at `cancelled`, so it can only fail: the
+   first failure by position is reported at once and nothing else is
+   consumed. Ahead of the cancelled handle only an outcome that is final
+   now counts — DIED is left out because a take-back can still turn it into
+   a result, which a claim here would then consume. */
+NORET static void pool_collect_all_cancelled(mizu_r_handle *h, mizu_pool *p,
+                                             const mizu_task *ts,
+                                             R_xlen_t cancelled) {
+  for (R_xlen_t i = 0; i < cancelled; i++) {
+    const int state = mizu_pool_task_state(p, &ts[i]);
+    if (state != MIZU_RS_ERR && state != MIZU_RS_CANCEL &&
+        state != MIZU_RS_LOST)
+      continue;
+    void *v = NULL;
+    mizu_r_recv_begin(h);
+    mizu_status st = mizu_pool_collect(p, &ts[i], &v, 0);
+    if (st == MIZU_ERR) pool_collect_raise(h, p);
+    if (st != MIZU_OK || !mizu_caught_check((SEXP) v)) continue;
+    SEXP val = PROTECT((SEXP) v);
+    SEXP cond = VECTOR_ELT(val, 0);
+    if (TYPEOF(cond) == VECSXP) {
+      mizu_cond_preserve_index(cond);
+      cond = mizu_cond_set_index(cond, (int) i + 1);
+    }
+    PROTECT(cond);
+    mizu_cond_signal(cond);
+    UNPROTECT(2);                /* unreachable: mizu_cond_signal is NORET */
+  }
+  pool_raise_cancelled(cancelled);
+}
+
 /* On success fills in list order; on the first non-OK outcome by
    position re-signals its condition
    with the 1-based index, the rest staying collectible. A timeout
@@ -991,12 +1079,15 @@ SEXP mizu_pool_collect_all_call(SEXP tasks, SEXP timeout) {
   R_xlen_t n;
   mizu_pool *p = tasks_get(tasks, &ts, &h, &n);
   mizu_r_notify_refuse(h, ts, (size_t) n);
+  const double timeout_ms = mizu_timeout_ms(mizu_r_timeout_arg(timeout));
+  const R_xlen_t cancelled = tasks_first_cancelled(h, tasks);
+  if (cancelled < n) pool_collect_all_cancelled(h, p, ts, cancelled);
   SEXP out = PROTECT(Rf_allocVector(VECSXP, n));
   size_t err_idx = 0, consumed = 0;
   mizu_r_recv_begin(h);
   mizu_status st = mizu_pool_collect_all_fn(p, ts, (size_t) n, mizu_vec_sink,
                                           out, &err_idx, &consumed,
-                                          mizu_timeout_ms(mizu_r_timeout_arg(timeout)));
+                                          timeout_ms);
   if (st == MIZU_TIMEOUT) {
     UNPROTECT(1);
     return mizu_sent_timeout;
@@ -1055,7 +1146,13 @@ SEXP mizu_pool_cancel_call(SEXP xp) {
   if (h == NULL || h->core == NULL || h->self_pid != mizu_self_pid())
     return Rf_ScalarLogical(FALSE);
   mizu_task t = { (uint64_t) word };
-  return Rf_ScalarLogical(mizu_pool_cancel((mizu_pool *) h->core, &t));
+  if (!mizu_pool_cancel((mizu_pool *) h->core, &t))
+    return Rf_ScalarLogical(FALSE);
+  h->cancelled_tasks++;
+  SEXP mark = PROTECT(Rf_ScalarLogical(TRUE));
+  Rf_setAttrib(xp, mizu_cancelled_sym, mark);
+  UNPROTECT(1);
+  return Rf_ScalarLogical(TRUE);
 }
 
 /* Non-consuming state probe for the print method. Total for every real
@@ -1068,6 +1165,7 @@ SEXP mizu_pool_task_state_call(SEXP xp) {
   if (word == 0 || h == NULL || h->core == NULL ||
       h->self_pid != mizu_self_pid())
     return Rf_mkString("dropped");
+  if (mizu_r_task_cancelled(h, xp)) return Rf_mkString("cancel");
   mizu_task t = { (uint64_t) word };
   switch (mizu_pool_task_state((mizu_pool *) h->core, &t)) {
   case MIZU_RS_PENDING: return Rf_mkString("pending");
@@ -1091,6 +1189,7 @@ SEXP mizu_pool_stop_call(SEXP xp, SEXP timeout) {
   mizu_pool *p = (mizu_pool *) h->core;
   mizu_status st = mizu_pool_stop(p, mizu_timeout_ms(mizu_r_timeout_arg(timeout)));
   if (st == MIZU_ERR) pool_raise(p);
+  h->stopped = 1;
   /* MIZU_TIMEOUT: the workers still exit on their own */
   return Rf_ScalarLogical(st == MIZU_OK);
 }
@@ -1309,7 +1408,7 @@ SEXP mizu_pool_dump_call(SEXP xp) {
 /* A map's batch-sizing inputs: live workers, the caller's FREE result slots,
    the injection cap, and the entry inline budget. */
 SEXP mizu_pool_map_caps_call(SEXP xp) {
-  mizu_pool *p = pool_core(xp);
+  mizu_pool *p = (mizu_pool *) pool_get_running(xp)->core;
   uint32_t live, free_rs, inj_cap, inline_entry;
   if (mizu_pool_map_caps(p, &free_rs, &inj_cap, &inline_entry, &live) != 0)
     pool_raise(p);

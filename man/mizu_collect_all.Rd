@@ -48,6 +48,10 @@ The \code{index} field of a raised condition is the 1-based position in \code{ta
 the first such task. Only the reported handle is consumed. Every other
 handle, including those ahead of it, stays valid and collectible. A timeout
 consumes nothing, so every handle stays valid and collectible.
+
+A task already cancelled with \code{\link[=mizu_cancel]{mizu_cancel()}} cannot succeed, so the call
+does not wait for the others: it raises at once, for that task or for a
+task ahead of it that has already failed.
 }
 
 \examples{

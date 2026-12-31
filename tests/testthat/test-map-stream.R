@@ -750,9 +750,10 @@ test_that("the drain ignores a sibling whose cancel the worker consumed", {
   # collect — the drain must not read it as already collected
   .Call(mizu:::mizu_pool_cancel, st[["handles"]][[3L]])
   pool_step(p)
+  expect_identical(mizu_pool_info(p[["ctrl"]])[["tasks"]][["cancel"]], 0L)
   expect_identical(
     .Call(mizu:::mizu_pool_task_state, st[["handles"]][[3L]]),
-    "collected"
+    "cancel"
   )
   expect_error(mizu:::map_stream_fail(st, v, k, FALSE), "bad")
   pool_end(p)

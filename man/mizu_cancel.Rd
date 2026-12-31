@@ -21,7 +21,10 @@ later run of the same prepared map.
 Cancellation is advisory: it never interrupts running code. The
 worker skips a task that is still queued. A task already executing
 runs to completion, and its result is dropped. Collecting a cancelled
-handle raises \code{mizu_error_cancelled} (see \link{mizu_error}).
+handle raises \code{mizu_error_cancelled} (see \link{mizu_error}), however long
+after the cancel. A cancelled task counts as finished at once:
+\code{\link[=mizu_collect_any]{mizu_collect_any()}} and \code{\link[=mizu_collect_all]{mizu_collect_all()}} report it with its \code{index}
+without waiting for the other tasks.
 }
 \details{
 On a map handle from \code{\link[=mizu_map]{mizu_map()}} / \code{\link[=mizu_map_run]{mizu_map_run()}}, the shared cancel word

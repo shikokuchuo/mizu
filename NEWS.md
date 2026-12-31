@@ -30,6 +30,9 @@
 
 ## Fixes
 
+* Collecting a task cancelled with `mizu_cancel()` now always raises `mizu_error_cancelled`. It previously raised an unclassed error once a worker had passed the task.
+* After `mizu_pool_stop()`, submitting to the pool now raises `mizu_error_stopped` and collecting one of its tasks raises `mizu_error_cancelled`.
+* Unclassed errors no longer list `mizu_error` twice in their class.
 * `mizu_collect_async()`, `mizu_collect_all_async()`, `mizu_collect_any_async()` and map promises on a pool joined with `mizu_pool_attach()` now reject with `mizu_error_cancelled` when the process that created the pool dies and no worker is left. They previously stayed pending until the next call that used the pool.
 * A pool worker started by a custom launcher now responds more reliably to an interrupt that arrives just after it finishes a task.
 * Task errors now retain their causes, map indices, and function context where possible.
