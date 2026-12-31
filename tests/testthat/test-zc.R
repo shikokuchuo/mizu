@@ -4362,7 +4362,7 @@ test_that("labeled and ordered atomic views REF only with their capability bits"
   iback <- mizu_recv(baseline$peer, 5)
   expect_true(is_view(iback))
   expect_all_true(refheld(iback))
-  expect_identical(iback[], i64)
+  expect_identical(iback, i64)
 })
 
 test_that("a locally re-attributed view re-sends by value, its edit intact", {
