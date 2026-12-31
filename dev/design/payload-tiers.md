@@ -12,6 +12,8 @@ The frame is a 16-byte `mizu_slot_hdr` then bytes.
 or class-only integer64 — non-ALTREP atomic vectors, serialization-free), `RAWSPILL` (the same vectors past the inline budget as bare bytes —
 a channel arena chunk (offset in the payload) or a pool spill region (name in the payload, length in aux >> 8); no serialize, no parse; retained like SHM_RAW minus the payload pin).
 
+A tensor never reaches the codec or `R_Serialize`: it has its own top-level gate and list-layout leaf (`zero-copy.md`).
+
 ## Raw-tier reservation
 
 The raw-tier reservation itself — the RAWVEC / arena-RAWSPILL / region-RAWSPILL / flat-SHM_VEC decision tree — is core-owned (`mizu_stage_raw`, vendored `stage_raw.c`;
@@ -49,7 +51,7 @@ first-past-the-gate selection stages the `SC_FRAME` region ahead of any stream b
 while a table the core cannot open converts to its value (the conversion bail materializes nanoarrow's lazy top-level columns — the plain codec's framing beats R_Serialize below the gate —
 while a list column's lazy elements still emit through `*_GET_REGION` in the write walk, never expanded on the sender; no path emits a partial stream);
 the resolve is `mizu_view_resolve_id` off `scr_body`, no new view export.
-A nested table in a zc-eligible tree (a sibling leaf past the zc floor) is claimed by `mizu_zc_eligible` ahead of the codec and still rides a serialized layout leaf.
+A nested table in a zc-eligible tree (a sibling leaf past the zc floor) is claimed by `mizu_zc_stage_same` ahead of the codec, and one in a tree the codec declines takes the layout at any size (`mizu_zc_stage_tables`, from inside `mizu_frame_tier`): both write it as a nested node of one region (`arrow.md`).
 
 ### Closures and fallbacks
 

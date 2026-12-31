@@ -26,6 +26,43 @@ Each wrapped root owns an independent lazy decode context. Accessing plain vecto
 Nested views share their root's cache, separate wraps of one region do not share identities, and a failed decode poisons only the affected wrap. The context's external pointer protects a holder joining the original region keeper and decoded table, so identifier walks, mapping discovery and `REFHELD` marking follow the same chain as other views.
 Plan-less probes retain the old cross-span decline detector as the fallback for shapes the table cannot carry. Interop-form attribute blobs are not spans and never join the table.
 
+### Tensors (MIZT, tag 34)
+
+`src/tensor_r.c` owns the `mizu_tensor` descriptor: an external pointer over a malloc'd record whose first member is the view layer's release record, with the validated geometry, and the keeper (region-backed) or the owning raw vector (stream-backed) in its protected field.
+No tensor package is called at receive. `mizu_tensor_wrap()` is the one region-backed builder, used by `mizu_zc_wrap0` and the view layer's `element` and `root` hooks (a list element, an identifier's region); it requires `mizu_shm_view_rw()` before any counted add, so a failure leaks no count.
+`src/view.c` and `src/view.h` name no tensor and no Arrow type (`tools/test-hooks.sh` checks this): a leaf kind the layer does not own goes through `mizu_view_leaf_hooks`, one embedder-only surface that `src/zc.c` registers.
+The send hooks (`check`, `value`, `size`, `write`) are shared with Arrow data (`arrow.md`). The read hooks (`element` for a directory tag, `root` and `describe` for a region magic) are the tensor's, and hold all its validation.
+A read hook declines a tag or magic that is not its own, and the layer raises its own error. `element` gets the tag as dispatched on and the entry as `mizu_view_mizl_elem_read()` read it once, so a peer that changes the tag in between is refused.
+With the hooks unset both kinds are serialized leaves and tag 34 an unsupported type.
+The hooks' state for one send is `mizu_zc_leaves` in `src/mizu.h` (the by-value tensor queue and the Arrow leaves), behind the plan's `embedder` pointer, which a plan reset keeps.
+`mizu_zc_layout_size()` clears the queue before each size pass, and `mizu_zc_layout_write()` checks that the write pass consumed it.
+`value` lets a leaf be replaced by an ordinary value, which then takes the ordinary path in both passes. Arrow data uses it, and a converted torch tensor (below).
+
+A top-level tensor has its own gate (`mizu_tensor_stage_r`, ahead of Arrow): REF for a region-backed descriptor, else a MIZT region past the zc gate, else the 0x14 `'I'` stream. A torch tensor goes by value unless it is an unchanged `mizu_as_torch()` result, which `tensor_origin()` replaces with its descriptor.
+torch for R exposes no storage offset, so the test is `$is_set_to()` against an alias (a `torch_as_strided()` view made at conversion): same storage, offset, shape and strides.
+Such a REF carries home 1, and in a list tree the leaf `value` hook makes the replacement only when the region's own home and the descriptor's are both 1: a remote leaf cannot carry another, and a copy would take the descriptor's.
+A torch send makes two upcalls (`tensor_meta`, then `tensor_raw` or `tensor_fill` in `R/tensor.R`); the dtype crosses between R and C by name through one table.
+Up to `TENSOR_RAW_MAX` the elements come back as a raw vector (`tensor_raw`: a contiguous clone, exported whole) and C copies them, at any alignment: a `$` on a torch tensor costs more than the two extra copies, and the adapter calls `torch_*()` functions wherever one exists for the same reason.
+The clone is what makes the export exact on released torch, whose `buffer_from_torch_tensor()` reads a storage from its start and counts bytes in an `int`.
+Past it torch writes into the destination (`tensor_fill`), and never sees an unaligned stream position: that path fills a temporary raw vector.
+`mizu_as_torch()` ties the descriptor and, for a region, the alias to the torch tensor through that external pointer's protected field (`mizu_tensor_keep`), not an attribute: torch's `$clone()` and `$detach()` copy attributes, so a private clone would pin the region.
+
+In a list tree a tensor is a leaf of its own. It has no serialized form, so `mizu_zc_probe` flags a tree that holds one, and a flagged tree (`plan->leaf_tree`) takes the layout at any size on a same-language handle, whatever its views, and without the churn check.
+In a flagged same-language tree a lazy ALTREP sibling is a serialized leaf, where it vetoes any other tree. A region-backed descriptor is a remote leaf when it still has its region's home; the size pass records each by-value tensor in the plan's `mizu_zc_leaves`, so the write pass makes no second metadata upcall.
+Arrow data flags a tree separately: with no tensor beside it the size gate and the churn check still apply, and the copy tiers come next. Only when they decline does it force the layout, with `leaf_tree` set as for a tensor.
+A foreign tree needs `MIZU_CAP_MIZT`, plus `MIZU_CAP_MIZL_REF` for a region-backed leaf, and only name attributes on the lists that hold a tensor; otherwise the `'I'` writer takes it.
+It also keeps the size gate, its tensors' bytes included, unless one is region-backed: a small tree takes the `'I'` stream, whose scalars reach Python as scalars, where a layout leaf is a length-1 array.
+A list whose names are its only attribute has a portable attribute blob whatever its elements are (`ix_names_encodable`).
+
+A tensor REF carries the descriptor's home in the low byte of its aux (`mizu_tensor_home_get`), and `mizu_zc_ref_read` stores a nonzero one in the new descriptor (`mizu_tensor_home_set`), so a relay through R keeps the type its sender held, whatever home the region records. A home past the last, or one on a target that is not a tensor, is a corrupt slot. The `'I'` ref leaf (0x13) and a remote leaf have no home field: a tensor that crosses in either one takes the region's home.
+So mizu, like pymizu, uses neither form for a descriptor whose home differs from its region's, and copies it with its own home. `mizu_tensor_by_ref()` is the one predicate: the layout probe's capability need, the size and write passes and the interchange ref gate all ask it. A region with home 0 differs from every descriptor home but 0, because each reader picks its own type for it.
+
+The identifier of a list element has a path (`name[1]`), which its reader follows through the list layout. `mizu_zc_ref_id()`, shared by the top-level REF and the interchange ref gate, therefore needs `MIZU_CAP_MIZL` as well as `MIZU_CAP_MIZT` for such a tensor (`mizu_tensor_is_leaf()`), and `MIZU_CAP_MIZT` alone for the root of its own region. Without the bit the tensor is copied. `MIZU_CAP_MIZL_REF` has no part in this: it covers the remote leaves of a list directory.
+
+A tensor reached any other way (environment, closure, attribute, pairlist) meets `mizu_view_persist_reject`, the persist hook on every output stream, whose check (`mizu_persist_check` in `src/bounded.c`) raises `mizu_error_not_portable`.
+The same check refuses Arrow data (`arrow.md`).
+The `mizu_map()` descriptor is such a stream, so a map returns tensors but does not take them.
+
 ### ALTREP inputs
 
 ALTREP inputs are rejected unless `mizu_view_altrep_readable` (view.h) passes:
@@ -77,10 +114,14 @@ The producer drops its loan at the core's retain release points; zero-count regi
 full sweeps on idle / free-list miss).
 A consumer death leaks its counts; the producer's death verdict force-reclaims lent regions (REFHELD-flagged ones — regions whose identifier escaped by reference, whose holder set is wider —
 leak + unlink instead).
-The consumer maps page 0 RW (the refcount word) and the rest RO.
+The consumer maps page 0 RW (the refcount word) and the rest RO. A tensor's pages are the exception: a MIZT region, and the whole mapping of a list region once one of its tensor leaves is read, become RW for in-place tensor operations.
+The layout write runs R code (serialized leaves) between the checkout and `mizu_stage_retain_zc`, so both layout stagers (`mizu_zc_stage`, and the interop writer's zero-copy leaf) check the retain's status and raise without publishing when the checkout was released in between; the `MIZU_TEST_INTEROP_STALE_RETAIN` hook site forces that case.
 
 ## Standalone views: the keeper chain
 
+Two counts: the region refcount in the shared header stops the producer from recycling the region, and `mizu_shm.refs`, local to the process, stops the mapping from being unmapped.
+A view's shm extptr is one holder of the mapping, and its finalizer drops that hold (`mizu_shm_close_heap`). C code that keeps the memory past the view takes both counts while the view is reachable, on a mapping whose page 0 is writable (every counted view or creator mapping), and drops the region count only in the process that took it.
+The host copies that the producer wraps `memcpy` hold no reference and never reach a counted close.
 A `mizu_view_create()` producer owns its region name through R objects only: `view -> shm extptr -> host extptr`, the host finalizer unlinking the name.
 A view emitted by reference into the region being written (a tag-33 remote leaf, or an identifier from a `Serialized_state` method inside an attribute blob, closure or environment) has its data1 keeper consed onto a list anchored in the new host extptr's protected slot (`mizu_view_emit`),
 so the referenced name lives exactly as long as the referring producer, recursively.

@@ -96,6 +96,34 @@
     Output
       <mizu_pool: closed>
 
+# worker and submitter handles print the pool's shutdown
+
+    Code
+      print(p[["wk"]])
+    Output
+      <mizu_pool mizu_…: worker, 1/1 workers live, 0 pending, shutdown>
+
+---
+
+    Code
+      print(sub)
+    Output
+      <mizu_pool mizu_…: submitter, 1/1 workers live, 0 pending, shutdown>
+
+# a tensor descriptor prints its dtype and shape
+
+    Code
+      print(tensor_make(tensor_f32(6), shape = c(2, 3)))
+    Output
+      <mizu_tensor: float32 [2, 3]>
+
+---
+
+    Code
+      print(tensor_make(tensor_f32(1), shape = integer()))
+    Output
+      <mizu_tensor: float32 []>
+
 # call specs print the head and argument counts
 
     Code
@@ -123,6 +151,13 @@
       print(mizu_call(.source = strrep("x", 100L)))
     Output
       <mizu_call: source "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...>
+
+---
+
+    Code
+      print(mizu_call(.source = ""))
+    Output
+      <mizu_call: source "">
 
 ---
 

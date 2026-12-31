@@ -35,7 +35,8 @@ Suggests:
     nanoarrow,
     promises,
     quarto,
-    testthat (>= 3.0.0)
+    testthat (>= 3.0.0),
+    torch (>= 0.17.0)
 VignetteBuilder:
     quarto
 Config/build/compilation-database: true

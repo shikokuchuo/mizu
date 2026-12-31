@@ -182,14 +182,21 @@ arrow_batches_to_value <- function(schema, batches) {
 #' but at a pool publish they fire on the worker and the submitter never sees
 #' them.
 #'
+#' Arrow data that R would have to serialize raises `mizu_error_not_portable`
+#' at send, because its pointers mean nothing in another process. This is a
+#' table, record batch, reader, or nanoarrow array or stream that an
+#' environment, a closure or an attribute holds. A function defined where a
+#' table is also a local variable holds that table even if it never uses it.
+#' Send the table as a list element, or convert it with `as.data.frame()`.
+#'
 #' Columns still backed by their received shared-memory pages export zero-copy:
 #' the stream's buffers point directly into the shared region for attribute-free
 #' double, integer, `integer64`, raw, and character views (raw as `uint8`,
 #' character as `large_string`). This covers any column backed by a shared
 #' region (the frame's own columns, columns referencing another region, received
 #' views assembled into a data frame, and the output of a [mizu_map()] collected
-#' with `.collect = "view"`), with one reference held per region. A region whose
-#' producer has exited affects only its own columns, which fall back to copying.
+#' with `.collect = "view"`), with one reference held per region, and it holds
+#' after the process that sent the data has exited.
 #' Everything else (factors, Date, POSIXct and difftime columns, logical
 #' vectors, and materialized or never-shared columns) is copied, per column
 #' through `nanoarrow::as_nanoarrow_array()`. The copy gives the same Arrow type

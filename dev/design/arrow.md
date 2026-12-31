@@ -43,7 +43,27 @@ The R-side namespace and helper lookups are cached on first use (`arrow_ns()`).
 
 A nested ArrowTabular (a list element, a task argument, the spliced task expression) instead rides one of the codec's Arrow leaves (`SC_FRAME` for a staged region or the self-contained `SC_IX` stream;
 below). The SC_IX reader accepts the frame shape or the bare Date value emitted for a nested date64 array.
+The codec walks attributes too, so a table in an attribute of an in-subset value crosses the same way.
+Where the codec declines the payload (an ALTREP, environment or local closure sibling, a table past the depth bound), and ahead of it for a tensor or past-gate sibling, the whole list takes the layout with each table a nested frame node ("List-layout leaves" below).
+A table that an environment, closure, call or attribute holds reaches `R_Serialize`, which would write a null pointer: `mizu_persist_check` (`src/bounded.c`) raises `mizu_error_not_portable` there for everything `mizu_arrow_check` names, before anything is pulled.
+Other arrow objects (types, schemas) keep R's own serialization.
+A closure's enclosing frame is part of what is serialized, so a table that the closure never uses is refused too.
 Conversion warnings fire after the write half; at a pool publish they fire on the worker and are invisible to the submitter (a documented limit).
+
+### List-layout leaves
+
+A list tree that takes the layout writes each table as a nested MIZL node: directory tag `VECSXP`, `attrs_size` 0, `length` the column count, and `data_size` from `mizu_arrow_size`, written by `mizu_arrow_write` at its 64-byte-aligned offset. The frame's attributes sit inside the node, so the list readers need nothing of their own.
+`mizu_arrow_leaves` holds the state, one entry per distinct object, reached through the `tables` field of `mizu_zc_leaves` and the view layer's leaf hooks (`zero-copy.md`).
+The order is what keeps a reader from being consumed for nothing, or twice:
+
+1. The size pass records each object and counts it as empty. Every veto and every refused sibling comes out here, with nothing pulled.
+2. `mizu_arrow_leaves_pull` reads each distinct object once and adds the frame sizes to the total. Anything the core cannot frame becomes its value (a date64 vector through the core's own Date form), and the tree is sized once more with that value in its place. A second pass can fail only on overflow, which raises.
+3. The region is checked out, the leaves are written from the open handles, and `mizu_arrow_leaves_finish` releases them and raises the conversion warnings, once per distinct object.
+
+The codec can also decline after its own pull, when a converted value passes the depth bound: `frame_stage_layout` then hands its pulled state to the same path (`mizu_arrow_leaves_adopt`).
+`SC_FRAME` stays beside the layout: a list whose other values fit the codec costs less that way when its table is small, and the same when it is large.
+The codec raises for an unframeable table that comes first in the tree, where the layout converts it.
+A foreign handle never takes this path: its writers refuse Arrow data nested in a list.
 
 ## Receive: `mizu_as_arrow()`
 
@@ -52,28 +72,27 @@ pymizu's `_MapOutView` form): one fused decide-and-fill `.Call` (`mizu_arrow_exp
 `bare` relaxes the attribute gate in C — `arrow_bare_attrs_ok` also admits names / dim / dimnames;
 the data-frame mode keeps the strict one) where every region-backed column locates uniformly through its own view identifier —
 a bare root dispatches on the magic (`mizu_mizh_check` / `mizu_mizs_check`), a path reads the terminal directory entry through the view layer's `mizu_view_path_entry`,
-and the region mapping rides the `mizu_view_chain_shm` accessor (no fresh open at the decision); the materialization and attribute gates and the MIZS encoding gate run at the decision.
+and the region mapping rides the `mizu_view_chain_shm` accessor (the export opens nothing); the materialization and attribute gates and the MIZS encoding gate run at the decision.
 
 ### Export kinds
 
 The kinds: 0 the nanoarrow copy (`arrow_copy()` in `R/arrow.R`, shared by columns and the bare form — an unclassed character vector converts as `large_string`, the type a string view borrows as),
 the borrows 1 double / 2 int32 / 3 int64 / 4 string / 5 uint64 / 6 raw (uint8, no sentinel scan), and 7 the holder-owned double copy: nanoarrow exports every `NaN` as a null,
-so any attribute-gate-passing double that does not borrow (plain, materialized, R's wrapper ALTREP around a named view,
-a column whose region acquire failed) is memcpy'd off its read-only data pointer — resolved at the decision, the only phase that may allocate or raise — with the bitmap from `mizu_na_build`,
+so any attribute-gate-passing double that does not borrow (plain, materialized, R's wrapper ALTREP around a named view) is memcpy'd off its read-only data pointer — resolved at the decision, the only phase that may allocate or raise — with the bitmap from `mizu_na_build`,
 one null rule on both paths (a double *matrix* held as a data-frame column still goes through nanoarrow).
 
 ### Map-view outputs
 
 A `.collect = "view"` map output has no identifier (an `MIZM` region has no refcount word and no layout): it locates through its keeper (`mizu_view_keeper` → `mizu_map_view_locate` in map.c, total,
-guarded on the area's wire type, length and address), borrows through an uncounted mapping (`MIZU_OPEN_VIEW_NOCOUNT`,
-the holder's per-region `nocount` flag skipping the unref) that alone keeps the pages alive past the owner's unlink, records `ref_leaf = -1` so it never matches as a remote leaf,
+guarded on the area's wire type, length and address), borrows through the handle's own mapping, held without a region count (the holder's per-region `nocount` flag), which alone keeps the pages alive past the handle's close and the owner's unlink, records `ref_leaf = -1` so it never matches as a remote leaf,
 and memoizes a clean sentinel scan on the map handle (`out_clean` — the area is immutable from the view collect on).
 A named map output reaches the export as a view only in the bare form (`data.frame()` wraps it).
 
 ### Holder and traps
 
-One holder per call owns a fresh mapping + counted loan per distinct region with an R-free idempotent release (pymizu's `frame_export` mirrored).
+One holder per call keeps each distinct view mapping its columns read, matched by pointer, with an R-free idempotent release that can run on any thread. It takes two counts (`zero-copy.md`, "Two counts"): `mizu_shm_retain` and `mizu_zc_ref`, both while the views are reachable, and nothing between them and the holder's own record can fail.
+Because exports share the view's mapping, two exports of one region lend equal buffer addresses, and a tensor leaf that made the mapping writable leaves the exported buffers without the stray-write guard; Arrow consumers treat buffers as read-only.
 Two traps: `nanoarrow_array_modify()` returns a modified copy and rebuilds the parent's schema unnamed —
 re-associate the named struct schema before `basic_array_stream()` or the parent re-converts (broken for C-provided columns);
 and the int64 gate for views is `mizu_view_is_int64_any` (the strict `mizu_view_is_int64` rejects ALTREP).
-A dead producer unlinks the region name: that region's acquire fails and only its own columns degrade to the copy path, values read off the surviving consumer mappings.
+A dead producer unlinks the region name. The export still borrows, but no peer can resolve a reference to it, so `arrow_prov_match` probes the name of each matched region and leaves the column to the by-value writer when it is gone.

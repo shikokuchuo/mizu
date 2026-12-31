@@ -150,6 +150,15 @@ mizu_shm *mizu_spill_get_zc_raise(mizu_handle *h, size_t n) {
   return shm;
 }
 
+void mizu_stage_retain_zc_raise(mizu_handle *h, mizu_shm *shm) {
+#ifdef MIZU_TEST_HOOKS
+  if (mizu_test_interop_trigger(MIZU_TEST_INTEROP_STALE_RETAIN))
+    mizu_stage_rollback(h);
+#endif
+  if (mizu_stage_retain_zc(h, shm) != MIZU_OK)
+    Rf_error("mizu: the staged region was released before its commit");
+}
+
 static unsigned char *payload_reserve(mizu_slot_hdr *hdr,
                                       unsigned char *payload,
                                       uint32_t inline_max, size_t n,
@@ -265,6 +274,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
      submitter's capability mask; same-language handles run unchanged */
   const int foreign = mizu_r_peer_foreign(rh);
   size_t rawlen, total;
+  int tables = 0;
   mizu_view_layout_plan plan = { 0 };
   /* NULL stages as the immediate kind: the canonical empty result / ACK
      pays no serialize pass and no receive-side allocation */
@@ -274,6 +284,9 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
     hdr->aux = 0;
     return;
   }
+  /* one raw probe per stage: the code drives the core's raw-tier
+     reservation below (0 on the STR1 / SHM_VEC-layout / codec paths) */
+  int rawtype = mizu_raw_type(x, &rawlen);
   /* a mizu-native view crosses by reference (REF) at any size — required
      once SHM_VEC views exist: the serialize-hook fallback resolves
      uncounted, and the producer could recycle under the far side's view.
@@ -281,14 +294,12 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
      The foreign filter runs ahead of the claim: a view whose layout the
      submitter cannot wrap takes the interop writer below as a value copy
      off the shared pages. */
-  if (mizu_zc_ref_stage(hdr, payload, inline_max, x, foreign,
+  if (rawtype == 0 &&
+      mizu_zc_ref_stage(hdr, payload, inline_max, x, foreign,
                         rh->peer_caps)) {
     mizu_r_pin(h, rh, x);
     return;
   }
-  /* one raw probe per stage: the code drives the core's raw-tier
-     reservation below (0 on the STR1 / SHM_VEC-layout / codec paths) */
-  int rawtype = mizu_raw_type(x, &rawlen);
   if (rawtype != 0) {
     /* the raw tiers (mizu_stage_raw, the core's policy): RAWVEC inline, the
        flat SHM_VEC layout past the zc floor, else a RAWSPILL region — bare
@@ -313,7 +324,8 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
     }
   } else if (mizu_str1_stage(hdr, payload, inline_max, x)) {
     return;
-  } else if (mizu_zc_stage_same(hdr, payload, x, inline_max, h, rh, 0)) {
+  } else if (mizu_zc_stage_same(hdr, payload, x, inline_max, h, rh,
+                                MIZU_R_CAPS, 0, &tables)) {
     /* SHM_VEC: view-layout-eligible objects (strings, list trees) past
        the budget and the zc floor — cheap probes keep the layout-size
        walk off the inline path (zc.c). Under churn (the last spill miss
@@ -329,7 +341,7 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
   if (foreign) {
     if (rawtype == 0 &&
         mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps, &plan) &&
-        !mizu_handle_churn(h)) {
+        (plan.leaf_tree || !mizu_handle_churn(h))) {
       /* the foreign zero-copy gate: the baseline layouts plus whatever
          the submitter's mask advertises; the layout write builds the
          validity-bitmap section for the foreign reader */
@@ -355,7 +367,8 @@ void mizu_payload_stage(mizu_slot_hdr *hdr, unsigned char *payload,
   }
   /* a nested ArrowTabular crosses as the codec's frame leaf (same
      language only — the foreign branch returned above) */
-  if (mizu_frame_tier(hdr, payload, inline_max, x, h)) return;
+  if (mizu_frame_tier(hdr, payload, inline_max, x, h, rh, MIZU_R_CAPS, tables))
+    return;
   /* R_Serialize: the stream may carry a view by reference, so pin only
      when the emit hook fired during the pass — an unpinned stream is
      self-contained and claims keeperless. The flag stays live for the
@@ -420,7 +433,7 @@ SEXP mizu_payload_read(const mizu_slot_hdr *hdr, uint32_t kind,
 #ifdef MIZU_TEST_HOOKS
     mizu_test_read_len_mutation(hdr);
 #endif
-    SEXP v = mizu_zc_ref_read(payload, len, &ctx->gone, zoc);
+    SEXP v = mizu_zc_ref_read(payload, len, hdr->aux, &ctx->gone, zoc);
     return ctx->gone ? NULL : v;
   }
   case MIZU_KIND_RAWSPILL: {

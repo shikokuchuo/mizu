@@ -18,6 +18,14 @@
 ---
 
     Code
+      mizu_map_run(pt, .collect = "view")
+    Condition
+      Error:
+      ! mizu: .collect = "view" cannot compose a streaming spec map — per-chunk output areas cannot compose into one view
+
+---
+
+    Code
       mizu_map_prepare(p[["ctrl"]], list(1, 2), mizu_call("base::abs"), .stream = TRUE)
     Condition
       Error:

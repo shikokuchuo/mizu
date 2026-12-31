@@ -82,6 +82,7 @@ static const mizu_constant mizu_constant_table[] = {
   MIZU_CONST_INT(MIZU_TYPE_VEC),
   MIZU_CONST_INT(MIZU_TYPE_RAW),
   MIZU_CONST_INT(MIZU_TYPE_INT64),
+  MIZU_CONST_INT(MIZU_TYPE_TENSOR),
   MIZU_CONST_INT(MIZU_CAP_MIZS),
   MIZU_CONST_INT(MIZU_CAP_ATTRS),
   MIZU_CONST_INT(MIZU_CAP_MIZL),
@@ -93,6 +94,7 @@ static const mizu_constant mizu_constant_table[] = {
   MIZU_CONST_INT(MIZU_CAP_ORDERED),
   MIZU_CONST_INT(MIZU_CAP_LABELED_STR),
   MIZU_CONST_INT(MIZU_CAP_LABELED_FACTOR),
+  MIZU_CONST_INT(MIZU_CAP_MIZT),
   MIZU_CONST_INT(MIZU_LANG_NONE),
   MIZU_CONST_INT(MIZU_LANG_BYTES),
   MIZU_CONST_INT(MIZU_LANG_R),
@@ -152,6 +154,7 @@ static const mizu_constant mizu_constant_table[] = {
   MIZU_CONST_INT(MIZU_IX_TAG_ERR),
   MIZU_CONST_INT(MIZU_IX_TAG_TASK),
   MIZU_CONST_INT(MIZU_IX_TAG_REF),
+  MIZU_CONST_INT(MIZU_IX_TAG_TENSOR),
   MIZU_CONST_INT(MIZU_IX_TASK_OFF_TAG),
   MIZU_CONST_INT(MIZU_IX_TASK_OFF_TARGET),
   MIZU_CONST_INT(MIZU_IX_TASK_OFF_KIND),
@@ -421,6 +424,10 @@ static const R_CallMethodDef CallEntries[] = {
   MIZU_CALL_ENTRY("mizu_pool_zc_info", mizu_pool_zc_info, 1),
   MIZU_CALL_ENTRY("mizu_arrow_stream_alloc", mizu_arrow_stream_alloc, 0),
   MIZU_CALL_ENTRY("mizu_arrow_export", mizu_arrow_export_call, 3),
+  MIZU_CALL_ENTRY("mizu_tensor_info", mizu_tensor_info_call, 1),
+  MIZU_CALL_ENTRY("mizu_tensor_bytes", mizu_tensor_bytes_call, 1),
+  MIZU_CALL_ENTRY("mizu_tensor_export", mizu_tensor_export_call, 1),
+  MIZU_CALL_ENTRY("mizu_tensor_keep", mizu_tensor_keep_call, 3),
 #ifdef MIZU_TEST_HOOKS
   MIZU_CALL_ENTRY("mizu_test_notify_longjmp", mizu_test_notify_longjmp, 1),
   MIZU_CALL_ENTRY("mizu_test_notify_endpoint_failure_set", mizu_test_notify_endpoint_failure_set, 1),
@@ -444,6 +451,11 @@ static const R_CallMethodDef CallEntries[] = {
   MIZU_CALL_ENTRY("mizu_test_view_persistent_name", mizu_test_view_persistent_name, 2),
   MIZU_CALL_ENTRY("mizu_test_view_region_alive", mizu_test_view_region_alive, 1),
   MIZU_CALL_ENTRY("mizu_test_view_geometry", mizu_test_view_geometry, 0),
+#ifndef _WIN32
+  MIZU_CALL_ENTRY("mizu_test_mapping_hold", mizu_test_mapping_hold, 1),
+  MIZU_CALL_ENTRY("mizu_test_mapping_drop", mizu_test_mapping_drop, 0),
+  MIZU_CALL_ENTRY("mizu_test_array_release_offthread", mizu_test_array_release_offthread, 1),
+#endif
   MIZU_CALL_ENTRY("mizu_test_view_cache_anchor", mizu_test_view_cache_anchor, 1),
   MIZU_CALL_ENTRY("mizu_test_nil_pin", mizu_test_nil_pin, 1),
   MIZU_CALL_ENTRY("mizu_test_batch_anchor", mizu_test_batch_anchor, 2),
@@ -485,6 +497,8 @@ void R_init_mizu(DllInfo *dll) {
   mizu_map_init();
   mizu_zc_init();
   mizu_interop_init();
+  mizu_tensor_init();
+  mizu_view_set_persist_check(mizu_persist_check);
   SEXP wraps = PROTECT(Rf_allocVector(VECSXP, MIZU_VIEW_CACHE_MAX));
   mizu_priv_set(MIZU_PRIV_VIEW_WRAPS, wraps);
   mizu_view_altrep_init(dll, wraps);

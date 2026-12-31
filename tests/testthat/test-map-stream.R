@@ -267,6 +267,14 @@ test_that("view collect errors on a streaming spec map, informatively", {
     .stream = TRUE
   )
   expect_s3_class(pm, "mizu_map_prepared")
+  pt <- mizu_map_prepare(
+    p[["ctrl"]],
+    c(1, 2, 3, 4),
+    mizu_call("base::abs"),
+    .template = numeric(1),
+    .stream = TRUE
+  )
+  expect_snapshot(mizu_map_run(pt, .collect = "view"), error = TRUE)
   expect_snapshot(
     mizu_map_prepare(
       p[["ctrl"]],
@@ -1344,6 +1352,25 @@ test_that("a spec .f streams a bare atomic x through the pre-built descriptor", 
   st <- mizu:::map_stage_stream(p[["ctrl"]], x, mizu_call("base::abs"), list())
   expect_identical(run_stream(p, st), as.list(abs(x)))
   pool_end(p)
+})
+
+test_that("a streaming spec map hands over logical, complex and raw elements", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  collect <- function(x, f) {
+    st <- mizu:::map_stage_stream(p[["ctrl"]], x, f, list(), chunks = 2)
+    run_stream(p, st)
+  }
+  expect_identical(
+    collect(c(TRUE, FALSE, NA, TRUE), mizu_call("base::isTRUE")),
+    list(TRUE, FALSE, FALSE, TRUE)
+  )
+  z <- complex(real = c(3, 0, -1), imaginary = c(4, -2, 0))
+  expect_identical(collect(z, mizu_call("base::Mod")), list(5, 2, 1))
+  expect_identical(
+    collect(as.raw(c(0, 7, 255)), mizu_call("base::as.integer")),
+    list(0L, 7L, 255L)
+  )
 })
 
 test_that("a failing streaming spec map reports the element index", {

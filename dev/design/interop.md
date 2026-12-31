@@ -23,4 +23,5 @@ re-read while 0) is the worker language, and a plain `mizu_submit()` on a foreig
 
 ## Channel payload limits
 
+A tensor crosses as a MIZT region or as the 0x14 leaf, gated on `MIZU_CAP_MIZT`; either arrives in R as a `mizu_tensor` (`zero-copy.md`). The home byte R writes for a torch tensor is 1, so a Python peer returns a `torch.Tensor`; a relayed descriptor keeps the home it came with.
 Foreign channel values use the `'I'` grammar: scalars, atomic vectors and strings, lists/dicts, and the whitelisted attribute shapes cross; a channel REF leaf declines informatively. A pymizu-private codec or pickle stream raises a "Python payload" error on receive and is consumed rather than wedging the ring.

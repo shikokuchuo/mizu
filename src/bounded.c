@@ -7,7 +7,21 @@
    of discarded copy. Same R_outpstream discipline as mizu_view_serialize_into;
    the view layer's two-pass invariant is untouched on the spill path. */
 
-#include "mizu.h"
+#include "arrow.h"
+
+/* Every output stream's check (view.h): R would write either kind as a null
+   pointer, so it raises here and not at the reader. */
+void mizu_persist_check(SEXP x) {
+  if (mizu_tensor_check(x))
+    mizu_stop_not_portable("x", "a tensor in an environment, closure, "
+                           "pairlist or attribute",
+                           "send it as a list element");
+  if (mizu_arrow_check(x))
+    mizu_stop_not_portable("x", "an Arrow table, stream or array in an "
+                           "environment, closure, call, pairlist or attribute",
+                           "send it as a list element, or convert it with "
+                           "as.data.frame()");
+}
 
 typedef struct mizu_bounded_s {
   unsigned char *buf;        /* NULL once overflowed: count-only mode */
@@ -33,7 +47,8 @@ size_t mizu_serialize_bounded(unsigned char *dst, size_t limit, SEXP object) {
   struct R_outpstream_st out;
 
   R_InitOutPStream(&out, (R_pstream_data_t) &b, R_pstream_binary_format,
-                   3, NULL, mizu_write_bounded, NULL, R_NilValue);
+                   3, NULL, mizu_write_bounded, mizu_view_persist_reject,
+                   R_NilValue);
   R_Serialize(object, &out);
 
   return b.total;

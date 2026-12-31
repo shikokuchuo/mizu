@@ -213,7 +213,7 @@ static inline int mizu_view_root_type(SEXP x) {
 }
 
 /* SHM extptr finalizers, defined alongside the wrap constructors that
-   register them: mizu_view_shm_finalizer releases this side's mapping only;
+   register them: mizu_view_shm_finalizer drops one hold on this side's mapping only;
    mizu_view_host_finalizer releases the SHM name/handle via
    mizu_shm_host_release. */
 void mizu_view_shm_finalizer(SEXP ptr);
@@ -284,12 +284,21 @@ typedef struct {
   SEXP root;
   mizu_view_shared_refs refs;
   size_t table_offset, table_size;
+  /* mori-vendor: strip begin leaf-plan-fields */
+  int leaf_tree;     /* set by the embedder: the tree holds one of its leaves, so
+                        a lazy ALTREP leaf is serialized, not a veto */
+  void *embedder;    /* its leaf hooks' own state, kept by a reset */
+  /* mori-vendor: strip end leaf-plan-fields */
 } mizu_view_layout_plan;
 
 static inline void mizu_view_layout_plan_reset(mizu_view_layout_plan *plan) {
   SEXP root = plan->root != NULL ? plan->root : R_NilValue;
   *plan = (mizu_view_layout_plan) {
     .root = root,
+    /* mori-vendor: strip begin leaf-plan-reset */
+    .leaf_tree = plan->leaf_tree,
+    .embedder = plan->embedder,
+    /* mori-vendor: strip end leaf-plan-reset */
     .refs = { .root = root, .table = root != R_NilValue }
   };
   if (root != R_NilValue) SET_VECTOR_ELT(root, 0, R_NilValue);
@@ -365,6 +374,13 @@ int mizu_view_attrs_match(SEXP x, SEXP id);
    identifier are the same truth, so addr/size match the parsed
    identifier's region. */
 mizu_shm *mizu_view_chain_shm(SEXP x);
+/* The same walk from a keeper. */
+mizu_shm *mizu_view_keeper_shm(SEXP keeper);
+/* mori-vendor: strip begin keeper-name-decl */
+/* The identifier of element index (MIZU_VIEW_INDEX_NONE: the root) under a
+   keeper, R_NilValue when the chain has none. */
+SEXP mizu_view_keeper_name(SEXP keeper, int32_t index);
+/* mori-vendor: strip end keeper-name-decl */
 /* The keeper a vector or string view's data1 pins — the first hop of its
    chain, whatever it is (a region wrap, a parent view's record, an
    embedder's own handle). Borrowed; R_NilValue when x is not a view. */
@@ -487,6 +503,52 @@ typedef SEXP (*mizu_view_attrs_parse_fn)(const unsigned char *buf,
 void mizu_view_set_attrs_parse_hook(mizu_view_attrs_parse_fn parse);
 /* mori-vendor: strip end attrs-hooks-decls */
 
+/* mori-vendor: strip begin leaf-hooks-decl */
+/* Embedder leaf hooks (optional; set once at embedder load), for the objects
+   of a list tree and the layouts this layer does not own. `check` names the
+   objects. `value` returns the leaf itself, or the ordinary value that takes
+   its place, rooted by the plan. `size` fills a leaf's data span and sets
+   *remote when the leaf is an identifier, or returns 0 to veto the tree;
+   `write` emits exactly that span and reports the directory entry.
+   The read hooks validate everything they use and raise on a corrupt layout.
+   Each gets the tag or magic as dispatched on, and declines one that is not
+   its own (NULL, or 0 for `describe`), which this layer then refuses.
+   `element` builds a directory entry's value, holding keeper: entry is the one
+   checked read, NULL when the check failed. `root` builds a region's, and
+   `describe` reads the length an identifier of one claims. */
+typedef struct {
+  int32_t sexptype;
+  int64_t data_size;
+  int64_t length;
+} mizu_view_leaf_entry;
+typedef struct {
+  int (*check)(SEXP x);
+  SEXP (*value)(SEXP x, const mizu_view_layout_plan *plan);
+  int (*size)(SEXP x, int foreign, mizu_view_layout_plan *plan, size_t *span,
+              int *remote);
+  void (*write)(unsigned char *dst, size_t capacity, SEXP x,
+                mizu_view_layout_plan *plan, mizu_view_leaf_entry *leaf);
+  SEXP (*element)(int32_t tag, const mizu_mizl_entry *entry,
+                  const unsigned char *base, size_t size, int32_t index,
+                  SEXP keeper);
+  SEXP (*root)(uint32_t magic, const unsigned char *base, size_t size,
+               SEXP keeper);
+  int (*describe)(uint32_t magic, const unsigned char *base, size_t size,
+                  int64_t *length);
+} mizu_view_leaf_hooks;
+void mizu_view_set_leaf_hooks(const mizu_view_leaf_hooks *hooks);
+/* mori-vendor: strip end leaf-hooks-decl */
+
+/* mori-vendor: strip begin persist-check-decl */
+/* Embedder persistence check (optional; set once at embedder load): called
+   with every environment, external pointer and weak reference a serialized
+   stream reaches, and raises on one that must not be serialized. */
+typedef void (*mizu_view_persist_check_fn)(SEXP x);
+void mizu_view_set_persist_check(mizu_view_persist_check_fn check);
+/* The check as an output stream's persist hook: names nothing. */
+SEXP mizu_view_persist_reject(SEXP x, SEXP data);
+/* mori-vendor: strip end persist-check-decl */
+
 // Alignment macro and the MIZS string block geometry -------------------------
 
 #define MIZU_VIEW_ALIGN64(x) (((x) + 63) & ~(size_t)63)
@@ -503,11 +565,12 @@ void mizu_view_set_attrs_parse_hook(mizu_view_attrs_parse_fn parse);
                 CE_LATIN1 or CE_BYTES); 0 for an NA
      data       offsets[n] bytes — the packed string bytes, no terminators
 
-   validity, offsets and data are Arrow large_utf8's three buffers verbatim,
-   so a consumer that has checked every encoding byte is UTF-8-compatible can
-   hand the block to an Arrow reader without a copy; the encoding section is
-   the R addition (a per-CHARSXP mark Arrow has no home for). Every writer,
-   reader and size oracle takes the section offsets from this one function. */
+   validity, offsets and data are the three buffers of a columnar large_utf8
+   array verbatim, so a consumer that has checked every encoding byte is
+   UTF-8-compatible can hand the block to a columnar reader without a copy; the
+   encoding section is the R addition (a per-CHARSXP mark that format has no
+   home for). Every writer, reader and size oracle takes the section offsets
+   from this one function. */
 typedef struct mizu_view_str_geom_s {
   size_t validity;
   size_t offsets;

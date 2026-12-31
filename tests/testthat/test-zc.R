@@ -181,6 +181,24 @@ test_that("a held view pins its region in the ledger until release", {
   channel_end(p)
 })
 
+test_that("more held views than the ledger tracks all stay valid", {
+  n <- 300L
+  p <- channel_pair()
+  value <- function(i) i + as.double(seq_len(5000))
+  got <- lapply(seq_len(n), function(i) {
+    mizu_send(p[["host"]], value(i))
+    mizu_recv(p[["peer"]], 5)
+  })
+  expect_all_true(vapply(got, is_view, TRUE))
+  expect_lt(chan_ledger(p[["host"]]), n)
+  ids <- vapply(got, function(v) .Call(mizu:::mizu_zc_view_name, v), "")
+  expect_identical(anyDuplicated(ids), 0L)
+  channel_end(p)
+  expect_identical(vapply(got, `[`, 0, 5000L), seq_len(n) + 5000)
+  expect_identical(got[[1L]], value(1L))
+  expect_identical(got[[n]], value(n))
+})
+
 test_that("views are copy-on-write: mutation never disturbs the region", {
   p <- channel_pair(arena_size = 0)
   x <- runif(100000)
@@ -599,6 +617,27 @@ test_that("a REF slot with len past inline_max is rejected before reading", {
   channel_end(p)
 })
 
+test_that("a list layout released before its commit is not published", {
+  skip_if_no_test_hooks()
+  p <- channel_pair(arena_size = 0)
+  on.exit({
+    .Call(mizu:::mizu_test_interop_fault, 0L)
+    channel_end(p)
+  })
+  x <- list(a = runif(10000), b = "x")
+  before <- .Call(mizu:::mizu_test_interop_hits, 11L)
+  .Call(mizu:::mizu_test_interop_fault, 11L)
+  expect_error(
+    mizu_send(p[["host"]], x),
+    "released before its commit",
+    fixed = TRUE
+  )
+  expect_identical(.Call(mizu:::mizu_test_interop_hits, 11L), before + 1L)
+  expect_s3_class(mizu_recv(p[["peer"]], 0), "mizu_timeout")
+  mizu_send(p[["host"]], x)
+  expect_identical(mizu_recv(p[["peer"]], 5), x)
+})
+
 test_that("R read hooks dispatch from one header kind", {
   skip_if_no_test_hooks()
   p <- channel_pair()
@@ -933,6 +972,21 @@ test_that("view creation unwinds through result ownership transfer", {
   rm(view)
   gc()
   expect_identical(.Call(mizu:::mizu_test_view_region_alive, NULL), FALSE)
+})
+
+test_that("a mapping held in C outlives its view and unmaps once", {
+  skip_if_no_test_hooks()
+  skip_on_os("windows")
+  value <- runif(10000L)
+  view <- .Call(mizu:::mizu_test_view_create, value, 0L)
+  expect_identical(.Call(mizu:::mizu_test_mapping_hold, view), 2L)
+  rm(view)
+  gc_cascade()
+  expect_identical(.Call(mizu:::mizu_test_view_region_alive, NULL), FALSE)
+  expect_identical(
+    .Call(mizu:::mizu_test_mapping_drop),
+    c(1, value[[1L]], 0)
+  )
 })
 
 test_that("a created view retains the views it emits as remote leaves", {

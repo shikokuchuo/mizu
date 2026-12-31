@@ -2,6 +2,7 @@
 
 ## New features
 
+* `mizu_send()`, `mizu_submit()` and pool results now carry CPU `torch_tensor` objects, alone or in a list, to and from R and Python. They arrive as `mizu_tensor` objects, which need no tensor package, and the new `mizu_as_torch()` converts one to a `torch_tensor` without copying. Only the values are sent, so a tensor that requires grad arrives without its autograd graph.
 * Added `mizu_recv_batch_async()`, the promise counterpart of `mizu_recv_batch()`, which resolves with up to `n` messages for high-throughput asynchronous receives.
 * `mizu_as_arrow()` now accepts atomic vectors as single Arrow arrays and exports matrices flat in column-major order.
 * `mizu_as_arrow()` now exports map results collected with `.collect = "view"` and received raw vectors without copying.
@@ -16,6 +17,7 @@
 * Faster one-shot streaming `mizu_call()` maps over ordinary atomic vectors.
 * `mizu_send()` no longer requires nanoarrow for Arrow tables and record batch readers with supported column types.
 * Faster `mizu_collect_any()` when any task has finished and `mizu_collect_all()` when every task has finished.
+* Faster `mizu_as_arrow()` on large received data, which it no longer copies after the process that sent the data has exited.
 * Faster `mizu_as_arrow()` exports and sends of atomic vectors and data frames to Python.
 * Arrow table sends and re-sends are faster. Tables with missing values or factor columns, nested tables, and by-value sends all benefit.
 * Arrow conversion of numeric, temporal, logical and factor columns is faster on macOS.
@@ -32,6 +34,8 @@
 * Large list trees now preserve the identity of shared environments, external pointers and weak references. Peers that use wire format version 1 fail at attach.
 * Queued inline and streaming `mizu_map()` calls now report worker death instead of timing out or waiting indefinitely. Promise-armed inline maps reject likewise.
 * Streaming `mizu_call()` maps preserve `integer64` elements without bit64 and no longer expand the complete input while slicing compact or shared-memory vectors.
+* Sending an Arrow table, record batch, reader or nanoarrow object inside an environment or a closure now raises `mizu_error_not_portable`. It previously arrived as an object that errors on first use. A function defined in the same scope as a table holds it too, even when it does not use it.
+* Lists that hold Arrow tables, record batches, readers or nanoarrow objects now arrive intact between R processes whatever else they hold. A table beside a value such as a large vector, `1:10` or an environment previously arrived as an object that errors on first use.
 * A worker death no longer strands queued `mizu_map()` work when another worker remains alive.
 * A peer's message edits during a read no longer corrupt `mizu_recv()` or `mizu_collect()` results. Zero-copy views also reject more corrupt shared-memory layouts.
 * `mizu_send()` now verifies that Python peers can read re-sent views, including their labels, ordered-factor metadata, and nested list elements. Unsupported views fail at send time or cross by value instead of failing in the peer.

@@ -1358,3 +1358,176 @@ test_that("the labeled shapes decline on a caps-less peer but still REF", {
   expect_identical(z2, big)
   expect_error(mizu_send(q$host, sbig), class = "mizu_error_not_portable")
 })
+
+test_that("a tensor relays through Python by reference, both ways", {
+  py <- skip_if_no_pymizu()
+  ch <- mizu_channel(
+    py_echo,
+    launcher = mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  )
+  bytes <- tensor_f32(20000)
+  mizu_send(ch, tensor_make(bytes, shape = c(100, 200)))
+  y <- mizu_recv(ch, 30)
+  expect_true(refheld(y))
+  mizu_send(ch, y)
+  z <- mizu_recv(ch, 30)
+  expect_identical(tensor_id(z), tensor_id(y))
+  expect_tensor(z, bytes, c(100, 200))
+  expect_true(mizu_close(ch, timeout = 10))
+})
+
+test_that("a tensor Python sends on returns as the type it was sent as", {
+  py <- skip_if_no_pymizu()
+  skip_if_no_pytorch(py)
+  ch <- mizu_channel(
+    "
+import numpy as np
+import torch
+x = torch.arange(40000, dtype=torch.float32).reshape(2, 20000)
+ch.send(x)
+t = ch.recv(30)
+assert type(t) is torch.Tensor, type(t)
+ch.send(t.numpy())
+a = ch.recv(30)
+assert type(a) is np.ndarray, type(a)
+ch.send(torch.from_numpy(a))
+b = ch.recv(30)
+assert type(b) is torch.Tensor and torch.equal(b, x), type(b)
+ch.send('ok')
+",
+    launcher = mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  )
+  ids <- character()
+  for (home in c(1L, 2L, 1L)) {
+    x <- mizu_recv(ch, 30)
+    ids <- c(ids, tensor_id(x))
+    expect_identical(tensor_info(x)[["home"]], home)
+    mizu_send(ch, x)
+  }
+  expect_length(unique(ids), 1L)
+  expect_identical(mizu_recv(ch, 30), "ok")
+  expect_true(mizu_close(ch, timeout = 10))
+})
+
+test_that("PyTorch tensors arrive with their type, shape and strides", {
+  py <- skip_if_no_pymizu()
+  skip_if_no_pytorch(py)
+  ch <- mizu_channel(
+    "
+import torch
+x = torch.arange(1, 40001, dtype=torch.float32).reshape(200, 200)
+ch.send(x)
+ch.send(x.t())
+ch.send(x[:, ::2])
+ch.send(x[:2, :3].t())
+ch.send(torch.tensor(2.5))
+ch.send(torch.zeros(0, 3))
+ch.send(torch.tensor([1, 65535], dtype=torch.uint16))
+y = ch.recv(30)
+assert type(y) is torch.Tensor and torch.equal(y, x)
+ch.send(y)
+ch.recv(30)
+",
+    launcher = mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  )
+  big <- mizu_recv(ch, 30)
+  expect_length(rc_of(big), 2L)
+  expect_tensor(big, tensor_f32(40000), c(200, 200))
+
+  flipped <- mizu_recv(ch, 30)
+  expect_tensor(flipped, tensor_f32(40000), c(200, 200))
+  expect_identical(tensor_info(flipped)[["strides"]], c(1, 200))
+
+  # a slice that skips elements is gathered at send
+  stepped <- mizu_recv(ch, 30)
+  expect_tensor(stepped, tensor_floats(seq(1, 40000, 2)), c(200, 100))
+  expect_identical(tensor_info(stepped)[["strides"]], c(100, 1))
+
+  small <- mizu_recv(ch, 30)
+  expect_length(rc_of(small), 0L)
+  expect_identical(tensor_info(small)[["shape"]], c(3, 2))
+
+  expect_tensor(mizu_recv(ch, 30), tensor_floats(2.5), numeric())
+  expect_tensor(mizu_recv(ch, 30), raw(), c(0, 3))
+  expect_tensor(
+    mizu_recv(ch, 30),
+    as.raw(c(1, 0, 255, 255)),
+    2,
+    dtype = "uint16"
+  )
+
+  mizu_send(ch, big)
+  back <- mizu_recv(ch, 30)
+  expect_identical(tensor_id(back), tensor_id(big))
+  expect_true(refheld(back))
+  mizu_send(ch, 0)
+  expect_true(mizu_close(ch, timeout = 10))
+})
+
+test_that("tensors nested in lists and dicts cross to Python and back", {
+  py <- skip_if_no_pymizu()
+  skip_if_no_pytorch(py)
+  ch <- mizu_channel(
+    "
+import torch
+x = ch.recv(30)
+assert type(x['big']) is torch.Tensor and x['big'].shape == (100, 200)
+assert type(x['rest'][0]) is torch.Tensor and x['rest'][0].tolist() == [1, 2, 3]
+ch.send({'t': x['big'] * 2, 'rest': [torch.tensor(7.0), x['rest'][1]]})
+ch.send([x['big']])
+x = ch.recv(30)
+assert [type(v).__name__ for v in x] == ['Tensor', 'float', 'str', 'bool']
+ch.recv(30)
+",
+    launcher = mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  )
+  bytes <- tensor_f32(20000)
+  v <- as.double(1:20000)
+  mizu_send(
+    ch,
+    list(
+      big = tensor_make(bytes, shape = c(100, 200), home = 1),
+      rest = list(tensor_make(tensor_f32(3), home = 1), v)
+    )
+  )
+  y <- mizu_recv(ch, 30)
+  expect_named(y, c("t", "rest"))
+  expect_tensor(y$t, tensor_floats(2 * 1:20000), c(100, 200))
+  expect_tensor(y$rest[[1L]], tensor_floats(7), numeric())
+  expect_identical(y$rest[[2L]], v)
+  expect_tensor(mizu_recv(ch, 30)[[1L]], bytes, c(100, 200))
+  mizu_send(ch, list(tensor_make(tensor_f32(3), home = 1), 1.5, "x", TRUE))
+  mizu_send(ch, 0)
+  expect_true(mizu_close(ch, timeout = 10))
+})
+
+test_that("R torch tensors reach PyTorch, and convert back", {
+  skip_if_no_torch()
+  py <- skip_if_no_pymizu()
+  skip_if_no_pytorch(py)
+  ch <- mizu_channel(
+    "
+import pymizu, torch
+while True:
+    x = ch.recv(30)
+    if pymizu.is_sentinel(x):
+        break
+    assert type(x) is torch.Tensor
+    ch.send(x.t() + 1 if x.dim() == 2 else x + 1)
+",
+    launcher = mizu_py_launcher(py, stdout = FALSE, stderr = FALSE)
+  )
+  echo <- function(x) {
+    mizu_send(ch, x)
+    mizu_as_torch(mizu_recv(ch, 30))
+  }
+  small <- torch::torch_tensor(matrix(1:6, 2L))
+  expect_true(torch::torch_equal(echo(small), small$t() + 1L))
+  big <- torch::torch_randn(100, 200, dtype = torch::torch_float64())
+  expect_true(torch::torch_equal(echo(big), big$t() + 1))
+  expect_true(torch::torch_equal(echo(big[, 2:9]), big[, 2:9]$t() + 1))
+  scalar <- torch::torch_tensor(2.5)$squeeze()
+  expect_identical(dim(echo(scalar)), integer())
+  expect_equal(echo(scalar)$item(), 3.5)
+  expect_true(mizu_close(ch, timeout = 10))
+})

@@ -363,6 +363,58 @@ test_that("an ordered dictionary array keeps its class", {
   expect_identical(mizu_recv(p$peer, 5), of)
 })
 
+test_that("an ordered dictionary array arrives ordered at every index width", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  of <- ordered(c("b", "a", NA, "b"), levels = c("a", "b"))
+  types <- list(
+    arrow::int8(),
+    arrow::uint8(),
+    arrow::int16(),
+    arrow::uint16(),
+    arrow::int32(),
+    arrow::uint32(),
+    arrow::int64(),
+    arrow::uint64()
+  )
+  for (type in types) {
+    a <- arrow::Array$create(of)$cast(
+      arrow::dictionary(type, arrow::utf8(), ordered = TRUE)
+    )
+    mizu_send(p$host, nanoarrow::as_nanoarrow_array(a))
+    expect_identical(mizu_recv(p$peer, 5), of, info = type$ToString())
+  }
+})
+
+test_that("dictionary indices under null slots are never read", {
+  skip_on_cran_arrow()
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  sch <- nanoarrow::na_dictionary(nanoarrow::na_string(), nanoarrow::na_int32())
+  for (n in c(4L, 20000L)) {
+    a <- nanoarrow::nanoarrow_array_modify(
+      nanoarrow::nanoarrow_array_init(sch),
+      list(
+        length = n,
+        null_count = n %/% 2L,
+        buffers = list(
+          as.raw(rep(0x55, ceiling(n / 8))),
+          rep_len(c(1L, 99L, 0L, -7L), n)
+        ),
+        dictionary = nanoarrow::as_nanoarrow_array(c("a", "b"))
+      ),
+      validate = FALSE
+    )
+    mizu_send(p$host, arrow_one_col_stream(sch, a))
+    expect_identical(
+      mizu_recv(p$peer, 5)$v,
+      factor(rep_len(c("b", NA, "a", NA), n), levels = c("a", "b"))
+    )
+  }
+})
+
 test_that("a zero-row table arrives empty", {
   skip_on_cran_arrow()
   skip_if_not_installed("arrow")
@@ -717,6 +769,84 @@ test_that("mizu_as_arrow holds the region past the frame", {
   rm(out, st)
   gc_cascade()
   expect_identical(rc_of(v)[1L], base)
+})
+
+test_that("an export keeps its values while the region's producer sends on", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("nanoarrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  x <- runif(6000)
+  s <- rep(c("a", "b", NA), 2000)
+  mizu_send(p$host, data.frame(x = x, s = s))
+  out <- mizu_recv(p$peer, 5)
+  src <- view_name(out)
+  ex <- arrow_export(list(out$x, out$s))
+  expect_identical(ex$kinds, arrow_kinds("double", "string"))
+  reused <- function() {
+    names <- character()
+    for (i in 1:20) {
+      mizu_send(p$host, data.frame(x = -x, s = rep("z", 6000)))
+      got <- mizu_recv(p$peer, 5)
+      names <- c(names, view_name(got))
+      rm(got)
+      gc()
+    }
+    src %in% names
+  }
+  rm(out)
+  gc_cascade()
+  expect_identical(reused(), FALSE)
+  expect_identical(array_value(ex$arrays[[1L]], nanoarrow::na_double()), x)
+  expect_identical(
+    array_value(ex$arrays[[2L]], nanoarrow::na_large_string()),
+    s
+  )
+  rm(ex)
+  gc_cascade()
+  expect_identical(reused(), TRUE)
+})
+
+test_that("exports of one region release independently, in either order", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  df <- prov_frame()
+  out <- prov_recv(p, arrow::arrow_table(df))
+  src <- view_name(out)
+  v <- out$x
+  base <- rc_of(v)[1L]
+  for (first in 1:2) {
+    tabs <- lapply(1:2, function(i) arrow::as_arrow_table(mizu_as_arrow(out)))
+    expect_identical(rc_of(v)[1L], base + 2L)
+    tabs[[first]] <- NULL
+    gc_cascade()
+    expect_identical(rc_of(v)[1L], base + 1L)
+    back <- prov_back(p, tabs[[1L]])
+    expect_identical(col_regions(back), rep(src, 3L))
+    expect_identical(as.data.frame(tabs[[1L]]), df)
+    rm(tabs, back)
+    gc_cascade()
+    expect_identical(rc_of(v)[1L], base)
+  }
+})
+
+test_that("an export releases its region off the R thread", {
+  skip_if_no_test_hooks()
+  skip_on_os("windows")
+  skip_if_not_installed("nanoarrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  x <- runif(6000)
+  mizu_send(p$host, x)
+  v <- mizu_recv(p$peer, 5)
+  base <- rc_of(v)[1L]
+  ex <- arrow_export(list(v))
+  expect_identical(rc_of(v)[1L], base + 1L)
+  .Call(mizu:::mizu_test_array_release_offthread, ex$arrays[[1L]])
+  expect_identical(rc_of(v)[1L], base)
+  expect_identical(v[], x)
 })
 
 test_that("mizu_as_arrow converts the copy-path classes", {
@@ -1138,7 +1268,7 @@ test_that("a materialized remote column copies", {
   expect_identical(col, x)
 })
 
-test_that("a dead referenced region degrades only its own columns", {
+test_that("a frame keeps its values after a referenced region's end closes", {
   skip_on_cran_arrow()
   skip_if_not_installed("arrow")
   p1 <- channel_pair()
@@ -1469,14 +1599,16 @@ test_that("the provenance registry caps admission and unregisters", {
     mizu_as_arrow(out)
   })
   # past the cap an export carries no provenance: its columns copy
-  back <- prov_back(p, arrow::as_arrow_table(mizu_as_arrow(out)))
-  expect_false(src %in% col_regions(back))
+  late <- prov_recv(p, arrow::arrow_table(prov_frame()))
+  late_src <- view_name(late)
+  back <- prov_back(p, arrow::as_arrow_table(mizu_as_arrow(late)))
+  expect_false(late_src %in% col_regions(back))
   back <- prov_back(p, arrow::as_arrow_table(held[[1L]]))
   expect_identical(col_regions(back), rep(src, 3L))
   rm(held, back)
   gc_cascade()
-  back <- prov_back(p, arrow::as_arrow_table(mizu_as_arrow(out)))
-  expect_identical(col_regions(back), rep(src, 3L))
+  back <- prov_back(p, arrow::as_arrow_table(mizu_as_arrow(late)))
+  expect_identical(col_regions(back), rep(late_src, 3L))
 })
 
 test_that("a forked child starts with an empty provenance registry", {
@@ -1729,22 +1861,21 @@ test_that("a nested table crosses a channel as a frame leaf", {
   expect_identical(out[[2L]], 1L)
 })
 
-test_that("a non-subset sibling takes the fallback with nothing consumed", {
+test_that("a refused list leaves its reader unread", {
   skip_on_cran_arrow()
   skip_if_not_installed("arrow")
+  skip_if_not_installed("nanoarrow")
   p <- channel_pair()
   on.exit(channel_end(p))
+  fp <- foreign_pair()
+  on.exit(channel_end(fp), add = TRUE)
   df <- data.frame(x = 1:3)
   rdr <- arrow::RecordBatchReader$create(arrow::record_batch(df))
-  e <- new.env()
-  e$a <- 1
-  f <- function() e$a # a closure over a local environment: the codec declines
-  mizu_send(p$host, list(rdr, f))
-  out <- mizu_recv(p$peer, 5)
-  expect_true(is.function(out[[2L]]))
-  expect_identical(out[[2L]](), 1)
-  # the serialize fallback shipped the reader's shell; the sender's stream
-  # is still readable
+  bad <- list2env(list(tab = arrow::arrow_table(df)), parent = baseenv())
+  class <- "mizu_error_not_portable"
+  expect_error(mizu_send(p$host, list(rdr, bad)), class = class)
+  expect_error(mizu_send(p$host, list(rdr, runif(1e5), bad)), class = class)
+  expect_error(mizu_send(fp$host, list(rdr, runif(1e5))), class = class)
   expect_identical(
     nanoarrow::convert_array_stream(nanoarrow::as_nanoarrow_array_stream(rdr)),
     df
@@ -1769,6 +1900,187 @@ test_that("conversion counts fire at a pool publish after the write half", {
   out <- mizu_collect(t, 5)
   expect_true(is_view(out))
   expect_identical(out$i[1:3], c(1L, NA_integer_, NA_integer_))
+})
+
+test_that("a table crosses beside values the codec declines", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  pp <- pool_pair()
+  on.exit(pool_end(pp), add = TRUE)
+  small <- data.frame(a = 1:3, b = c("x", NA, "z"))
+  big <- data.frame(a = runif(6000), b = rep(c("x", NA), 3000))
+  siblings <- list(
+    vector = runif(1e5),
+    altrep = 1:10,
+    environment = list2env(list(k = 1), parent = baseenv()),
+    closure = local(function() k, list2env(list(k = 1), parent = baseenv()))
+  )
+  for (df in list(small, big)) {
+    tab <- arrow::arrow_table(df)
+    for (id in names(siblings)) {
+      x <- list(tab = tab, sib = siblings[[id]], deep = list(tab))
+      mizu_send(p$host, x)
+      t <- mizu_submit(pp$ctrl, list(x$tab, x$sib, x$deep), x = x)
+      pool_step(pp)
+      for (out in list(mizu_recv(p$peer, 5), mizu_collect(t, 5))) {
+        expect_identical(out[[1L]], df, info = id)
+        expect_equal(out[[2L]], siblings[[id]], info = id)
+        expect_identical(out[[3L]], list(df), info = id)
+      }
+    }
+  }
+})
+
+test_that("a table crosses beside a tensor", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  df <- data.frame(a = 1:3, b = c("x", NA, "z"))
+  x <- tensor_make(tensor_f32(4))
+  for (v in list(
+    list(x, arrow::arrow_table(df)),
+    list(x, arrow::arrow_table(df), runif(1e5))
+  )) {
+    mizu_send(p$host, v)
+    out <- mizu_recv(p$peer, 5)
+    expect_identical(tensor_bytes(out[[1L]]), tensor_bytes(x))
+    expect_identical(out[[2L]], df)
+  }
+})
+
+test_that("two large tables share one region with their list", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  a <- data.frame(x = runif(6000), s = rep(c("a", "b", NA), 2000))
+  b <- data.frame(y = seq_len(9000L))
+  mizu_send(p$host, list(arrow::arrow_table(a), arrow::arrow_table(b), 1:10))
+  out <- mizu_recv(p$peer, 5)
+  expect_all_true(vapply(out[1:2], is_view, NA))
+  expect_identical(
+    sub("\\[.*", "", c(view_name(out[[1L]]), view_name(out[[2L]]))),
+    rep(view_name(out), 2L)
+  )
+  expect_identical(out, list(a, b, 1:10))
+  # the received list goes back by reference
+  mizu_send(p$host, out)
+  expect_identical(mizu_recv(p$peer, 5), list(a, b, 1:10))
+})
+
+test_that("a reader beside a codec-declined value is read once", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  df <- data.frame(x = runif(4000))
+  half <- arrow::record_batch(df[1:2000, , drop = FALSE])
+  rest <- arrow::record_batch(df[2001:4000, , drop = FALSE])
+  rdr <- arrow::RecordBatchReader$create(half, rest)
+  mizu_send(p$host, list(rdr, 1:10, rdr))
+  expect_identical(mizu_recv(p$peer, 5), list(df, 1:10, df))
+  expect_null(rdr$read_next_batch())
+})
+
+test_that("unframeable Arrow data in a layout crosses as its value", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  skip_if_not_installed("nanoarrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  df <- data.frame(a = 1:3)
+  env <- list2env(list(k = 1), parent = baseenv())
+  dates <- as.Date("2026-01-01") + 0:1
+  mizu_send(
+    p$host,
+    list(
+      structure(list(1), note = "n"),
+      arrow::arrow_table(
+        d = arrow::Array$create(c(1.25, NA), type = arrow::decimal(5, 2)),
+        s = c("x", NA)
+      ),
+      env,
+      arrow::arrow_table(df),
+      nanoarrow::as_nanoarrow_array(c("a", NA)),
+      nanoarrow::as_nanoarrow_array(dates, schema = nanoarrow::na_date64()),
+      structure(list(env), note = "m")
+    )
+  )
+  out <- mizu_recv(p$peer, 5)
+  expect_identical(out[[1L]], structure(list(1), note = "n"))
+  expect_identical(out[[2L]], data.frame(d = c(1.25, NA), s = c("x", NA)))
+  expect_identical(out[[4L]], df)
+  expect_identical(out[[5L]], c("a", NA))
+  expect_identical(out[[6L]], dates)
+  expect_identical(out[[7L]][[1L]], out[[3L]])
+})
+
+test_that("a pull failure inside a list leaves the channel usable", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("nanoarrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  bad <- nanoarrow::as_nanoarrow_array_stream(data.frame(a = 1:3))
+  nanoarrow::nanoarrow_pointer_release(bad)
+  good <- nanoarrow::as_nanoarrow_array(data.frame(a = 1:3))
+  expect_error(mizu_send(p$host, list(good, bad, 1:10)))
+  mizu_send(p$host, list(good, 1:10))
+  expect_identical(mizu_recv(p$peer, 5), list(data.frame(a = 1:3), 1:10))
+})
+
+test_that("a table that R would serialize is an error, not a null pointer", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  pp <- pool_pair()
+  on.exit(pool_end(pp), add = TRUE)
+  tab <- arrow::arrow_table(a = 1:3)
+  holder <- function(...) list2env(list(...), parent = baseenv())
+  refused <- function(x, id) {
+    class <- "mizu_error_not_portable"
+    expect_error(mizu_send(p$host, x), class = class, info = id)
+    expect_error(mizu_submit(pp$ctrl, x, x = x), class = class, info = id)
+  }
+  holders <- list(
+    environment = holder(x = tab),
+    closure = local(function() 1, holder(x = tab)),
+    attribute = structure(list(1:10), a = tab)
+  )
+  for (id in names(holders)) {
+    refused(holders[[id]], id)
+    refused(list(holders[[id]], runif(1e5)), id)
+    refused(list(holders[[id]], tab), id)
+  }
+  expect_snapshot(mizu_send(p$host, holders$environment), error = TRUE)
+  mizu_send(p$host, list(tab, "next"))
+  expect_identical(mizu_recv(p$peer, 5), list(data.frame(a = 1:3), "next"))
+})
+
+test_that("every Arrow class that R cannot serialize is refused", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  skip_if_not_installed("nanoarrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  tab <- arrow::arrow_table(a = 1:3)
+  for (x in list(
+    arrow::record_batch(a = 1:3),
+    arrow::as_record_batch_reader(tab),
+    nanoarrow::as_nanoarrow_array(1:3),
+    nanoarrow::as_nanoarrow_array_stream(data.frame(a = 1:3))
+  )) {
+    expect_error(
+      mizu_send(p$host, list2env(list(a = x), parent = baseenv())),
+      class = "mizu_error_not_portable"
+    )
+  }
+  # a type keeps R's own serialization
+  mizu_send(p$host, list(arrow::int32(), 1:10))
+  expect_identical(mizu_recv(p$peer, 5)[[2L]], 1:10)
 })
 
 test_that("a nested table at or under the gate crosses by value", {
@@ -1812,14 +2124,14 @@ test_that("a duplicated pre-encoded table warns once", {
       type = arrow::int32()
     )
   )
-  ws <- grab_warnings(mizu_send(p$host, list(tab, tab)))
-  expect_length(ws, 1L)
-  expect_match(ws, "-2147483648 read as NA_integer_")
-  out <- mizu_recv(p$peer, 5)
-  expect_identical(
-    out,
-    list(data.frame(i = c(NA, 1L)), data.frame(i = c(NA, 1L)))
-  )
+  df <- data.frame(i = c(NA, 1L))
+  # the codec, then the layout
+  for (sib in list("x", 1:10)) {
+    ws <- grab_warnings(mizu_send(p$host, list(tab, tab, sib)))
+    expect_length(ws, 1L)
+    expect_match(ws, "-2147483648 read as NA_integer_")
+    expect_identical(mizu_recv(p$peer, 5), list(df, df, sib))
+  }
 })
 
 test_that("a table occurring twice dedupes to one frame leaf", {
@@ -1834,46 +2146,35 @@ test_that("a table occurring twice dedupes to one frame leaf", {
   expect_identical(out[[2L]], m$want)
 })
 
-test_that("an ALTREP sibling of a table falls back to R_Serialize", {
+test_that("a table past the codec depth bound takes the layout", {
   skip_on_cran_arrow()
   skip_if_not_installed("arrow")
   p <- channel_pair()
   on.exit(channel_end(p))
-  m <- arrow_matrix()
-  mizu_send(p$host, list(m$tab, 1:5))
-  out <- mizu_recv(p$peer, 5)
-  expect_true(inherits(out[[1L]], "ArrowTabular"))
-  expect_identical(out[[2L]], 1:5)
-})
-
-test_that("a pre-encoded table respects the codec depth bound", {
-  skip_on_cran_arrow()
-  skip_if_not_installed("arrow")
-  p <- channel_pair()
-  on.exit(channel_end(p))
-  rdr <- arrow::RecordBatchReader$create(arrow::record_batch(x = 1:3))
-  depth <- test_constants[["MIZU_CODEC_MAXDEPTH"]]
-  x <- rdr
-  for (i in seq_len(depth)) {
-    x <- list(x)
+  bound <- test_constants[["MIZU_CODEC_MAXDEPTH"]]
+  df <- data.frame(x = 1:3)
+  big <- data.frame(b = runif(6000))
+  # at the bound the leaf fits the codec, but the decimal table's converted
+  # columns do not: the layout then takes over what the codec has pulled
+  for (depth in c(bound - 1L, bound, bound + 1L)) {
+    rdr <- arrow::RecordBatchReader$create(arrow::record_batch(df))
+    x <- list(
+      rdr,
+      arrow::arrow_table(big),
+      arrow::arrow_table(
+        d = arrow::Array$create(1.25)$cast(arrow::decimal(5, 2))
+      )
+    )
+    for (i in seq_len(depth - 1L)) {
+      x <- list(x)
+    }
+    mizu_send(p$host, x)
+    out <- mizu_recv(p$peer, 5)
+    for (i in seq_len(depth - 1L)) {
+      out <- out[[1L]]
+    }
+    expect_identical(out, list(df, big, data.frame(d = 1.25)))
   }
-  mizu_send(p$host, x)
-  out <- mizu_recv(p$peer, 5)
-  for (i in seq_len(depth)) {
-    out <- out[[1L]]
-  }
-  expect_identical(out, data.frame(x = 1:3))
-  rdr <- arrow::RecordBatchReader$create(arrow::record_batch(x = 1:3))
-  x <- rdr
-  for (i in seq_len(depth + 1L)) {
-    x <- list(x)
-  }
-  mizu_send(p$host, x)
-  out <- mizu_recv(p$peer, 5)
-  for (i in seq_len(depth + 1L)) {
-    out <- out[[1L]]
-  }
-  expect_s3_class(out, "RecordBatchReader")
 })
 
 test_that("a frame declined at the stage writes Arrow values directly", {
@@ -2152,7 +2453,7 @@ test_that("an export outlives its map view and a prepared re-run", {
   st2 <- mizu:::map_stage(
     p[["ctrl"]],
     pm[["x"]],
-    function(i) i * 100,
+    local(function(i) i * 100, baseenv()), # `out` cannot be serialized
     pm[["dots"]],
     pm[["template"]],
     pm[["chunks"]]
@@ -2363,7 +2664,7 @@ test_that("a list-view column takes the copy path", {
   expect_identical(arrow_export(df)$kinds[[2L]], arrow_kinds("copy"))
 })
 
-test_that("a dead producer degrades only its own columns to the copy path", {
+test_that("an export still borrows after its producer exits", {
   skip_on_os("windows") # kernel objects have no unlink step to observe
   skip_if_not_installed("nanoarrow")
   skip_if_no_child_mizu()
@@ -2371,14 +2672,15 @@ test_that("a dead producer degrades only its own columns to the copy path", {
     set.seed(42)
     mizu_send(ch, runif(40000))
     set.seed(43)
-    mizu_send(ch, runif(40000))
+    mizu_send(ch, data.frame(b = runif(40000)))
     # hold until the host has both views — exiting earlier unlinks the
     # regions ahead of a slow host's recv (valgrind CI gate)
     mizu_recv(ch, 30)
   }))
   on.exit(mizu_close(ch))
   v1 <- mizu_recv(ch, 30)
-  v2 <- mizu_recv(ch, 30)
+  frame <- mizu_recv(ch, 30)
+  v2 <- frame$b
   expect_true(is_view(v1))
   mizu_send(ch, NULL)
   # the peer quits after its sends; its region names unlink at exit
@@ -2387,7 +2689,7 @@ test_that("a dead producer degrades only its own columns to the copy path", {
       tryCatch(
         .Call(
           mizu:::mizu_region_open,
-          .Call(mizu:::mizu_zc_view_name, v1),
+          view_name(frame),
           FALSE
         ),
         error = function(e) e
@@ -2397,12 +2699,22 @@ test_that("a dead producer degrades only its own columns to the copy path", {
   ))
   df <- data.frame(a = v1, b = v2)
   ex <- arrow_export(df)
-  expect_identical(ex$kinds, arrow_kinds("double_copy", "double_copy"))
-  # the values still read off the surviving consumer mappings
+  expect_identical(ex$kinds, arrow_kinds("double", "double"))
   set.seed(42)
-  expect_identical(df$a[], runif(40000))
+  a <- runif(40000)
   set.seed(43)
-  expect_identical(df$b[], runif(40000))
+  b <- runif(40000)
+  skip_if_not_installed("arrow")
+  tab <- arrow::as_arrow_table(mizu_as_arrow(frame))
+  rm(df, v1, v2, frame)
+  gc_cascade()
+  dbl <- nanoarrow::na_double()
+  expect_identical(array_value(ex$arrays[[1L]], dbl), a)
+  expect_identical(array_value(ex$arrays[[2L]], dbl), b)
+  # no peer can open the region by name now, so the column crosses by value
+  p <- channel_pair()
+  on.exit(channel_end(p), add = TRUE)
+  expect_identical(prov_back(p, tab)$b[], b)
 })
 
 test_that("arrow_ptype keeps dictionary and int64 column forms", {

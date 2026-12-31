@@ -29,7 +29,7 @@ The flow reverses for the view layer: `src/view.h`, `src/view.c`, `src/serialize
 the exact-size serialize streams) are first-class sources — mizu is their upstream, and mori vendors them from this repo (`tools/vendor.sh` there),
 applying the reverse substitution set (`mizu_view_` → `mori_`, the libmizu region names → mori's vendored names, and the class names / extptr tags / error prefix onto mori's namespace).
 The embedder-only stretches mori strips after substitution (the hook setters, the u64 landing class, the attrs interchange parse/match island, the exported layout wrappers,
-the remote-leaf directory walk, `mizu_view_release_now`,
+the remote-leaf directory walk, the leaf and persistence-check hooks with the plan fields behind them, `mizu_view_release_now`,
 the strict `mizu_view_is_int64`) are bracketed by paired `/* mori-vendor: strip begin <key> */` / `/* mori-vendor: strip end <key> */` comments:
 mori's script deletes exactly those blocks and greps the result for their symbols.
 These markers are load-bearing vendoring anchors — keep them paired, keep the key spellings, move them with their code, and give any new embedder-only surface its own pair;
@@ -63,6 +63,7 @@ Where it stays mapped (macOS) surviving handles keep working across the unload a
 
 The canonical constants seam is the internal zero-arg `.Call` entry `mizu_constants` (`src/init.c`):
 a named list of the core wire/binding-tier values used by R plus mizu-owned policy and private-layout values.
+`src/tensor_r.c` is the tensor binding (descriptor, stage, torch upcalls); its cached closures ride the `MIZU_PRIV_FN_TENSOR_*` slots.
 `MIZU_R_IDENT` is the unnamed integer pair `c(language, capabilities)`.
 The wholly mizu-owned catalogue rows are the `SC_*` codec tags/limits, `NTFY_*` waiter modes, `ARROW_PROV_MAX`, the view/interop private limits, `MIZU_R_CAPS` / `MIZU_R_IDENT` / `MIZU_R_GC_BYTES`,
 and the `MIZU_NOTIFY_*` / `MIZU_MAP_*` scheduling policy.

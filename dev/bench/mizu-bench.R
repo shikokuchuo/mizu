@@ -43,11 +43,14 @@
 #                             zero-copy candidate arguments (k = 0, 1, 4,
 #                             16): the plan's walk count is the measured
 #                             term
+#   9. torch tensors          an echo task on a torch tensor, received as a
+#                             torch tensor, against torch_serialize() bytes
+#                             through the same task (needs torch)
 #
 # Timings are bench::mark medians over its auto-calibrated iteration
 # counts, after warm-up, with GC time kept in (filter_gc = FALSE) — the
 # streaming row's iterations double as a receive-path stress run. The
-# sequential pool row alone times from a settled heap (mark_gc_ms).
+# `settled` rows time from a settled heap (mark_gc_ms).
 #
 # Run:  Rscript dev/bench/mizu-bench.R
 
@@ -494,5 +497,41 @@ with_pool(2L, function(p) {
     })
   }
 })
+
+# 9. torch tensors -------------------------------------------------------------
+
+if (requireNamespace("torch", quietly = TRUE) && torch::torch_is_installed()) {
+  cat("\n== 9. torch tensors (echo task, 1 worker) ==\n")
+  with_pool(1L, function(p) {
+    for (side in c(16L, 320L, 1000L)) {
+      x <- torch::torch_randn(side, side)
+      label <- sprintf("tensor %d KB", as.integer(side^2 * 4 / 1000))
+      n <- 50L
+      direct <- function() {
+        mizu_as_torch(mizu_collect(mizu_submit(p, x, x = x), timeout = 30))
+      }
+      bytes <- function() {
+        raw <- torch::torch_serialize(x)
+        torch::torch_load(
+          mizu_collect(mizu_submit(p, raw, raw = raw), timeout = 30)
+        )
+      }
+      stopifnot(
+        torch::torch_equal(direct(), x),
+        torch::torch_equal(bytes(), x)
+      )
+      note_us(label, "mizu tensor", n, function() {
+        for (i in seq_len(n)) {
+          direct()
+        }
+      })
+      note_us(label, "torch_serialize", n, function() {
+        for (i in seq_len(n)) {
+          bytes()
+        }
+      })
+    }
+  })
+}
 
 print_summary()

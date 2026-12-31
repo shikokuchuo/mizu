@@ -715,6 +715,16 @@ static int ix_qualify_frame_ext(SEXP x) {
     ix_frame_rn_ok(Rf_getAttrib(x, R_RowNamesSymbol), n);
 }
 
+/* A list whose names are its only attribute: the set is encodable whatever
+   the elements are (a tensor or a closure is a leaf of its own). */
+static int ix_names_encodable(SEXP x) {
+  if (TYPEOF(x) != VECSXP || ix_attr_count(x) != 1) return 0;
+  SEXP names = PROTECT(Rf_getAttrib(x, R_NamesSymbol));
+  const int ok = TYPEOF(names) == STRSXP && mizu_interop_names_ok(names);
+  UNPROTECT(1);
+  return ok;
+}
+
 /* The one qualification chain (the attrs form the inline writer's
    foreign gate consumes — whitelisted required; MIZU_IXQ_ENCODABLE is
    the layout blob's R-peer answer): a (class, attribute set) pair
@@ -737,7 +747,8 @@ static mizu_ixq ix_qualify_full(SEXP x) {
   if (ix_qualify_str_dim(x)) return MIZU_IXQ_STR_DIM;
   if (ix_qualify_str_dimnames(x)) return MIZU_IXQ_STR_DIMNAMES;
   if (ix_qualify_frame_ext(x)) return MIZU_IXQ_FRAME_EXT;
-  return ix_encodable(x, 0) ? MIZU_IXQ_ENCODABLE : MIZU_IXQ_NONE;
+  return ix_names_encodable(x) || ix_encodable(x, 0) ? MIZU_IXQ_ENCODABLE :
+    MIZU_IXQ_NONE;
 }
 
 /* The per-stage verdict cache. One stage qualifies the same nodes
@@ -1709,10 +1720,7 @@ static void ixw_zc_leaf(mizu_ixw *w, SEXP x) {
     w->failed = 1;
     return;
   }
-  size_t used = plan != NULL ?
-    mizu_view_layout_write_plan_staged((unsigned char *) shm->addr, total, x,
-                                       1, plan) :
-    mizu_view_layout_write_staged((unsigned char *) shm->addr, total, x, 1);
+  const size_t used = mizu_zc_layout_write(shm, total, x, 1, plan);
   if (used > total || (TYPEOF(x) == STRSXP && used != total))
     Rf_error("mizu: layout write disagrees with its size pass");
   const size_t ref_size = 2 + shm->name_len;
@@ -1720,7 +1728,7 @@ static void ixw_zc_leaf(mizu_ixw *w, SEXP x) {
     ixw_decline(w, "the zero-copy ref exceeds its reservation", NULL);
     return;
   }
-  mizu_stage_retain_zc(w->h, shm);
+  mizu_stage_retain_zc_raise(w->h, shm);
   if (w->plan != NULL) w->plan->zc_ref_size = ref_size;
   IXW_PUT(w, mizu_ix_put_ref, shm->name, (uint32_t) shm->name_len);
 }
@@ -1753,8 +1761,10 @@ static void ixw_node(mizu_ixw *w, SEXP x) {
       IXW_PUT(w, mizu_ix_put_ref, CHAR(cs), (uint32_t) LENGTH(cs));
       return;
     }
-    SEXP id = PROTECT(mizu_zc_ref_id(x, MIZU_VIEW_REF_SPAN_MAX,
-                                    w->h != NULL, w->caps));
+    SEXP id = PROTECT(mizu_tensor_check(x) && !mizu_tensor_by_ref(x) ?
+                        R_NilValue :
+                        mizu_zc_ref_id(x, MIZU_VIEW_REF_SPAN_MAX,
+                                       w->h != NULL, w->caps));
     if (id != R_NilValue) {
       SEXP cs = STRING_ELT(id, 0);
       IXW_PUT(w, mizu_ix_put_ref, CHAR(cs), (uint32_t) LENGTH(cs));
@@ -1912,6 +1922,23 @@ static void ixw_opaque_attr(mizu_ixw *w, SEXP x) {
   }
 }
 
+static void ixw_tensor(mizu_ixw *w, SEXP x) {
+  if (!(w->caps & MIZU_CAP_MIZT)) {
+    ixw_decline(w, MIZU_TENSOR_NO_CAP, NULL);
+    return;
+  }
+  mizu_tensor_src *src;
+  const char *reason, *remedy;
+  const size_t n = mizu_tensor_ix_size(x, &src, &reason, &remedy);
+  if (n == 0) {
+    ixw_decline(w, reason, remedy);
+    return;
+  }
+  unsigned char *dst = ixw_reserve(w, n);
+  if (dst != NULL) mizu_tensor_ix_put(dst, src);
+  ixw_account(w, n);
+}
+
 /* The value dispatch (the ref gate's fall-through): every position the
    gate covers reaches here — the gate itself, or a recorded candidate's
    by-value subtree walk. */
@@ -2018,6 +2045,12 @@ static void ixw_value(mizu_ixw *w, SEXP x) {
     w->depth--;
     return;
   }
+  case EXTPTRSXP:
+    if (mizu_tensor_check(x)) {
+      ixw_tensor(w, x);
+      return;
+    }
+    /* fall through */
   default:
     ixw_decline(w, ty == LISTSXP ? "a pairlist has no portable home" :
                 ty == SYMSXP ? "a symbol has no portable home" :
@@ -3180,6 +3213,8 @@ static SEXP ixr_value(mizu_ix *cur, mizu_ix_refs refs, int opaque) {
       mizu_stop_interop("a malformed interop ref identifier");
     return out;
   }
+  case MIZU_IX_TENSOR:
+    return mizu_tensor_from_wire(it.ptr, (size_t) it.count);
   case MIZU_IX_TASK:
     mizu_stop_interop("an interop task is not a value");
   default:

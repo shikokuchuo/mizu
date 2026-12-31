@@ -39,11 +39,26 @@ test_that("pool and task handles print one line and survive destroy", {
   expect_snapshot(print(p[["ctrl"]]))
 })
 
+test_that("worker and submitter handles print the pool's shutdown", {
+  p <- pool_pair()
+  sub <- mizu_pool_attach(.Call(mizu:::mizu_pool_suffix, p[["ctrl"]]))
+  .Call(mizu:::mizu_pool_destroy, p[["ctrl"]])
+  expect_snapshot(print(p[["wk"]]), transform = scrub_mizu_names)
+  expect_snapshot(print(sub), transform = scrub_mizu_names)
+  .Call(mizu:::mizu_pool_leave, p[["wk"]])
+})
+
+test_that("a tensor descriptor prints its dtype and shape", {
+  expect_snapshot(print(tensor_make(tensor_f32(6), shape = c(2, 3))))
+  expect_snapshot(print(tensor_make(tensor_f32(1), shape = integer())))
+})
+
 test_that("call specs print the head and argument counts", {
   expect_snapshot(print(mizu_call("stats::quantile", 1:10, probs = 0.5)))
   expect_snapshot(print(mizu_call(.source = "x + 1", x = 41L)))
   expect_snapshot(print(mizu_call(.source = "x + 1\nx + 2")))
   expect_snapshot(print(mizu_call(.source = strrep("x", 100L))))
+  expect_snapshot(print(mizu_call(.source = "")))
   expect_snapshot(print(mizu_call("base::sqrt")))
   expect_snapshot(print(mizu_call("stats::quantile", 1:10)))
 })

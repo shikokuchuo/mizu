@@ -1750,6 +1750,30 @@ test_that("short task rewrites do not publish and checkout retry stays distinct"
   expect_identical(mizu_collect(t, 5), value)
 })
 
+test_that("a task region released before its commit is not published", {
+  skip_if_no_test_hooks()
+  fault <- function(mode) .Call(mizu:::mizu_test_interop_fault, mode)
+  hits <- function(mode) .Call(mizu:::mizu_test_interop_hits, mode)
+  p <- pool_pair()
+  on.exit({
+    fault(0L)
+    pool_end(p)
+  })
+  value <- runif(5120L)
+  before <- hits(11L)
+  fault(11L)
+  expect_error(
+    mizu_submit_call(p$ctrl, mizu_call("base::identity", value)),
+    "released before its commit",
+    fixed = TRUE
+  )
+  expect_identical(hits(11L), before + 1L)
+  expect_identical(nrow(mizu_pool_dump(p$ctrl)$tasks), 0L)
+  t <- mizu_submit_call(p$ctrl, mizu_call("base::identity", value))
+  pool_step(p)
+  expect_identical(mizu_collect(t, 5), value)
+})
+
 test_that("short map descriptors and runners do not publish partial maps", {
   skip_if_no_test_hooks()
   fault <- function(mode) .Call(mizu:::mizu_test_interop_fault, mode)

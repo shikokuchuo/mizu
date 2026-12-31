@@ -82,7 +82,22 @@ appended to by a run; results and history live in Git.
   sample over sample and resets only at a full collection, a sawtooth from
   about 0.85 to 1.7-1.9 us/task. The channel row makes no handles and needs no
   such treatment.
-- Every other row keeps GC time inside the clock, because GC is part of the
+- The batched pool row is settled for the same reason. Unsettled, its samples
+  ran from 1.4 to 4.2 million tasks/s in a fixed order set by where the full
+  collections fell, so a change of one allocation per task moved the median by
+  40% with no change in the long-run mean. Its loop count is kept at about
+  20 ms a sample: twice that lets a full collection back into the clock. Cells
+  recorded before the row was settled are not comparable with later ones.
+- The fan-out row is settled for the same reason. Unsettled, the fastest of its
+  five samples moved by several percent with the point at which a collection
+  fell, while the long-run mean moved by about 1%. Its recorded values from
+  before the row was settled are not comparable with later ones.
+- The pipelined pool row is settled for the same reason. Unsettled, two builds
+  whose long-run means agreed within 2% read up to 5% apart in either
+  direction, with every pair on the same side: the build fixed where the
+  collections fell. Its recorded values from before the row was settled are
+  not comparable with later ones.
+- Every row that is not `settled` keeps GC time inside the clock, because GC is part of the
   workload. `mizu-bench.R` reduces a row to a `bench::mark` median and
   `mizu-mirai-bench.R` to a best of three, and a median reads well below a
   best of three on the jitter-prone rows, so the two reports are not
@@ -212,10 +227,9 @@ appended to by a run; results and history live in Git.
   materialized, or the row silently measures a copy or serialize tier.
 - Arrow rows (`arrow-bench.R`) use a 2e5-row, five-column table (double, int32,
   string, dictionary, timestamp), about 6 MB as a frame; the small-table round
-  trip has an irreducible floor of about 51 us, the nanoarrow pull. Two fixture
-  traps: the source region's producer must still be alive at the export, and
-  `arrow_table(as.data.frame(tab))` hands the same buffers back, so it is not a
-  fresh-table control.
+  trip has an irreducible floor of about 51 us, the nanoarrow pull. A fixture
+  trap: `arrow_table(as.data.frame(tab))` hands the same buffers back, so it is
+  not a fresh-table control.
 
 ### Floors, gaps and dropped approaches
 

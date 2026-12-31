@@ -4,6 +4,11 @@
 #include "mizu.h"
 #include <math.h>
 #include <stdlib.h>
+#ifndef _WIN32
+# include <pthread.h>
+# include <sys/mman.h>
+# include <unistd.h>
+#endif
 
 static int notify_longjmp_armed;
 static int notify_endpoint_failure_armed;
@@ -399,6 +404,61 @@ SEXP mizu_test_view_region_alive(SEXP name) {
   mizu_shm_close(shm, 0);
   return Rf_ScalarLogical(TRUE);
 }
+
+#ifndef _WIN32
+static mizu_shm *test_held_mapping;
+
+/* Holds x's mapping from C, and nothing else of x. */
+SEXP mizu_test_mapping_hold(SEXP x) {
+  mizu_shm *shm = mizu_view_chain_shm(x);
+  if (shm == NULL || test_held_mapping != NULL)
+    Rf_error("mizu test: no mapping to hold");
+  mizu_shm_retain(shm);
+  test_held_mapping = shm;
+  return Rf_ScalarInteger((int) atomic_load(&shm->refs));
+}
+
+static void *test_mapping_close_main(void *shm) {
+  mizu_shm_close((mizu_shm *) shm, 0);
+  return NULL;
+}
+
+/* The holders left, the first double of a root vector, and whether the pages
+   are still mapped after a close on another thread. */
+SEXP mizu_test_mapping_drop(void) {
+  mizu_shm *shm = test_held_mapping;
+  if (shm == NULL) Rf_error("mizu test: no mapping held");
+  test_held_mapping = NULL;
+  unsigned char *base = (unsigned char *) mizu_shm_addr(shm);
+  SEXP out = PROTECT(Rf_allocVector(REALSXP, 3));
+  REAL(out)[0] = (double) atomic_load(&shm->refs);
+  memcpy(REAL(out) + 1, base + MIZU_HEADER_SIZE, sizeof(double));
+  pthread_t th;
+  if (pthread_create(&th, NULL, test_mapping_close_main, shm) != 0)
+    Rf_error("mizu test: no thread");
+  pthread_join(th, NULL);
+  REAL(out)[2] =
+    (double) (msync(base, (size_t) sysconf(_SC_PAGESIZE), MS_ASYNC) == 0);
+  UNPROTECT(1);
+  return out;
+}
+
+static void *test_array_release_main(void *array) {
+  struct ArrowArray *a = (struct ArrowArray *) array;
+  a->release(a);
+  return NULL;
+}
+
+SEXP mizu_test_array_release_offthread(SEXP xp) {
+  struct ArrowArray *a = (struct ArrowArray *) R_ExternalPtrAddr(xp);
+  pthread_t th;
+  if (a == NULL || a->release == NULL ||
+      pthread_create(&th, NULL, test_array_release_main, a) != 0)
+    Rf_error("mizu test: no array to release");
+  pthread_join(th, NULL);
+  return R_NilValue;
+}
+#endif
 
 #define TEST_INTEROP_CANARY 64
 #define TEST_INTEROP_CAP (2 * 1024 * 1024)

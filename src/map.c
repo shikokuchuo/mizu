@@ -962,12 +962,12 @@ SEXP mizu_map_gather_view(SEXP xp, SEXP nms, SEXP tn) {
 
 /* The Arrow export's locate for a `.collect = "view"` output view: when
    keeper (the view's first chain hop) is a live map handle with an output
-   area, fills the region name, the area's offset and wire type, its
+   area, fills its mapping, the area's offset and wire type, its
    element count, its address in this process and the handle's NA-free
    memo (valid while keeper is), and returns 1. Total — a foreign keeper,
    a closed handle or a template-less region returns 0 and the column
    takes the copy path. */
-int mizu_map_view_locate(SEXP keeper, char *name, size_t name_cap,
+int mizu_map_view_locate(SEXP keeper, mizu_shm **region,
                          int64_t *off, int *type, int64_t *length,
                          const void **data, int **clean) {
   if (TYPEOF(keeper) != EXTPTRSXP ||
@@ -977,9 +977,7 @@ int mizu_map_view_locate(SEXP keeper, char *name, size_t name_cap,
   if (mh == NULL || mh->shm == NULL || mh->shm->addr == NULL ||
       mh->h.out_type == 0)
     return 0;
-  const size_t len = strlen(mh->shm->name);
-  if (len == 0 || len >= name_cap) return 0;
-  memcpy(name, mh->shm->name, len + 1);
+  *region = mh->shm;
   *off = (int64_t) mh->h.out_off;
   *type = (int) mh->h.out_type;
   *length = (int64_t) (mh->h.n * mh->h.out_m);
@@ -1360,7 +1358,7 @@ static void map_h_close(SEXP xp, mizu_map_h *mh) {
   SEXP wrap = R_ExternalPtrProtected(xp);
   if (wrap != R_NilValue && TYPEOF(wrap) == EXTPTRSXP) {
     SEXP host = R_ExternalPtrProtected(wrap);
-    mizu_view_shm_finalizer(wrap);   /* this side's mapping */
+    mizu_view_shm_finalizer(wrap);   /* this side's hold on the mapping */
     if (host != R_NilValue && TYPEOF(host) == EXTPTRSXP)
       mizu_view_host_finalizer(host);   /* the name (producer side) */
   }

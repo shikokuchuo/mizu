@@ -78,6 +78,53 @@ jobs:
           upload-snapshots: true
           build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'
 
+  torch:
+    name: Tensor tests with libtorch
+    runs-on: ubuntu-latest
+    env:
+      NOT_CRAN: true
+      CROSSLANG_PAT: ${{ secrets.CROSSLANG_PAT }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::torch, local::.
+          needs: check
+      - name: Install libtorch
+        # torch_is_installed() errors in the session that installed libtorch
+        run: |
+          Rscript -e 'torch::install_torch()'
+          Rscript -e 'stopifnot(torch::torch_is_installed())'
+      - name: Run the tensor tests
+        run: |
+          Rscript -e 'testthat::test_file("tests/testthat/test-tensor.R", package = "mizu", load_package = "installed", stop_on_failure = TRUE)'
+      # The only job with torch in both languages: the tests skip in the others.
+      - uses: actions/setup-python@v7
+        if: env.CROSSLANG_PAT != ''
+        with:
+          python-version: "3.13"
+      - name: Install pymizu (cross-language tests)
+        if: env.CROSSLANG_PAT != ''
+        run: |
+          ref="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-main}}"
+          status=0
+          git ls-remote --exit-code --heads "https://x-access-token:${CROSSLANG_PAT}@github.com/shikokuchuo/pymizu.git" "refs/heads/${ref}" >/dev/null 2>&1 || status=$?
+          if [ "${status}" -eq 2 ]; then
+            ref=main
+          elif [ "${status}" -ne 0 ]; then
+            exit "${status}"
+          fi
+          pip install "git+https://x-access-token:${CROSSLANG_PAT}@github.com/shikokuchuo/pymizu.git@${ref}" numpy
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Run the cross-language tests
+        if: env.CROSSLANG_PAT != ''
+        run: |
+          Rscript -e 'for (f in c("test-crosslang.R", "test-crosslang-pool.R")) testthat::test_file(file.path("tests/testthat", f), package = "mizu", load_package = "installed", stop_on_failure = TRUE)'
+
   debug-hooks:
     name: Debug assertions + test hooks
     runs-on: ubuntu-latest

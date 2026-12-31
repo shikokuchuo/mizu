@@ -535,6 +535,134 @@ void mizu_arrow_warn_raise(const mizu_arrow_warn *warn) {
     );
 }
 
+// List-layout leaves ------------------------------------------------------------
+
+mizu_arrow_leaf *mizu_arrow_leaves_add(mizu_arrow_leaves *leaves, SEXP x) {
+  mizu_arrow_leaf *l = (mizu_arrow_leaf *) R_alloc(1, sizeof *l);
+  *l = (mizu_arrow_leaf) { .x = x };
+  if (leaves->last != NULL) leaves->last->next = l;
+  else leaves->first = l;
+  leaves->last = l;
+  leaves->at = l;
+  return l;
+}
+
+/* The search resumes at the last hit: the write pass meets the leaves in the
+   order the size pass added them. */
+static mizu_arrow_leaf *arrow_leaf_find(mizu_arrow_leaves *leaves, SEXP x) {
+  for (mizu_arrow_leaf *l = leaves->at; l != NULL; l = l->next)
+    if (l->x == x) return leaves->at = l;
+  for (mizu_arrow_leaf *l = leaves->first; l != leaves->at; l = l->next)
+    if (l->x == x) return leaves->at = l;
+  return NULL;
+}
+
+void mizu_arrow_leaves_adopt(mizu_arrow_leaves *leaves, SEXP x, SEXP leaf) {
+  mizu_arrow_leaf *l = mizu_arrow_leaves_add(leaves, x);
+  l->leaf = leaf;
+  if (TYPEOF(leaf) != EXTPTRSXP) return;
+  mizu_arrow_held *hd = (mizu_arrow_held *) R_ExternalPtrAddr(leaf);
+  MIZU_R_ASSERT(hd != NULL && hd->a != NULL && !hd->vector);
+  l->size = mizu_arrow_size(hd->a);
+}
+
+/* The value of a pulled object the core does not frame. A date64 vector takes
+   the core's own conversion, which keeps it a Date. */
+static SEXP arrow_leaf_convert(SEXP xp, mizu_arrow_warn *warn) {
+  if (((mizu_arrow_held *) R_ExternalPtrAddr(xp))->a == NULL)
+    return mizu_arrow_value(xp);
+  SEXP ix = PROTECT(mizu_arrow_ix_value(xp, warn));
+  SEXP out = mizu_interop_read(RAW(ix), (size_t) XLENGTH(ix));
+  UNPROTECT(1);
+  return out;
+}
+
+int mizu_arrow_leaves_pull(mizu_arrow_leaves *leaves, uint32_t caps,
+                           size_t *added) {
+  int converted = 0;
+  *added = 0;
+  for (mizu_arrow_leaf *l = leaves->first; l != NULL; l = l->next) {
+    if (l->leaf != NULL) continue;
+    SEXP xp = PROTECT(mizu_arrow_pull(l->x));
+    size_t size = 0;
+    if (!mizu_arrow_nonstruct(xp) &&
+        mizu_arrow_try_open_r(xp, caps, &size) != ARROW_OPEN_OK)
+      size = 0;
+    SEXP leaf = PROTECT(size != 0 ? xp : arrow_leaf_convert(xp, &l->warn));
+    SET_VECTOR_ELT(leaves->root, 0,
+                   Rf_cons(leaf, VECTOR_ELT(leaves->root, 0)));
+    UNPROTECT(2);
+    l->leaf = leaf;
+    l->size = size;
+    converted |= size == 0;
+    if (size > (size_t) INT64_MAX - 63 ||
+        (l->count != 0 &&
+         MIZU_VIEW_ALIGN64(size) > ((size_t) INT64_MAX - *added) / l->count))
+      Rf_error("mizu: a list of Arrow data is too large to send");
+    *added += l->count * MIZU_VIEW_ALIGN64(size);
+  }
+  return converted;
+}
+
+void mizu_arrow_leaves_finish(mizu_arrow_leaves *leaves) {
+  mizu_arrow_warn warn = leaves->warn;
+  for (mizu_arrow_leaf *l = leaves->first; l != NULL; l = l->next) {
+    if (l->size != 0)
+      arrow_finish_held((mizu_arrow_held *) R_ExternalPtrAddr(l->leaf));
+    warn.n_range += l->warn.n_range;
+    warn.n_intmin += l->warn.n_intmin;
+    warn.n_int64 += l->warn.n_int64;
+  }
+  mizu_arrow_warn_raise(&warn);
+}
+
+static mizu_arrow_leaves *arrow_plan_tables(const mizu_view_layout_plan *plan) {
+  const mizu_zc_leaves *leaves = mizu_zc_leaves_of(plan);
+  return leaves != NULL ? leaves->tables : NULL;
+}
+
+SEXP mizu_arrow_leaf_value(SEXP x, const mizu_view_layout_plan *plan) {
+  mizu_arrow_leaves *tables = arrow_plan_tables(plan);
+  if (tables == NULL) return x;
+  const mizu_arrow_leaf *l = arrow_leaf_find(tables, x);
+  return l != NULL && l->leaf != NULL && l->size == 0 ? l->leaf : x;
+}
+
+int mizu_arrow_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
+                         size_t *size, int *remote) {
+  *size = 0;
+  *remote = 0;
+  if (foreign) return 0;
+  mizu_arrow_leaves *tables = arrow_plan_tables(plan);
+  if (tables == NULL) {
+    mizu_persist_check(x);
+    return 0;
+  }
+  mizu_arrow_leaf *l = arrow_leaf_find(tables, x);
+  if (l == NULL) l = mizu_arrow_leaves_add(tables, x);
+  if (l->leaf == NULL) l->count++;
+  *size = l->size;
+  return 1;
+}
+
+void mizu_arrow_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
+                           mizu_view_layout_plan *plan,
+                           mizu_view_leaf_entry *leaf) {
+  mizu_arrow_leaves *tables = arrow_plan_tables(plan);
+  mizu_arrow_leaf *l = tables != NULL ? arrow_leaf_find(tables, x) : NULL;
+  if (l == NULL || l->size == 0)
+    Rf_error("mizu: layout write disagrees with its size pass");
+  if (l->size > capacity)
+    Rf_error("mizu: layout write exceeds destination capacity");
+  mizu_arrow_held *hd = (mizu_arrow_held *) R_ExternalPtrAddr(l->leaf);
+  mizu_arrow_write(hd->a, dst, &l->warn);
+  *leaf = (mizu_view_leaf_entry) {
+    VECSXP, (int64_t) l->size, hd->schema.n_children
+  };
+}
+
+// The top-level stage -----------------------------------------------------------
+
 typedef struct {
   mizu_arrow *a;
   int vector;
@@ -658,22 +786,18 @@ static int arrow_str_enc_ok(const unsigned char *block, int64_t n,
   return 1;
 }
 
-/* One borrowed column's located geometry: the decision records
-   region-relative offsets (the regions are immutable post-publish, so the
-   holder's fresh mapping at the acquire reads them byte-for-byte); the
-   pre-fill resolves the validity pointer and the null count. */
+/* One borrowed column's located geometry: the decision records the view's
+   own mapping and region-relative offsets into it; the pre-fill resolves
+   the validity pointer and the null count. */
 typedef struct {
-  R_xlen_t i;              /* the column index in x */
-  mizu_shm *region;        /* resolved at the acquire; NULL = declined */
+  mizu_shm *region;        /* the view's mapping; NULL for the copy kind */
   struct ArrowArray *array;
-  char name[MIZU_NAME_MAX];
-  arrow_export_kind kind;  /* a failed acquire zeroes it, or turns a double
-                              into the copy kind */
-  int nocount;             /* a map output area: the open takes no loan */
+  arrow_export_kind kind;
+  int nocount;             /* a map output area: no region count to take */
   int *clean;              /* its handle's NA-free memo, else NULL */
-  const void *src;         /* doubles only: the column's own read-only
-                              data pointer — the copy kind's source, then
-                              (pre-fill) its owned values */
+  const void *src;         /* the copy kind only: the column's own
+                              read-only data pointer, then (pre-fill) its
+                              owned values */
   int64_t data_off;        /* region-relative: element data / the MIZS block */
   int64_t length;
   int64_t voff, vcount;    /* the flattened validity pair (fixed width) */
@@ -848,15 +972,15 @@ static int arrow_locate(const unsigned char *base, size_t size, int rc,
 
 // The export holder ---------------------------------------------------------------
 
-/* One fresh view mapping + counted loan per distinct region backing a
-   borrowed column (mizu_shm_open_view counts), shared by every column
-   locating into that region; each filled ArrowArray takes one reference
-   (private_data + the idempotent release below). The last release subs
-   the loans and unmaps — pure C, callable from any thread (Arrow C++ may
-   drop its last buffer reference off the R thread). A map output area's
-   region is the one exception to the loan: an MIZM region has no refcount
-   word (the header's out_elt sits at that offset), so its mapping opens
-   uncounted and alone keeps the pages alive past the owner's unlink. */
+/* One hold per distinct mapping backing a borrowed column, shared by every
+   column locating into it: a reference on the view's own mapping, which
+   keeps the pages mapped past the view, and a region count, which keeps the
+   producer from recycling them. Each filled ArrowArray takes one reference
+   on the holder (private_data + the idempotent release below). The last
+   release drops both — pure C, callable from any thread (Arrow C++ may
+   drop its last buffer reference off the R thread). A map output area takes
+   the mapping reference alone: an MIZM region has no refcount word (the
+   header's out_elt sits at that offset) and is never recycled. */
 typedef struct mizu_arrow_owned_s {
   void *p;
   struct mizu_arrow_owned_s *next;
@@ -874,8 +998,8 @@ typedef struct {
 } arrow_prov_col;
 
 typedef struct mizu_arrow_holder_s {
-  mizu_shm **regions;        /* open_view mappings + counted loans */
-  uint8_t *nocount;          /* per region: a map region, no loan to sub */
+  mizu_shm **regions;        /* retained mappings + region counts */
+  uint8_t *nocount;          /* per region: a map region, no count to sub */
   size_t nregions;
   long pid;
   _Atomic size_t refs;
@@ -978,7 +1102,8 @@ static arrow_export_kind arrow_prov_kind(const ArrowSchema *sch) {
    partial slice, a gapped or reordered tiling and a converted or fresh
    column all miss. The null count is no key (it differs per slice and may
    be unknown; identical buffers, offset and length imply it). Called
-   under the lock. */
+   under the lock. Two exports of one region lend equal buffers, so the
+   record may be another live export's: it names the same region and leaf. */
 static const arrow_prov_col *arrow_prov_find(const mizu_arrow_held *hd,
                                              int64_t col,
                                              arrow_export_kind kind,
@@ -1014,6 +1139,15 @@ static const arrow_prov_col *arrow_prov_find(const mizu_arrow_held *hd,
   return NULL;
 }
 
+/* A borrow outlives the region's name (an orderly producer exit unlinks
+   it), and a peer can only resolve a named region. */
+static int arrow_region_named(const mizu_shm *region) {
+  mizu_shm *probe;
+  if (mizu_shm_open(&probe, mizu_shm_name(region)) != MIZU_OK) return 0;
+  mizu_shm_close(probe, 0);
+  return 1;
+}
+
 /* The provenance pass over an open candidate: every column that is a
    whole recorded export, unchanged, registers as a remote leaf with the
    core. Returns the count registered. The caller has checked the peer
@@ -1021,12 +1155,14 @@ static const arrow_prov_col *arrow_prov_find(const mizu_arrow_held *hd,
    verbatim-lane bit, without which it stays on the converting local
    writer. The core's override validates geometry and row count only, so
    the format and eligibility checks here are load-bearing. A hit's
-   export outlives the unlock: the pulled batches own the very buffers
-   that matched, which keeps their holder — record, mapping and loan —
-   alive for the write and, once pinned, until the consumer is done. */
+   region outlives the unlock: the pulled batches own the very buffers
+   that matched, whose holder keeps the same mapping and a region count
+   for the write and, once pinned, until the consumer is done. */
 static int arrow_prov_match(mizu_arrow_held *hd, uint32_t caps) {
   if (hd->nbatches == 0) return 0;
   int nremote = 0;
+  const mizu_shm *probed = NULL;
+  int named = 0;
   arrow_prov_lock();
   if (arrow_prov_head != NULL) {
     for (int64_t col = 0; col < hd->schema.n_children; col++) {
@@ -1038,6 +1174,11 @@ static int arrow_prov_match(mizu_arrow_held *hd, uint32_t caps) {
            ex = ex->next) {
         const arrow_prov_col *pc = arrow_prov_find(hd, col, kind, ex);
         if (pc == NULL) continue;
+        if (pc->region != probed) {
+          probed = pc->region;
+          named = arrow_region_named(probed);
+        }
+        if (!named) break;
         const char *name = mizu_shm_name(pc->region);
         /* a torn referenced tree declines: the column stays local */
         if (mizu_arrow_remote(hd->a, col, name, strlen(name),
@@ -1052,23 +1193,16 @@ static int arrow_prov_match(mizu_arrow_held *hd, uint32_t caps) {
   return nremote;
 }
 
-/* The region named `name`, acquired once per holder: a scan of the
-   acquired set, else a fresh open_view (the counted loan; nocount, a map
-   region, takes the flags form — no add, and no layout-magic gate). NULL
-   when the name went away (an orderly producer exit unlinked it). */
-static mizu_shm *holder_acquire(mizu_arrow_holder *hd, const char *name,
-                                int nocount) {
+/* Hold a live view's mapping, once per holder. The view's own count is what
+   stops a recycle ahead of the add, so the caller keeps the view reachable. */
+static void holder_hold(mizu_arrow_holder *hd, mizu_shm *region,
+                        int nocount) {
   for (size_t k = 0; k < hd->nregions; k++)
-    if (strcmp(mizu_shm_name(hd->regions[k]), name) == 0)
-      return hd->regions[k];
-  mizu_shm *reg = NULL;
-  if (mizu_shm_open_view_flags(
-        &reg, name, nocount ? MIZU_OPEN_VIEW_NOCOUNT : 0
-      ) != MIZU_OK)
-    return NULL;
+    if (hd->regions[k] == region) return;
+  mizu_shm_retain(region);
+  if (!nocount) mizu_zc_ref(region);
   hd->nocount[hd->nregions] = (uint8_t) (nocount != 0);
-  hd->regions[hd->nregions++] = reg;
-  return reg;
+  hd->regions[hd->nregions++] = region;
 }
 
 /* Hand p to the holder's owned list; 0 (p freed) on allocation failure. */
@@ -1107,7 +1241,7 @@ static int holder_sentinel_valid(mizu_arrow_holder *hd, int32_t tag,
 }
 
 static void mizu_arrow_holder_free(mizu_arrow_holder *hd) {
-  /* ahead of any unmap or free: a match in flight reads the record and
+  /* ahead of any close or free: a match in flight reads the record and
      the mappings under the registry lock */
   if (hd->prov != NULL) arrow_prov_unregister(hd);
   for (size_t k = 0; k < hd->nregions; k++) {
@@ -1144,7 +1278,7 @@ typedef enum arrow_export_status {
 
 static arrow_export_status arrow_export_fill(mizu_arrow_holder *hd,
                                              arrow_col_plan *plans, int nb,
-                                             int *kinds, int need_regions) {
+                                             int need_regions) {
   if (need_regions) {
     hd->regions = (mizu_shm **) calloc((size_t) nb, sizeof(mizu_shm *));
     hd->nocount = (uint8_t *) calloc((size_t) nb, 1);
@@ -1155,32 +1289,14 @@ static arrow_export_status arrow_export_fill(mizu_arrow_holder *hd,
     return ARROW_EXPORT_NOMEM;
 
   int eligible = 0;
-  size_t live = 0;
   for (int j = 0; j < nb; j++) {
-    if (plans[j].kind == ARROW_COPY || plans[j].kind == ARROW_COPY_REAL)
-      continue;
-    mizu_shm *reg = holder_acquire(hd, plans[j].name, plans[j].nocount);
-    if (reg != NULL) {
-      plans[j].region = reg;
-      if (plans[j].ref_leaf >= 0) eligible = 1;
-      continue;
-    }
-    for (int k = j; k < nb; k++)
-      if (plans[k].kind != ARROW_COPY && plans[k].kind != ARROW_COPY_REAL &&
-          strcmp(plans[k].name, plans[j].name) == 0) {
-        plans[k].kind =
-          plans[k].kind == ARROW_BORROW_REAL && plans[k].src != NULL
-            ? ARROW_COPY_REAL
-            : 0;
-        plans[k].ref_leaf = -1;
-        kinds[plans[k].i] = plans[k].kind;
-      }
+    if (plans[j].region == NULL) continue;
+    holder_hold(hd, plans[j].region, plans[j].nocount);
+    if (plans[j].ref_leaf >= 0) eligible = 1;
   }
 
   for (int j = 0; j < nb; j++) {
     arrow_col_plan *pl = &plans[j];
-    if (pl->kind == ARROW_COPY) continue;
-    live++;
     if (pl->array == NULL) return ARROW_EXPORT_CORRUPT;
     if (pl->kind == ARROW_COPY_REAL) {
       const size_t nbytes = (size_t) pl->length * sizeof(double);
@@ -1234,10 +1350,9 @@ static arrow_export_status arrow_export_fill(mizu_arrow_holder *hd,
   }
 
   /* No array can escape before the fill completes and this call returns. */
-  atomic_store_explicit(&hd->refs, live, memory_order_relaxed);
+  atomic_store_explicit(&hd->refs, (size_t) nb, memory_order_relaxed);
   for (int j = 0; j < nb; j++) {
     arrow_col_plan *pl = &plans[j];
-    if (pl->kind == ARROW_COPY) continue;
     struct ArrowArray *a = pl->array;
     const void **bufs = hd->bufs + 3 * j;
     a->length = pl->length;
@@ -1271,8 +1386,7 @@ static arrow_export_status arrow_export_fill(mizu_arrow_holder *hd,
          calloc((size_t) nb, sizeof(arrow_prov_col))) != NULL) {
     for (int j = 0; j < nb; j++) {
       hd->prov[j].kind = plans[j].kind;
-      hd->prov[j].ref_leaf =
-        plans[j].kind != ARROW_COPY ? plans[j].ref_leaf : -1;
+      hd->prov[j].ref_leaf = plans[j].ref_leaf;
       hd->prov[j].length = plans[j].length;
       hd->prov[j].region = plans[j].region;
     }
@@ -1319,7 +1433,7 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
     pl->clean = NULL;
     pl->src = NULL;
     pl->ref_leaf = -1;
-    pl->name[0] = '\0';
+    pl->region = NULL;
     if (mizu_view_check(col) && R_altrep_data2(col) == R_NilValue) {
       SEXP id = PROTECT(mizu_view_shm_name(col));
       if (id != R_NilValue) {
@@ -1332,7 +1446,7 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
         if (chain != NULL &&
             arrow_locate((const unsigned char *) mizu_shm_addr(chain),
                          mizu_shm_size(chain), rc, path, plen, cand, pl)) {
-          memcpy(pl->name, name, sizeof name);
+          pl->region = chain;
           kind = cand;
         }
       } else if (cand != ARROW_BORROW_STR && cand != ARROW_BORROW_UINT64) {
@@ -1340,9 +1454,9 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
         int64_t off = 0, len = 0;
         const void *area = NULL;
         int *clean = NULL;
-        if (mizu_map_view_locate(mizu_view_keeper(col), pl->name,
-                                 sizeof pl->name, &off, &type, &len,
-                                 &area, &clean) &&
+        mizu_shm *region = NULL;
+        if (mizu_map_view_locate(mizu_view_keeper(col), &region, &off, &type,
+                                 &len, &area, &clean) &&
             (int32_t) type == arrow_kind_tag(cand) &&
             len == (int64_t) XLENGTH(col) &&
             DATAPTR_OR_NULL(col) == area) {
@@ -1350,6 +1464,7 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
           pl->length = len;
           pl->voff = 0;
           pl->vcount = 0;                /* sentinel-derived validity */
+          pl->region = region;
           pl->nocount = 1;
           pl->clean = clean;
           kind = cand;
@@ -1357,20 +1472,13 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
       }
       UNPROTECT(1);
     }
-    if (cand == ARROW_BORROW_REAL) {
-      if (kind != ARROW_COPY) {
-        /* the fallback should the acquire fail: the view's own mapping */
-        pl->src = DATAPTR_OR_NULL(col);
-      } else {
-        pl->src = DATAPTR_RO(col);
-        pl->length = (int64_t) XLENGTH(col);
-        kind = ARROW_COPY_REAL;
-      }
+    if (cand == ARROW_BORROW_REAL && kind == ARROW_COPY) {
+      pl->src = DATAPTR_RO(col);
+      pl->length = (int64_t) XLENGTH(col);
+      kind = ARROW_COPY_REAL;
     }
     UNPROTECT(1);
     if (kind == ARROW_COPY) continue;
-    pl->i = i;
-    pl->region = NULL;
     pl->kind = kind;
     pl->array =
       (struct ArrowArray *) R_ExternalPtrAddr(VECTOR_ELT(arrays, i));
@@ -1389,14 +1497,12 @@ SEXP mizu_arrow_export_call(SEXP x, SEXP arrays, SEXP bare_sexp) {
   hd->pid = mizu_self_pid();
   hd->ncols = nb;
   const arrow_export_status st =
-    arrow_export_fill(hd, plans, nb, INTEGER(kinds), need_regions);
+    arrow_export_fill(hd, plans, nb, need_regions);
   if (st != ARROW_EXPORT_OK) {
     mizu_arrow_holder_free(hd);
     Rf_error(st == ARROW_EXPORT_CORRUPT ? "mizu: corrupt arrow export call"
                                        : "mizu: allocation failure");
   }
-  if (atomic_load_explicit(&hd->refs, memory_order_acquire) == 0)
-    mizu_arrow_holder_free(hd);
   UNPROTECT(1);
   return kinds;
 }

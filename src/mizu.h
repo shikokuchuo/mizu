@@ -184,7 +184,7 @@ typedef struct mizu_r_handle_s {
   MIZU_IDENT(MIZU_LANG_R, MIZU_CAP_MIZS | MIZU_CAP_MIZL | MIZU_CAP_ATTRS | \
              MIZU_CAP_TASKREF | MIZU_CAP_MIZL_REF | MIZU_CAP_MIZL_U64V | \
              MIZU_CAP_LABELED | MIZU_CAP_ORDERED | MIZU_CAP_LABELED_STR | \
-             MIZU_CAP_LABELED_FACTOR)
+             MIZU_CAP_LABELED_FACTOR | MIZU_CAP_MIZT)
 
 /* A same-language stage's own capability word (pymizu's precedent: a task
    frame is same-language by construction, so this build's caps is the
@@ -271,6 +271,7 @@ extern uint64_t mizu_curpool_ident;
 // Bounded single-pass serialize (bounded.c) ---------------------------------------
 
 size_t mizu_serialize_bounded(unsigned char *dst, size_t limit, SEXP object);
+void mizu_persist_check(SEXP x);
 
 // Compact codec (codec.c) ---------------------------------------------------------
 
@@ -335,12 +336,13 @@ SEXP mizu_empty_args(void);
    codec sites after the plain pass declined: one past-gate ArrowTabular can
    cross as a frame leaf (the tag, a u8 length, the region name) — at most one
    per payload, its stream always INLINE (the core's single-checkout rule).
-   Every other frameable table crosses as a pre-encoded 'I' value leaf.
-   1 = hdr filled (INLINE, ARENA or SHM_RAW, aux stamped); 0 = no ArrowTabular
-   found, past the candidate cap, or the rest of the tree outside the codec
-   subset — the caller's serialize fallback runs with no Arrow stream consumed. */
+   Every other frameable table crosses as a pre-encoded 'I' value leaf. A tree
+   it cannot carry takes the layout (mizu_zc_stage_tables) when tables says that
+   one is a list element. 1 = staged; 0 = the caller's serialize fallback runs,
+   which raises for any Arrow data left. */
 int mizu_frame_tier(mizu_slot_hdr *hdr, unsigned char *payload,
-                    uint32_t inline_max, SEXP x, mizu_handle *h);
+                    uint32_t inline_max, SEXP x, mizu_handle *h,
+                    mizu_r_handle *rh, uint32_t caps, int tables);
 
 // Interchange codec (interop.c) ----------------------------------------------------
 
@@ -583,6 +585,9 @@ int mizu_str1_stage(mizu_slot_hdr *hdr, unsigned char *payload,
    root layout's reserved band for its no-clear writer. */
 mizu_shm *mizu_spill_get_raise(mizu_handle *h, size_t n);
 mizu_shm *mizu_spill_get_zc_raise(mizu_handle *h, size_t n);
+/* Commits a zc checkout, raising when R code run since the checkout re-entered
+   a staging verb and released it. */
+void mizu_stage_retain_zc_raise(mizu_handle *h, mizu_shm *shm);
 /* The per-handle pin (stage_r.c): one cons cell pushed on the prot-anchored
    pin chain and registered as the core's opaque token via mizu_stage_pin;
    the drop hook tombstones the cell. The cons precedes mizu_stage_pin, so a
@@ -704,8 +709,9 @@ void mizu_zc_ref_mark(SEXP x);
    layer's embedder open hook, so the wire-resolve cache's mappings carry the
    same protection split as the prep path's, which calls it directly. */
 mizu_shm *mizu_zc_open(const char *name);
-int mizu_zc_eligible(SEXP x, uint32_t inline_max, size_t *out_total,
-                     int foreign, mizu_view_layout_plan *plan);
+/* The staged layout write into a zc checkout of total bytes; the size used. */
+size_t mizu_zc_layout_write(mizu_shm *shm, size_t total, SEXP x, int foreign,
+                            mizu_view_layout_plan *plan);
 /* Stage x as SHM_VEC through the handle's services: the region checkout, the
    zc producer-loan retain (mizu_stage_retain_zc performs the refcount store),
    and the pin of x. ctx is the stage hook's binding ctx. foreign is the
@@ -717,7 +723,15 @@ void mizu_zc_stage(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                    int foreign, mizu_view_layout_plan *plan);
 int mizu_zc_stage_same(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
                        uint32_t inline_max, mizu_handle *h, mizu_r_handle *ctx,
-                       int reap);
+                       uint32_t caps, int reap, int *tables);
+/* The layout for a tree that holds Arrow data and that no copy tier takes: at
+   any size, whatever its views and the churn verdict. pulled carries what an
+   earlier tier has read off the Arrow streams, or is NULL. 0 = a node vetoes
+   the layout, with nothing pulled here. */
+struct mizu_arrow_leaves_s;
+int mizu_zc_stage_tables(mizu_slot_hdr *hdr, unsigned char *payload, SEXP x,
+                         mizu_handle *h, mizu_r_handle *ctx, uint32_t caps,
+                         struct mizu_arrow_leaves_s *pulled);
 SEXP mizu_zc_ref_id(SEXP x, uint32_t max_len, int foreign, uint32_t caps);
 int mizu_zc_ref_stage(mizu_slot_hdr *hdr, unsigned char *payload,
                       uint32_t inline_max, SEXP x, int foreign, uint32_t caps);
@@ -731,7 +745,7 @@ int mizu_zc_eligible_foreign(SEXP x, uint32_t inline_max, size_t *out_total,
 SEXP mizu_zc_read(const mizu_slot_hdr *hdr, const unsigned char *payload,
                   int *gone, mizu_zc_cache *oc);
 SEXP mizu_zc_ref_read(const unsigned char *payload, uint32_t len,
-                      int *gone, mizu_zc_cache *oc);
+                      uint64_t aux, int *gone, mizu_zc_cache *oc);
 SEXP mizu_zc_lookup_wrap(mizu_zc_cache *oc, const unsigned char *name,
                          uint32_t len);
 void mizu_zc_cache_store(mizu_zc_cache *oc, const unsigned char *name,
@@ -750,6 +764,73 @@ SEXP mizu_zc_view_check_call(SEXP x);
 SEXP mizu_zc_refcount_call(SEXP x);
 SEXP mizu_zc_armed_bytes_call(void);
 SEXP mizu_zc_gc_boundary_set_call(SEXP bytes);
+
+// Dense tensors (tensor_r.c) -------------------------------------------------------
+
+#define MIZU_TENSOR_NO_CAP "a tensor, which the peer cannot read"
+
+/* A mizu_tensor descriptor or a torch tensor. */
+int mizu_tensor_check(SEXP x);
+/* The rest read a descriptor's own state: the release record (NULL for
+   anything else), and the keeper and fresh identifier of a region-backed one
+   (R_NilValue for anything else). */
+mizu_view_owned *mizu_tensor_owned(SEXP x);
+SEXP mizu_tensor_keeper(SEXP x);
+SEXP mizu_tensor_name(SEXP x);
+/* Whether a descriptor is an element of a list region, whose identifier has a
+   path that only a reader of the list layout can follow. */
+int mizu_tensor_is_leaf(SEXP x);
+/* A descriptor's home, 0 for anything else, and a REF slot's override of it:
+   0 keeps the layout's. -1 for no such home, or a home on anything else. */
+uint8_t mizu_tensor_home_get(SEXP x);
+int mizu_tensor_home_set(SEXP x, uint8_t home);
+/* Whether x can cross as a list or call-spec reference, which has no home
+   field: a region-backed descriptor whose home is its region's own. */
+int mizu_tensor_by_ref(SEXP x);
+/* A fresh descriptor over a mapped region, or over a copy of stream bytes. */
+SEXP mizu_tensor_wrap(const mizu_mizt_geom *geom, int32_t index, SEXP keeper);
+SEXP mizu_tensor_from_wire(const unsigned char *layout, size_t size);
+/* Raises on failure; everything it stages is retained on h. */
+void mizu_tensor_stage_r(SEXP x, mizu_slot_hdr *hdr, unsigned char *payload,
+                         uint32_t inline_max, mizu_handle *h,
+                         mizu_r_handle *rh, uint32_t caps, int foreign);
+/* The 'I' leaf: its exact size with *out R_alloc'd for the put, or 0 with the
+   reason (and remedy, or NULL) it cannot cross. */
+typedef struct mizu_tensor_src_s mizu_tensor_src;
+size_t mizu_tensor_ix_size(SEXP x, mizu_tensor_src **out, const char **reason,
+                           const char **remedy);
+void mizu_tensor_ix_put(unsigned char *dst, const mizu_tensor_src *src);
+/* The leaf hooks' state behind a layout plan's embedder pointer: the by-value
+   tensors its size pass recorded, in the order the write pass takes them, and
+   the tree's Arrow data (arrow.h), NULL when the tree is not staged for any. */
+typedef struct {
+  mizu_tensor_src *tensor_at, *tensor_last;
+  struct mizu_arrow_leaves_s *tables;
+} mizu_zc_leaves;
+static inline mizu_zc_leaves *mizu_zc_leaves_of(
+    const mizu_view_layout_plan *plan) {
+  return plan != NULL ? (mizu_zc_leaves *) plan->embedder : NULL;
+}
+/* The bytes of the recorded tensors. */
+size_t mizu_tensor_leaves_size(const mizu_zc_leaves *leaves);
+/* The view layer's leaf hooks for a tensor. */
+SEXP mizu_tensor_leaf_value(SEXP x);
+int mizu_tensor_leaf_size(SEXP x, int foreign, mizu_view_layout_plan *plan,
+                          size_t *size, int *remote);
+void mizu_tensor_leaf_write(unsigned char *dst, size_t capacity, SEXP x,
+                            mizu_view_layout_plan *plan,
+                            mizu_view_leaf_entry *leaf);
+SEXP mizu_tensor_leaf_element(int32_t tag, const mizu_mizl_entry *entry,
+                              const unsigned char *base, size_t size,
+                              int32_t index, SEXP keeper);
+SEXP mizu_tensor_leaf_root(uint32_t magic, const unsigned char *base,
+                           size_t size, SEXP keeper);
+int mizu_tensor_leaf_describe(uint32_t magic, const unsigned char *base,
+                              size_t size, int64_t *length);
+SEXP mizu_tensor_info_call(SEXP x);
+SEXP mizu_tensor_bytes_call(SEXP x);
+SEXP mizu_tensor_export_call(SEXP x);
+SEXP mizu_tensor_keep_call(SEXP out, SEXP x, SEXP alias);
 
 // Classed error conditions (condition.c) -------------------------------------------
 
@@ -884,6 +965,10 @@ enum {
   MIZU_PRIV_FN_MAP_COLLECT,    /* verbs_pool.c: the map_collect_handle
                                   closure */
   MIZU_PRIV_MORSEL_VERDICTS,   /* map.c: interned abandon verdict labels */
+  MIZU_PRIV_FN_TENSOR_META,    /* tensor_r.c: the torch upcalls */
+  MIZU_PRIV_FN_TENSOR_FILL,
+  MIZU_PRIV_FN_TENSOR_RAW,
+  MIZU_PRIV_FN_TENSOR_SAME,
   MIZU_PRIV_MAX
 };
 
@@ -920,6 +1005,7 @@ void mizu_pool_init(void);
 void mizu_map_init(void);
 void mizu_zc_init(void);
 void mizu_interop_init(void);
+void mizu_tensor_init(void);
 
 /* map.c's srcref strip, shared with the codec's closure and task writes. */
 extern SEXP mizu_srcref_sym;
@@ -1115,7 +1201,7 @@ SEXP mizu_map_timeout_call(void);
 #ifdef MIZU_TEST_HOOKS
 SEXP mizu_test_map_gather(SEXP, SEXP, SEXP, SEXP, SEXP);
 #endif
-int mizu_map_view_locate(SEXP keeper, char *name, size_t name_cap,
+int mizu_map_view_locate(SEXP keeper, mizu_shm **region,
                          int64_t *off, int *type, int64_t *length,
                          const void **data, int **clean);
 /* rng.c */
@@ -1146,6 +1232,11 @@ SEXP mizu_test_view_table_state(SEXP);
 SEXP mizu_test_view_persistent_name(SEXP, SEXP);
 SEXP mizu_test_view_region_alive(SEXP);
 SEXP mizu_test_view_geometry(void);
+#ifndef _WIN32
+SEXP mizu_test_mapping_hold(SEXP);
+SEXP mizu_test_mapping_drop(void);
+SEXP mizu_test_array_release_offthread(SEXP);
+#endif
 SEXP mizu_test_view_cache_anchor(SEXP);
 SEXP mizu_test_nil_pin(SEXP);
 SEXP mizu_test_batch_anchor(SEXP, SEXP);
@@ -1160,6 +1251,8 @@ enum {
   MIZU_TEST_INTEROP_SHORT_ARROW,
   MIZU_TEST_INTEROP_LONGJMP_VALUE,
   MIZU_TEST_INTEROP_ERR_BUDGET,
+  MIZU_TEST_INTEROP_STALE_RETAIN,
+  MIZU_TEST_INTEROP_TENSOR_RW,
   MIZU_TEST_INTEROP_SITE_N
 };
 int mizu_test_interop_trigger(int);

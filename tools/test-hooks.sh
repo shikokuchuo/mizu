@@ -20,6 +20,12 @@ if grep -nE '(Rinternals|Rdefines|Rversion)\.h|R_ext/|\bSEXP\b|\bRf_[[:alnum:]_]
   exit 1
 fi
 
+if grep -niE 'mizt|tensor|arrow' \
+    "$work/source/src/view.c" "$work/source/src/view.h"; then
+  echo 'the view layer names a leaf kind that belongs to the embedder' >&2
+  exit 1
+fi
+
 MIZU_DEBUG=1 MIZU_TEST_HOOKS=1 R CMD INSTALL --preclean --clean \
   --library="$work/lib-hooks" "$work/source"
 export R_LIBS="$work/lib-hooks${R_LIBS:+:$R_LIBS}"

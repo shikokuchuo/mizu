@@ -47,6 +47,28 @@ skip_if_no_pyarrow <- function(py) {
   testthat::skip_if_not(pyarrow_ok(py), "pyarrow not available")
 }
 
+pytorch_ok <- local({
+  val <- NULL
+  function(py) {
+    if (is.null(val)) {
+      val <<- nzchar(py) &&
+        system2(
+          py,
+          c("-c", shQuote("import torch")),
+          stdout = FALSE,
+          stderr = FALSE
+        ) ==
+          0L
+    }
+    val
+  }
+})
+
+skip_if_no_pytorch <- function(py) {
+  testthat::skip_on_cran()
+  testthat::skip_if_not(pytorch_ok(py), "PyTorch not available")
+}
+
 # The Python-host tests spawn R workers through pymizu's r_launcher():
 # the probe and the workers need an installed mizu visible to a bare
 # Rscript — under R CMD check that is the check library, so it propagates

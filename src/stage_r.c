@@ -101,12 +101,11 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
      capability mask, and stage top-level length-1 atomics as the 'I'
      scalar tags; same-language handles run the private tiers */
   const int foreign = mizu_r_peer_foreign(rh);
-  size_t total;
-  mizu_view_layout_plan plan = { 0 };
   /* one raw probe per stage: the returned code drives the core's raw-tier
      reservation below (0 on the NIL / REF / STR1 / codec paths) */
   size_t rawlen;
   int rawtype = mizu_raw_type(x, &rawlen);
+  int tables = 0;
 
   /* NULL is the immediate kind — no serialize pass, no receive alloc */
   if (x == R_NilValue) {
@@ -130,26 +129,35 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
     hdr->aux = MIZU_AUX_F_KEEPERLESS;
     return 0;
   }
-  if (mizu_arrow_check(x)) {
-    /* an Arrow frame stages off the Arrow buffers via the core writer —
-       one MIZL region past the size gate, one 'I' stream at or under it;
-       the frame grammar's own path, ahead of the value tiers (an
-       ArrowTabular environment would otherwise serialize) */
-    mizu_arrow_stage_r(x, hdr, payload, inline_max, h, rh, rh->peer_caps,
-                       mizu_r_stage_channel);
-    return 0;
-  }
-  if (mizu_zc_ref_stage(hdr, payload, inline_max, x, foreign,
-                        rh->peer_caps)) {
-    /* a mizu-native view crosses by reference (REF) at any size — required
-       once SHM_VEC views exist: the serialize-hook fallback resolves
-       uncounted, and the producer could recycle under the far side's view;
-       the pin is the view itself. The foreign filter runs ahead of the
-       claim (the claim marks the region REFHELD): a view whose layout the
-       peer cannot wrap takes the interop writer below as a value copy
-       off the shared pages. */
-    mizu_r_pin(h, rh, x);
-    return 0;
+  if (rawtype == 0) {
+    /* a raw-typed value is never ALTREP or an external pointer, so none of
+       these probes can match one: the scalar path skips them all */
+    if (mizu_tensor_check(x)) {
+      mizu_tensor_stage_r(x, hdr, payload, inline_max, h, rh, rh->peer_caps,
+                          foreign);
+      return 0;
+    }
+    if (mizu_arrow_check(x)) {
+      /* an Arrow frame stages off the Arrow buffers via the core writer —
+         one MIZL region past the size gate, one 'I' stream at or under it;
+         the frame grammar's own path, ahead of the value tiers (an
+         ArrowTabular environment would otherwise serialize) */
+      mizu_arrow_stage_r(x, hdr, payload, inline_max, h, rh, rh->peer_caps,
+                         mizu_r_stage_channel);
+      return 0;
+    }
+    if (mizu_zc_ref_stage(hdr, payload, inline_max, x, foreign,
+                          rh->peer_caps)) {
+      /* a mizu-native view crosses by reference (REF) at any size — required
+         once SHM_VEC views exist: the serialize-hook fallback resolves
+         uncounted, and the producer could recycle under the far side's view;
+         the pin is the view itself. The foreign filter runs ahead of the
+         claim (the claim marks the region REFHELD): a view whose layout the
+         peer cannot wrap takes the interop writer below as a value copy
+         off the shared pages. */
+      mizu_r_pin(h, rh, x);
+      return 0;
+    }
   }
   if (rawtype != 0) {
     /* the raw tiers (mizu_stage_raw, the core's policy): RAWVEC inline, the
@@ -178,7 +186,8 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
     /* a length-1 string's bytes are self-contained: pin nothing */
     return 0;
   } else if (!foreign &&
-             mizu_zc_stage_same(hdr, payload, x, inline_max, h, rh, 1)) {
+             mizu_zc_stage_same(hdr, payload, x, inline_max, h, rh,
+                                rh->peer_caps, 1, &tables)) {
     /* eligible objects past the budget go straight to SHM_VEC, skipping
        the arena: arena receive pays a full unserialize and a chunk can
        never hold a view (chunk lifetime tracks ring advance). The churn
@@ -187,17 +196,19 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
        SHM_RAW surrender deterministically, where a fresh SHM_VEC region
        per message would pile up in the ledger */
     return 0;
-  } else if (foreign &&
-             mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps, &plan) &&
-             !mizu_handle_churn(h)) {
-    /* the foreign zero-copy gate: the baseline layouts plus whatever the
-       peer's capability mask advertises; the layout write builds the
-       validity-bitmap section for the foreign reader's Arrow exports */
-    mizu_stage_reap(h);
-    mizu_zc_stage(hdr, payload, x, total, h, rh, 1, &plan);
-    return 0;
   }
   if (foreign) {
+    size_t total;
+    mizu_view_layout_plan plan = { 0 };
+    if (mizu_zc_eligible_foreign(x, inline_max, &total, rh->peer_caps, &plan) &&
+        (plan.leaf_tree || !mizu_handle_churn(h))) {
+      /* the foreign zero-copy gate: the baseline layouts plus whatever the
+         peer's capability mask advertises; the layout write builds the
+         validity-bitmap section for the foreign reader's Arrow exports */
+      mizu_stage_reap(h);
+      mizu_zc_stage(hdr, payload, x, total, h, rh, 1, &plan);
+      return 0;
+    }
     /* interop only on a foreign handle: a decline raises at send with
        the walk's record (the private streams are unreadable by that
        peer by definition). Within the inline budget the stream pins
@@ -221,7 +232,9 @@ static int mizu_r_stage_channel_impl(void *obj, mizu_slot_hdr *hdr,
   if (!self_contained) {
     /* a nested ArrowTabular crosses as the codec's frame leaf (same
        language only — the foreign branch returned above) */
-    if (mizu_frame_tier(hdr, payload, inline_max, x, h)) return 0;
+    if (mizu_frame_tier(hdr, payload, inline_max, x, h, rh, rh->peer_caps,
+                        tables))
+      return 0;
     mizu_zc_ref_reset();
     n = mizu_serialize_bounded(payload, inline_max, x);
   }
@@ -524,6 +537,11 @@ static int mizu_r_stage_pool_impl(void *obj, mizu_slot_hdr *hdr,
      submitted table is always nested in the list(expr, args) payload and
      rides the codec's frame leaf instead */
   const int foreign = mizu_r_peer_foreign(rh);
+  if (!foreign && mizu_tensor_check((SEXP) obj)) {
+    mizu_tensor_stage_r((SEXP) obj, hdr, payload, inline_max, h, rh,
+                        MIZU_R_CAPS, 0);
+    return 0;
+  }
   if (!foreign && mizu_arrow_check((SEXP) obj)) {
     mizu_arrow_stage_r((SEXP) obj, hdr, payload, inline_max, h, rh,
                        MIZU_R_CAPS, mizu_r_stage_pool);

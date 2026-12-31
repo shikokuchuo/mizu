@@ -400,7 +400,8 @@ group_pipelined <- function(n = 10000L, k = 10L) {
         ),
         "one worker, submit n tasks of 1L then collect n",
         c("core", "pool"),
-        rate = TRUE
+        rate = TRUE,
+        settled = TRUE
       ),
       # exprs is built once outside the timed loop, as a real caller hoists it.
       bench_row(
@@ -433,7 +434,8 @@ group_pipelined <- function(n = 10000L, k = 10L) {
         ),
         "one worker, submit_batch and collect_all of n tasks of 1L",
         c("core", "pool"),
-        rate = TRUE
+        rate = TRUE,
+        settled = TRUE
       )
     )
   )
@@ -522,7 +524,8 @@ group_fanout <- function(n = 2000L, k = 5L) {
         }),
         "four workers, submit n tasks of sum(runif(2e3)) then collect n",
         c("core", "pool"),
-        rate = TRUE
+        rate = TRUE,
+        settled = TRUE
       )
     )
   )
@@ -596,7 +599,7 @@ bench_streaming <- function(n = 200000L, k = 10L) {
   report_group(group_streaming(n, k))
 }
 
-group_arrow <- function(n = 1000L) {
+group_arrow <- function(n = 1000L, k = 120L) {
   bench_group(
     "arrow",
     list(
@@ -632,6 +635,33 @@ group_arrow <- function(n = 1000L) {
         "one-way send of a 100-row, three-column Arrow table",
         c("channel", "arrow"),
         settled = TRUE
+      ),
+      bench_row(
+        "arrow.export_view_16m",
+        "Arrow export 16 MiB",
+        "mizu channel",
+        "us/export",
+        k,
+        channel_row(
+          quote({
+            mizu_send(ch, runif(2^21))
+            mizu_recv(ch, timeout = 600)
+          }),
+          function(ch) {
+            view <- mizu_recv(ch, 60)
+            export <- function() {
+              nanoarrow::nanoarrow_pointer_release(mizu_as_arrow(view))
+            }
+            warmup(export)
+            function() {
+              for (i in seq_len(k)) {
+                export()
+              }
+            }
+          }
+        ),
+        "mizu_as_arrow() of a received 16 MiB double vector, released at once",
+        c("channel", "arrow")
       )
     )
   )
