@@ -1,91 +1,77 @@
 # The binding seam
 
-How the R package sits on the vendored core: design authority, vendoring in both directions, the callback seam, the `.Call` veneer, the constants seam and the process model.
-This file covers the R binding.
-Core protocol facts (wire format, parker, notify endpoints, payload tiers, the 'I' interchange codec, retain table, zero-copy, pool mechanics, morsel protocol) are normative in `../libmizu/DESIGN.md`.
-Keep this file current in the same change that alters the behaviour it describes.
+Scope: R/C boundary, vendoring, callbacks, `.Call`, constants, and child processes. Core contracts: `../libmizu/DESIGN.md`. Update this note with behavior changes.
 
-## Design authority
+## Authorities and internal declarations
 
-The design authority is upstream: `../libmizu/include/mizu.h` (the stable public API contract — vendored verbatim as `src/vendor/libmizu/mizu.h`),
-`../libmizu/include/mizu_ext.h` (the binding-author tier — version-pinned per libmizu minor release, may change without deprecation; vendored as `src/vendor/libmizu/mizu_ext.h`),
-and `../libmizu/DESIGN.md` (the invariants the implementation maintains: wire format, parker protocol, payload tiers, binding seam, retain table, zero-copy, crash atomicity, pool mechanics).
-`src/mizu.h` is the R-internal header: R-coupled declarations only — the `mizu_r_handle` per-handle context (core handle + prot chain + zc view cache + the `notify` record pointer;
-the prot chains carry a notify state env in their last slot, channel [3] / pool [6]), the `mizu_r_*` binding hooks, the veneer prototypes.
+- `mizu.h`: stable public API, vendored verbatim as `src/vendor/libmizu/mizu.h`.
+- `mizu_ext.h`: binding-author API, pinned per libmizu minor release, without deprecation guarantees. Vendored as `src/vendor/libmizu/mizu_ext.h`.
+- `src/mizu.h`: only `mizu_r_handle`, `mizu_r_*` hooks, and veneer prototypes. `mizu_r_handle` combines core handle, protection chain, zero-copy view cache, and `notify` record pointer. Last protection-chain slot holds notify state environment: channel 3, pool 6.
 
 ## Vendored core
 
-One vendor layer, generated — **never edit by hand**; changes go upstream and land here by re-running the script (default: the pinned ref):
+`tools/vendor-libmizu.sh` generates `src/vendor/libmizu/` from the pinned ref by default, without substitutions. Never edit it directly. Change upstream and re-vendor.
 
-- `src/vendor/libmizu/` — the whole core (mizu.h + mizu_ext.h + mizu_attr.h + internal.h + all TUs except `bytes.c` — upstream's C reference binding, which this binding replaces — and `ext.c`:
-  the exported FFI half of mizu_ext.h, whose dual-form inlines every TU here carries — nothing references either's symbols), zero substitutions (`tools/vendor-libmizu.sh`;
-  the namespaces coincide by design).
-  The package's own TUs compile against `mizu_ext.h` — never `internal.h`, which only the vendored core TUs, `view.c`,
-  and `init.c`'s explicitly opted-in private-constants table include (`view.c` manages embedder-owned regions through the heap-form region API).
+All core headers and translation units are vendored except:
 
-## View layer (mizu is upstream for mori)
+- `bytes.c`: upstream C reference binding replaced here.
+- `ext.c`: exported FFI half of `mizu_ext.h`, unused because every translation unit carries dual-form inlines.
 
-The flow reverses for the view layer: `src/view.h`, `src/view.c`, `src/serialize.c` (the ALTREP consumer classes, the MIZH/MIZS/MIZL layout oracle/writer,
-the exact-size serialize streams) are first-class sources — mizu is their upstream, and mori vendors them from this repo (`tools/vendor.sh` there),
-applying the reverse substitution set (`mizu_view_` → `mori_`, the libmizu region names → mori's vendored names, and the class names / extptr tags / error prefix onto mori's namespace).
-The embedder-only stretches mori strips after substitution (the hook setters, the u64 landing class, the attrs interchange parse/match island, the exported layout wrappers,
-the remote-leaf directory walk, the leaf and persistence-check hooks with the plan fields behind them, `mizu_view_release_now`,
-the strict `mizu_view_is_int64`) are bracketed by paired `/* mori-vendor: strip begin <key> */` / `/* mori-vendor: strip end <key> */` comments:
-mori's script deletes exactly those blocks and greps the result for their symbols.
-These markers are load-bearing vendoring anchors — keep them paired, keep the key spellings, move them with their code, and give any new embedder-only surface its own pair;
-never let mori anchor on code lines (code moves under an anchor, markers move with it).
+Package translation units include `mizu_ext.h`, never `internal.h`. Exceptions: vendored core, `view.c`, and `init.c`'s private-constants table. `view.c` needs heap-form regions for embedder-owned regions.
 
-## The seam
+## View layer vendored by mori
 
-The seam: the core moves opaque `(hdr, payload)` frames and never sees a SEXP.
-The binding registers callbacks per handle at create/attach/join (`chan_binding()` / `pool_binding()` fill a `mizu_binding`): `stage`/`read` (SEXP ↔ framed bytes), `exec` (pool task eval),
-`check` (interrupt poll — wraps `R_CheckUserInterrupt()`), `sweep` (idle cache drop), `drop` (pin release — the pin is a cons cell pushed on the handle's prot-anchored chain at stage,
-tombstoned in the hook: no allocation, finalizer-safe), `park` NULL (R has no global lock), and `flags` zero — R is one thread per session,
-so the submitter's submit and collect halves share it and `MIZU_BINDING_SPLIT_WAITER` (pymizu sets it: its executor collects on the listener thread) stays clear.
-Staging is transactional: the core mutates no shared state before `stage` returns, so a mid-stage raise (the codec's ALTREP rejection, an allocation longjmp) leaves the handle consistent.
-The `mizu_r_*` hook implementations live in `src/stage_r.c`.
+Mizu is upstream for `src/view.h`, `src/view.c`, `src/serialize.c`: ALTREP classes, MIZH/MIZS/MIZL layout oracle/writer, exact-size serialize streams. Mori vendors them with its `tools/vendor.sh`.
 
-## The `.Call` veneer
+Reverse substitutions rename `mizu_view_` to `mori_`, map libmizu regions to mori's vendored names, and namespace class names, external-pointer tags, and error prefixes.
 
-The `.Call` veneer (`src/verbs_channel.c`, `src/verbs_pool.c`) keeps arg validation, the extptr handle (`mizu_r_handle` wrapping the opaque core handle),
-and the `mizu_status` → sentinel / classed-error mapping.
-The helpers both files need — the handle unwrap and fork guard, the create/attach/join thread-local raise, pow2, the suffix and identity-pair validations — live once in `src/verbs.c`,
-declared in `src/mizu.h`.
-Registration strings are plain `mizu_*`; where a core verb already owns the name, the C function carries a `_call` suffix (`{"mizu_channel_create", &mizu_channel_create_call, ...}`).
-Every row goes through `MIZU_CALL_ENTRY()`, which checks the registered arity against the C prototype at compile time.
-Dynamic symbol lookup is off and symbols are forced (`R_useDynamicSymbols(dll, FALSE)`, `R_forceSymbols(dll, TRUE)`): R resolves registered routines only, and only as symbol objects.
-Normal namespace unloading leaves the DLL mapped for live-handle finalizers, and there is deliberately no `R_unload_mizu()`.
-A forced DLL unload requires every native-backed object to be finalized and every queued native drain to have run; nothing can make `dlclose()` safe while those code references survive.
-Once they are gone there is nothing left for the package to tear down: where the image really unmaps (Linux glibc) the core's own `atexit` registration joins the listener thread at `dlclose()`.
-Where it stays mapped (macOS) surviving handles keep working across the unload and a reload re-runs `R_init_mizu()` over the same statics, so a teardown would stop their notify watches and release the singletons under them.
+Paired `/* mori-vendor: strip begin <key> */` / `/* mori-vendor: strip end <key> */` anchors bracket embedder-only code. Surfaces: hook setters, u64 landing class, attrs interchange parse/match island, exported layout wrappers, remote-leaf directory walk. Also leaf/persistence hooks and plan fields, `mizu_view_release_now`, strict `mizu_view_is_int64`.
+
+Mori deletes exactly those blocks and greps for their symbols. Preserve pairs and keys. Move anchors with code. Add a pair for each new embedder-only surface. Never anchor on unmarked code.
+
+## Core callbacks
+
+`chan_binding()` / `pool_binding()` fill `mizu_binding` at create/attach/join. Core moves opaque `(hdr, payload)` frames, never SEXPs.
+
+- `stage` / `read`: SEXP ↔ framed bytes.
+- `exec`: pool task evaluation.
+- `check`: `R_CheckUserInterrupt()`.
+- `sweep`: drop idle caches.
+- `drop`: release pin. `mizu_r_pin()` pushes a cons cell onto the handle's protection-anchored chain at stage. Allocation-free tombstone is finalizer-safe.
+- `park`: `NULL` because R has no global lock.
+- `flags`: zero. One R thread per session shares submit/collect, keeping `MIZU_BINDING_SPLIT_WAITER` clear. Pymizu sets it for listener-thread collection.
+
+Hooks live in `src/stage_r.c`. Codec ALTREP rejection or allocation can longjmp in `stage`. Core transactional staging/rollback preserves the handle.
+
+## `.Call` veneer
+
+`src/verbs_channel.c` / `src/verbs_pool.c` own argument validation, `mizu_r_handle` external pointer around opaque core handle, and `mizu_status` → sentinel/classed-error mapping. Shared `src/verbs.c` helpers declared in `src/mizu.h`: handle unwrap/fork guard, create/attach/join thread-local raise, power-of-two, suffix, identity-pair validation.
+
+Registration strings are `mizu_*`. Core-name collisions get C `_call` suffix. `MIZU_CALL_ENTRY()` checks registered arity against C prototype at compile time. `R_useDynamicSymbols(dll, FALSE)` and `R_forceSymbols(dll, TRUE)` allow only registered routines as symbol objects.
+
+Normal namespace unload leaves DLL mapped for live-handle finalizers. No `R_unload_mizu()` deliberately. Forced unload requires all native-backed objects finalized and queued native drains run. `dlclose()` is unsafe while those code references survive.
+
+Afterward no package teardown remains. Linux glibc unmap runs core `atexit`, joining listener at `dlclose()`. macOS image stays mapped and surviving handles work. Reload reruns `R_init_mizu()` over same statics. Teardown would stop notify watches and release singletons under them.
 
 ## Constants seam
 
-The canonical constants seam is the internal zero-arg `.Call` entry `mizu_constants` (`src/init.c`):
-a named list of the core wire/binding-tier values used by R plus mizu-owned policy and private-layout values.
-`src/tensor_r.c` is the tensor binding (descriptor, stage, torch upcalls); its cached closures ride the `MIZU_PRIV_FN_TENSOR_*` slots.
-`MIZU_R_IDENT` is the unnamed integer pair `c(language, capabilities)`.
-The wholly mizu-owned catalogue rows are the `SC_*` codec tags/limits, `NTFY_*` waiter modes, `ARROW_PROV_MAX`, the view/interop private limits, `MIZU_R_CAPS` / `MIZU_R_IDENT` / `MIZU_R_GC_BYTES`,
-and the `MIZU_NOTIFY_*` / `MIZU_MAP_*` scheduling policy.
-`R/constants.R` and `.onLoad` cache the list as `mizu_consts` and the production scalars once; the native routine binding stays intact, and production hot paths use the scalars,
-never fresh `.Call` or named-list lookups.
-`tests/testthat/helper.R` exposes `mizu_consts` to tests, with capability/identity, floor, and `refheld()` helpers; `test-constants.R` pins the complete catalogue against independent literal values,
-not values derived through the seam.
+Zero-argument `.Call` `mizu_constants` (`src/init.c`) returns core wire/binding-tier values used by R plus mizu policy/private layouts. `R/constants.R` and `.onLoad` cache list `mizu_consts` and production scalars once. Hot paths use scalars, never fresh `.Call` or list lookups. Native routine bindings stay intact.
+
+`src/tensor_r.c` owns tensor descriptor, staging, torch upcalls. Cached closures use `MIZU_PRIV_FN_TENSOR_*`. `MIZU_R_IDENT` is unnamed integer pair `c(language, capabilities)`.
+
+Mizu-owned rows: `SC_*` codec tags/limits, `NTFY_*` waiter modes, `ARROW_PROV_MAX`, view/interop private limits, `MIZU_R_CAPS`, `MIZU_R_IDENT`, `MIZU_R_GC_BYTES`, `MIZU_NOTIFY_*` / `MIZU_MAP_*` scheduling policy.
+
+`tests/testthat/helper.R` exposes `mizu_consts`, capability/identity/floor helpers, `refheld()`. `test-constants.R` pins full catalogue against independent literals, never seam-derived values.
 
 ## Process model
 
-Process model: children are spawned through a static `Rscript` runner (`R/spawn.R`, `inst/scripts/mizu-child.R`); the entry expression and host library paths cross hex-encoded in argv.
-Entry points: `mizu:::peer_main(suffix)` (channel peer) and `mizu:::worker_main(suffix, slot)` (pool worker).
-Handles are process-private and do not survive `fork()`.
+`R/spawn.R` launches children through static `Rscript` runner `inst/scripts/mizu-child.R`. Entry expression and host library paths are hex-encoded argv. Entries: `mizu:::peer_main(suffix)` (channel), `mizu:::worker_main(suffix, slot)` (pool). Handles are process-private and do not survive `fork()`.
 
-## Recovery, notify and staging notes
+## Recovery, notify, and decode contracts
 
-Only worker pool bindings use `MIZU_BINDING_EXEC_UNWIND` and `mizu_pool_exec_recovery_mark()` / `_sink()` / `_active()` for nonlocal-exit recovery.
-`mizu_pool_submit_batch_abandon_wake()` wakes workers after a binding abandons a batch but keeps its accepted tasks.
-Nested execution catches evaluation and result-publication failures.
-A failed publish clears recovery identity and becomes an infrastructure error, not a second task result.
-`mizu_stage_spill_get_zc()` checks out SHM_VEC regions and clears their reserved bands.
-Staged view writers skip this clear, while direct writers keep the clearing contract.
-Task decoding protects `expr` before decoding `args`.
-`notify_bridge.c` is the R-free watch callback for any thread, `notify_r.c` owns R records and drains, and `R/promise.R` centralizes arm/enroll ordering.
-`mizu_view_data_ro()` returns read-only view pointers.
+- Only worker pool bindings use `MIZU_BINDING_EXEC_UNWIND`, `mizu_pool_exec_recovery_mark()` / `_sink()` / `_active()` for nonlocal-exit recovery. Follow core outermost-execution and exactly-once sink rules.
+- `mizu_pool_submit_batch_abandon_wake()` wakes workers after binding abandons a batch but retains accepted tasks.
+- Nested execution catches evaluation/publication failures. Failed publish clears recovery identity and becomes infrastructure error, not second task result.
+- Protect task `expr` before decoding `args`.
+- `notify_bridge.c`: R-free watch callback on any thread. `notify_r.c`: R records/drains. `R/promise.R`: arm/enroll ordering.
+- `mizu_view_data_ro()` returns read-only view pointers.
