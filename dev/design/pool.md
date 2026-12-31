@@ -10,6 +10,15 @@ Scope: `R/pool.R`, `src/verbs_pool.c`, `src/condition.c`. `../libmizu/DESIGN.md`
 - `mizu_collect_any()` waits on task handles, returning `list(index, value)` for first terminal result. Raised outcomes gain 1-based `index`; other handles stay collectible. Parks on submitter's single parker; any publishing worker wakes directly.
 - `mizu_collect_all()` uses same mechanics, one overall deadline, input-order named results. First erroring handle by position re-raises with `index`; consume only it, others collectible. Timeout consumes nothing.
 
+## Cancel and stop outcomes
+
+- A worker frees a cancelled slot (CANCEL to FREE) at its skip or publish; core then reads the handle as collected. A successful `mizu_cancel()` therefore marks the task extptr with a `mizu_cancelled` attribute. `h->cancelled_tasks` counts live marked handles (task finalizer decrements) and gates the mark read.
+- `mizu_r_task_cancelled()`: marked, or `h->stopped`. Such a handle is terminal with no core call: `mizu_collect()` raises `mizu_error_cancelled`; task state reads `cancel`.
+- `mizu_collect_any()` hands core only the handles ahead of the first cancelled one, timeout 0, then reports the cancel with its index.
+- `mizu_collect_all()` raises at once, consuming only the reported handle: the first ERR/CANCEL/LOST ahead of the cancelled handle, else the cancel. DIED ahead is not claimed: a take-back can still make it a result.
+- Cancels with no mark (owner stop or death seen by an attached submitter) can still read as collected.
+- `mizu_pool_stop()` sets `h->stopped`; the core handle stays allocated, released. Submit-family and map entries unwrap through `pool_get_running()` and raise `mizu_error_stopped`. Inspection verbs keep the plain closed-handle error.
+
 ## Identity
 
 - Join token is pool identity. `mizu_pool_info()`/`mizu_pool_dump()` carry `$token` as `<pid hex>_<counter hex>` and `$name`, platform region name for debugging.

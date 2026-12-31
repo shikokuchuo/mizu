@@ -1304,6 +1304,120 @@ test_that("collect_all reports a cancellation with its index", {
   pool_end(p)
 })
 
+test_that("a cancelled task stays cancelled once the worker frees its slot", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  ctrl <- p[["ctrl"]]
+  t <- mizu_submit(ctrl, "never")
+  expect_true(mizu_cancel(t))
+  pool_step(p)
+  expect_identical(mizu_pool_info(ctrl)[["tasks"]][["cancel"]], 0L)
+  expect_output(print(t), "<mizu_task: cancel>", fixed = TRUE)
+  expect_error(mizu_collect(t, timeout = 0), class = "mizu_error_cancelled")
+  expect_error(mizu_collect(t, timeout = 0), class = "mizu_error_cancelled")
+  expect_false(mizu_cancel(t))
+})
+
+test_that("a cancelled task outlives the collection of another one", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  ctrl <- p[["ctrl"]]
+  kept <- mizu_submit(ctrl, "never")
+  dropped <- mizu_submit(ctrl, "never")
+  expect_true(mizu_cancel(kept))
+  expect_true(mizu_cancel(dropped))
+  pool_step(p)
+  pool_step(p)
+  rm(dropped)
+  gc()
+  expect_error(mizu_collect(kept, timeout = 0), class = "mizu_error_cancelled")
+  rm(kept)
+  gc()
+  t <- mizu_submit(ctrl, "runs")
+  pool_step(p)
+  expect_identical(mizu_collect(t, timeout = 5), "runs")
+})
+
+test_that("collect_any reports a freed cancelled task behind earlier results", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  ctrl <- p[["ctrl"]]
+  gone <- mizu_submit(ctrl, "never")
+  expect_true(mizu_cancel(gone))
+  pool_step(p)
+  pending <- mizu_submit(ctrl, "runs")
+  err <- tryCatch(
+    mizu_collect_any(list(pending, gone), timeout = 5),
+    error = identity
+  )
+  expect_s3_class(err, "mizu_error_cancelled")
+  expect_identical(err[["index"]], 2L)
+  pool_step(p)
+  expect_identical(
+    mizu_collect_any(list(pending, gone), timeout = 5),
+    list(index = 1L, value = "runs")
+  )
+})
+
+test_that("collect_all reports a freed cancelled task without waiting", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  ctrl <- p[["ctrl"]]
+  gone <- mizu_submit(ctrl, "never")
+  expect_true(mizu_cancel(gone))
+  pool_step(p)
+  pending <- mizu_submit(ctrl, "runs")
+  err <- tryCatch(
+    mizu_collect_all(list(pending, gone), timeout = 5),
+    error = identity
+  )
+  expect_s3_class(err, "mizu_error_cancelled")
+  expect_identical(err[["index"]], 2L)
+  pool_step(p)
+  expect_identical(mizu_collect(pending, timeout = 5), "runs")
+})
+
+test_that("collect_all reports a failure ahead of a freed cancelled task", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  ctrl <- p[["ctrl"]]
+  gone <- mizu_submit(ctrl, "never")
+  expect_true(mizu_cancel(gone))
+  pool_step(p)
+  ok <- mizu_submit(ctrl, "runs")
+  failed <- mizu_submit(ctrl, stop("boom"))
+  pool_step(p)
+  pool_step(p)
+  err <- tryCatch(
+    mizu_collect_all(list(ok, failed, gone), timeout = 5),
+    error = identity
+  )
+  expect_identical(conditionMessage(err), "boom")
+  expect_identical(err[["index"]], 2L)
+  expect_identical(mizu_collect(ok, timeout = 5), "runs")
+})
+
+test_that("a controller's own handles report its stop by class", {
+  ctrl <- .Call(mizu:::mizu_pool_create, 1L, 8L, 64L, 64L, 64L, 256L)
+  t1 <- mizu_submit(ctrl, 1L)
+  t2 <- mizu_submit(ctrl, 2L)
+  mizu_pool_stop(ctrl, timeout = 0)
+  expect_error(mizu_submit(ctrl, 1L), class = "mizu_error_stopped")
+  expect_error(
+    mizu_submit_batch(ctrl, list(1L, 2L)),
+    class = "mizu_error_stopped"
+  )
+  expect_error(mizu_map(ctrl, 1:2, identity), class = "mizu_error_stopped")
+  expect_error(mizu_collect(t1, timeout = 0), class = "mizu_error_cancelled")
+  err <- tryCatch(mizu_collect_any(list(t1, t2), timeout = 0), error = identity)
+  expect_s3_class(err, "mizu_error_cancelled")
+  expect_identical(err[["index"]], 1L)
+  err <- tryCatch(mizu_collect_all(list(t1, t2), timeout = 0), error = identity)
+  expect_s3_class(err, "mizu_error_cancelled")
+  expect_identical(err[["index"]], 1L)
+  expect_false(mizu_cancel(t1))
+})
+
 test_that("collect_all validates its task list", {
   p <- pool_pair()
   expect_error(mizu_collect_all(list()), "non-empty")

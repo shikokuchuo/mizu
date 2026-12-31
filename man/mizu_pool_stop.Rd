@@ -26,6 +26,10 @@ shared region and the liveness files. The handle is dead afterwards, and
 stopping it again does nothing. Only the creating process can stop a pool.
 }
 \details{
+Submitting to the stopped handle raises \code{mizu_error_stopped}. Collecting a
+task it still held raises \code{mizu_error_cancelled}, and a result that was not
+collected before the stop is lost.
+
 A stop also rejects every promise still pending on the pool (task promises,
 \code{\link[=mizu_collect_all_async]{mizu_collect_all_async()}} and \code{\link[=mizu_collect_any_async]{mizu_collect_any_async()}} collections, and
 map promises) with \code{mizu_error_stopped}.

@@ -42,6 +42,16 @@ test_that("cancelled collect raises mizu_error_cancelled; mizu_error catches", {
   pool_end(p)
 })
 
+test_that("an unclassed failure carries mizu_error once", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  t <- mizu_submit(p[["ctrl"]], 1L)
+  pool_step(p)
+  expect_identical(mizu_collect(t, timeout = 5), 1L)
+  err <- tryCatch(mizu_collect(t, timeout = 0), error = identity)
+  expect_identical(class(err), c("mizu_error", "error", "condition"))
+})
+
 test_that("startup timeout raises mizu_error_startup", {
   skip_on_cran() # wall-clock startup deadlines
   expect_error(

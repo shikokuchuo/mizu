@@ -170,6 +170,10 @@ typedef struct mizu_r_handle_s {
   uint64_t spec_ident;      /* the submitter identity stamped on the spec's
                                task stream (this build's word, or the submit
                                veneer's test-only trailing override) */
+  int stopped;              /* pool controller: mizu_pool_stop released the
+                               core handle, which stays allocated */
+  uint32_t cancelled_tasks; /* pool: live task handles carrying the cancel
+                               mark (gates the per-task mark read) */
   struct mizu_r_notify_s *notify;  /* the notify record (notify_r.c), NULL
                                until the first arm; teardown stops its watch
                                and drops its refs */
@@ -925,6 +929,8 @@ void mizu_r_recv_begin(mizu_r_handle *h);
    boxing; the decline stash wins over the handle's recorded error).
    UNPROTECTED — PROTECT at the call site (nothing allocates between). */
 SEXP mizu_r_pool_collect_cond(mizu_r_handle *h, mizu_pool *p);
+int mizu_r_task_cancelled(const mizu_r_handle *h, SEXP xp);
+#define MIZU_R_MSG_CANCELLED "mizu: task cancelled or pool stopped"
 
 // Pool-signal unwrap (verbs_pool.c; map.c's runner reads the words) -------
 

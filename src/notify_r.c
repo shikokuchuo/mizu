@@ -770,6 +770,12 @@ SEXP mizu_pool_notify_enroll(SEXP pool_xp, SEXP state, SEXP w, SEXP tasks,
   }
   R_xlen_t held = ntfy_reg_conflict(h->notify, words, n);
   if (held >= 0) ntfy_refuse_enroll(mode, h->notify->ents[held].mode);
+  /* terminal already, with no slot left to probe: the caller's settle
+     collect reports it */
+  if (mode != NTFY_MAP && (h->stopped || h->cancelled_tasks > 0))
+    for (R_xlen_t i = 0; i < n; i++)
+      if (mizu_r_task_cancelled(h, VECTOR_ELT(tasks, i)))
+        return Rf_ScalarLogical(1);
   /* a map whose runners were all dropped: nothing can publish */
   if (live == 0) return Rf_ScalarLogical(1);
   ntfy_ent ent = { mode, (uint32_t) n, words[0], n > 1 ? words : NULL,

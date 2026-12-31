@@ -23,7 +23,7 @@ test_that("a spawned worker round-trips every payload kind", {
   expect_identical(st[["workers"]], "live")
   expect_identical(unname(st[["tasks"]]), rep(0L, 7L))
   expect_true(mizu_pool_stop(p, timeout = 10))
-  expect_error(mizu_submit(p, 1), "pool handle is closed")
+  expect_error(mizu_submit(p, 1), class = "mizu_error_stopped")
 })
 
 test_that("an untransportable task error flattens instead of killing the worker", {
@@ -227,7 +227,7 @@ test_that("stop cancels a pending task and the worker exits cleanly", {
   t2 <- mizu_submit(p, "queued behind")
   # the worker is mid-sleep on t; t2 is still queued when stop broadcasts
   expect_true(mizu_pool_stop(p, timeout = 10))
-  expect_error(mizu_collect(t2, timeout = 5), "pool handle is closed")
+  expect_error(mizu_collect(t2, timeout = 5), class = "mizu_error_cancelled")
 })
 
 test_that("a second worker picks up tasks while the first is busy", {
