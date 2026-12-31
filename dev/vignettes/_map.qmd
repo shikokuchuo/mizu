@@ -3,10 +3,6 @@ title: "Parallel map"
 format:
   html:
     toc: true
-vignette: >
-  %\VignetteIndexEntry{Parallel map}
-  %\VignetteEngine{quarto::html}
-  %\VignetteEncoding{UTF-8}
 ---
 
 ```{r}

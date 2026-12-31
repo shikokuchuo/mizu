@@ -130,11 +130,11 @@ mizu_pool_stop(p)
 
 The pymizu README shows the reverse direction: a Python host that drives R workers with `pymizu.r_launcher()`.
 
-## Vignettes
+## Articles
 
-`vignette("mizu", package = "mizu")` is the main overview.
-Topic vignettes cover benchmarks, channels, task pools, the parallel map, Python interop, and operations (Linux memory tuning and crash semantics).
-The [pkgdown site](https://shikokuchuo.net/mizu/) has the function reference and the rendered vignettes.
+The [pkgdown site](https://shikokuchuo.net/mizu/) has the function reference and the articles.
+[Introduction to mizu](https://shikokuchuo.net/mizu/articles/mizu.html) is the main overview.
+Topic articles cover benchmarks, channels, task pools, the parallel map, Python interop, and operations (Linux memory tuning and crash semantics).
 
 ------------------------------------------------------------------------
 

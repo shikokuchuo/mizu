@@ -1,4 +1,4 @@
-/* Public surface: version, size-stamping initializers, wire-type sizes. */
+
 
 #include "internal.h"
 
@@ -23,8 +23,8 @@ void mizu_channel_opts_init(mizu_channel_opts *opts) {
   opts->arena_size = 4u << 20;
 }
 
-/* The opts defaults; max_workers has none (0 = the caller must set
-   it). */
+
+
 void mizu_pool_opts_init(mizu_pool_opts *opts) {
   memset(opts, 0, sizeof(*opts));
   opts->size = (uint32_t) sizeof(*opts);
@@ -35,7 +35,7 @@ void mizu_pool_opts_init(mizu_pool_opts *opts) {
   opts->slot_size = 512;
 }
 
-/* mori-vendor: carve begin elt-size */
+
 size_t mizu_type_elt_size(int type) {
   switch (type) {
   case MIZU_TYPE_REAL: return sizeof(double);
@@ -44,9 +44,9 @@ size_t mizu_type_elt_size(int type) {
   case MIZU_TYPE_RAW: return 1;
   case MIZU_TYPE_INT64: return sizeof(int64_t);
   case MIZU_TYPE_CPLX: return 2 * sizeof(double);
-  /* Tensor element width belongs to its dtype, not the layout's wire type. */
+
   case MIZU_TYPE_TENSOR:
   default:           return 0;
   }
 }
-/* mori-vendor: carve end elt-size */
+

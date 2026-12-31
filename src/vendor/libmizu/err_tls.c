@@ -1,6 +1,6 @@
-/* The two slots are independent — a handle record never disturbs a
-   handle-free message read after it, nor the reverse. The region layer
-   vendors as a unit (shm.c + err_tls.c + mizu_attr.h). */
+
+
+
 
 #include "mizu.h"
 #include "mizu_attr.h"
@@ -19,9 +19,9 @@ MIZU_COLD void mizu_err_record_tls(mizu_errcat cat, const char *fmt, ...) {
   tls_cat = cat;
 }
 
-/* The handle shadow: the last handle record this thread made, and the
-   handle it was for (address + id — a handle reallocated at a dead one's
-   address carries a new id, so no stale record outlives its handle). */
+
+
+
 static _Thread_local const void *shadow_handle;
 static _Thread_local uint64_t shadow_id;
 static _Thread_local mizu_errcat shadow_cat = MIZU_ERRCAT_NONE;

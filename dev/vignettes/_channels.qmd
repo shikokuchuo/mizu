@@ -3,10 +3,6 @@ title: "Channels"
 format:
   html:
     toc: true
-vignette: >
-  %\VignetteIndexEntry{Channels}
-  %\VignetteEngine{quarto::html}
-  %\VignetteEncoding{UTF-8}
 ---
 
 ```{r}

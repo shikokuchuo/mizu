@@ -1,11 +1,11 @@
-/* Windows kernel-wait primitive and death listener. WaitOnAddress is
-   process-local, so the parker is a named auto-reset kernel event per
-   waiting entity: the epoch compare is not atomic with the sleep, but
-   auto-reset stickiness substitutes — a SetEvent with no waiter stays
-   signalled and the next wait consumes it. Events are created by the
-   region's host before any peer attaches, named from the region name,
-   kernel-refcounted (no unlink). The death listener is threadless:
-   RegisterWaitForSingleObject on the OS thread pool. */
+
+
+
+
+
+
+
+
 
 #include "internal.h"
 
@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-// Parker -----------------------------------------------------------------------
+
 
 int mizu_parker_attach(mizu_parker *pk, _Atomic uint32_t *epoch,
                       const char *region_name, int entity, int create) {
@@ -43,9 +43,9 @@ int mizu_park(mizu_parker *pk, uint32_t snapshot, long timeout_ms) {
 
   DWORD ms = timeout_ms < 0 ? INFINITE : (DWORD) timeout_ms;
   DWORD r = WaitForSingleObject((HANDLE) pk->event, ms);
-  /* WAIT_FAILED (a broken event handle) reads as a timeout: the caller
-     re-checks its predicate and bounds the next sleep, where WOKEN would
-     spin on the failing wait */
+
+
+
   return r == WAIT_OBJECT_0 ? MIZU_PARK_WOKEN : MIZU_PARK_TIMEOUT;
 }
 
@@ -54,13 +54,13 @@ void mizu_unpark(mizu_parker *pk) {
   SetEvent((HANDLE) pk->event);
 }
 
-/* The auto-reset event wakes one either way: a wake meant for the other
-   split half costs that half at most its bounded park (mizu_ext.h). */
+
+
 void mizu_unpark_all(mizu_parker *pk) {
   mizu_unpark(pk);
 }
 
-// Death listener -----------------------------------------------------------------
+
 
 struct mizu_death_watch_s {
   HANDLE process;
@@ -68,7 +68,7 @@ struct mizu_death_watch_s {
   _Atomic int *flag;
   mizu_parker pk;
   int has_pk;
-  void (*cb)(void *);               /* pure-C death callback (may be NULL) */
+  void (*cb)(void *);
   void *cb_arg;
 };
 
@@ -92,8 +92,8 @@ mizu_death_watch *mizu_death_watch_start2(long pid, _Atomic int *flag,
 
   w->process = OpenProcess(SYNCHRONIZE, FALSE, (DWORD) pid);
   if (w->process == NULL) {
-    /* pid gone (reaped): fire immediately rather than error — matches the
-       POSIX already-dead path. Access denial is a genuine failure. */
+
+
     if (GetLastError() == ERROR_INVALID_PARAMETER) {
       mizu_dw_fire(w);
       return w;
@@ -102,8 +102,8 @@ mizu_death_watch *mizu_death_watch_start2(long pid, _Atomic int *flag,
     return NULL;
   }
 
-  /* An already-signalled handle (process exited between OpenProcess and
-     here) fires the callback immediately. */
+
+
   if (!RegisterWaitForSingleObject(&w->wait, w->process, mizu_dw_cb, w,
                                    INFINITE, WT_EXECUTEONLYONCE)) {
     CloseHandle(w->process);
@@ -114,14 +114,14 @@ mizu_death_watch *mizu_death_watch_start2(long pid, _Atomic int *flag,
 }
 
 void mizu_death_watch_stop(mizu_death_watch *w) {
-  /* Blocking unregister: returns only after any in-flight callback has
-     completed, so freeing w (and the caller's flag/parker targets) is safe. */
+
+
   if (w->wait != NULL) UnregisterWaitEx(w->wait, INVALID_HANDLE_VALUE);
   if (w->process != NULL) CloseHandle(w->process);
   free(w);
 }
 
-/* No fork on Windows: the abandon path is unreachable. */
+
 void mizu_death_watch_abandon(mizu_death_watch *w) {
   MIZU_ASSERT(0);
   free(w);
@@ -130,11 +130,11 @@ void mizu_death_watch_abandon(mizu_death_watch *w) {
 void mizu_death_listener_teardown(void) {
 }
 
-// Notify watch ----------------------------------------------------------------
 
-/* The notify endpoint watch: a persistent thread-pool wait on the
-   endpoint event (no WT_EXECUTEONLYONCE) — no handle cap, no thread of
-   our own. The event is auto-reset: each fire consumes the signal. */
+
+
+
+
 struct mizu_notify_watch_s {
   HANDLE wait;
   void (*cb)(void *);
@@ -171,4 +171,4 @@ void mizu_notify_watch_abandon(mizu_notify_watch *w) {
   free(w);
 }
 
-#endif /* _WIN32 */
+#endif

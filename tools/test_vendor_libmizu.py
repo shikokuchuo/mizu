@@ -13,6 +13,60 @@ import unittest
 
 SCRIPT = Path(__file__).resolve().with_name("vendor-libmizu.sh")
 VERIFIER = Path(__file__).resolve().with_name("verify_vendor_libmizu.py")
+STRIPPER = Path(__file__).resolve().with_name("strip_c_comments.py")
+
+sys.path.insert(0, str(STRIPPER.parent))
+from strip_c_comments import strip  # noqa: E402
+
+
+class StripCommentsTests(unittest.TestCase):
+    def test_removes_comments_and_keeps_line_numbers(self):
+        source = (
+            "/* head\n"
+            " * more */\n"
+            "int a; // tail\n"
+            "int/* gap */b;\n"
+            "// spliced \\\n"
+            "still comment\n"
+            "int c;\n"
+        )
+        self.assertEqual(strip(source), "\n\nint a;\nint b;\n\n\nint c;\n")
+
+    def test_keeps_comment_markers_inside_literals(self):
+        source = (
+            'const char *s = "// not /* a */ comment \\" //";\n'
+            "char q = '\"'; /* gone */\n"
+            "char r = '\\''; // gone\n"
+        )
+        self.assertEqual(
+            strip(source),
+            'const char *s = "// not /* a */ comment \\" //";\n'
+            "char q = '\"';\n"
+            "char r = '\\'';\n",
+        )
+
+    def test_keeps_macro_continuations(self):
+        source = (
+            "#define F(x) \\\n"
+            "  do { /* body */ \\\n"
+            "    g(x); \\\n"
+            "  } while (0)\n"
+            "#define G 1 \\ \n"
+            "int d;\n"
+        )
+        self.assertEqual(
+            strip(source),
+            "#define F(x) \\\n"
+            "  do {   \\\n"
+            "    g(x); \\\n"
+            "  } while (0)\n"
+            "#define G 1 \\ \n"
+            "int d;\n",
+        )
+
+    def test_is_idempotent(self):
+        source = "int a; /* one */ // two\n/* three\n */ int b;\n"
+        self.assertEqual(strip(strip(source)), strip(source))
 
 
 class VendorLibmizuTests(unittest.TestCase):
@@ -24,11 +78,12 @@ class VendorLibmizuTests(unittest.TestCase):
         (self.package / "tools").mkdir(parents=True)
         shutil.copy2(SCRIPT, self.package / "tools" / SCRIPT.name)
         shutil.copy2(VERIFIER, self.package / "tools" / VERIFIER.name)
+        shutil.copy2(STRIPPER, self.package / "tools" / STRIPPER.name)
         files = {
             "include/mizu.h": "/* public */\n",
             "include/mizu_ext.h": "/* ext */\n",
             "src/internal.h": "/* internal */\n",
-            "src/mizu_attr.h": "/* shared attributes */\n",
+            "src/mizu_attr.h": "/* shared attributes */\n#define MIZU_ATTR 1 // one\n",
             "src/core.c": "int core(void) { return 0; }\n",
             "tests/interop/cases.txt": "case-one\n",
             "tests/interop/corpus.txt": "corpus-one\n",
@@ -81,17 +136,18 @@ class VendorLibmizuTests(unittest.TestCase):
     def manifest(self):
         return (self.package / "src/vendor/libmizu/VENDOR").read_text()
 
-    def test_copies_mizu_attr_and_records_digest(self):
+    def test_strips_mizu_attr_and_records_digest(self):
         result = self.vendor()
         self.assertEqual(result.returncode, 0, result.stderr)
         copied = self.package / "src/vendor/libmizu/mizu_attr.h"
-        contents = (self.upstream / "src/mizu_attr.h").read_bytes()
+        contents = b"\n#define MIZU_ATTR 1\n"
         self.assertEqual(copied.read_bytes(), contents)
         digest = hashlib.sha256(contents).hexdigest()
         self.assertIn(
             f"{digest}  src/vendor/libmizu/mizu_attr.h", self.manifest()
         )
         self.assertIn("base: ../../..", self.manifest())
+        self.assertIn("form: comments stripped", self.manifest())
 
     def test_verifier_works_inside_and_outside_repository_cwd(self):
         result = self.vendor()

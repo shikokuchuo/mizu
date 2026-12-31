@@ -5,7 +5,6 @@
 # rhub::rhub_setup()
 #
 # Local amendments to re-apply after regenerating:
-# - both jobs install the Quarto CLI (R CMD build needs it for the vignettes).
 # - the container job sets --shm-size=2g (the test suite needs more /dev/shm).
 
 name: R-hub
@@ -68,15 +67,6 @@ jobs:
         with:
           token: ${{ secrets.RHUB_TOKEN }}
           job-config: ${{ matrix.config.job-config }}
-      # The images lack the quarto CLI, needed to build the vignettes at
-      # R CMD build. rchk runs its own script on the source tree instead.
-      - name: Install Quarto CLI
-        if: matrix.config.label != 'rchk'
-        run: |
-          curl -sLO https://quarto.org/download/latest/quarto-linux-amd64.tar.gz
-          mkdir -p /opt/quarto
-          tar -xzf quarto-linux-amd64.tar.gz -C /opt/quarto --strip-components=1
-          echo "/opt/quarto/bin" >> "$GITHUB_PATH"
       - uses: r-hub/actions/run-check@v1
         with:
           token: ${{ secrets.RHUB_TOKEN }}
@@ -106,7 +96,6 @@ jobs:
         with:
           job-config: ${{ matrix.config.job-config }}
           token: ${{ secrets.RHUB_TOKEN }}
-      - uses: quarto-dev/quarto-actions/setup@v2
       - uses: r-hub/actions/run-check@v1
         with:
           job-config: ${{ matrix.config.job-config }}

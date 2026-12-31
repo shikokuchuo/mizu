@@ -1,16 +1,16 @@
-/* interop.c — the validating pull cursor for the interchange stream (the
-   'I' wire format; DESIGN.md's Interchange codec section is the byte
-   authority).
 
-   What it never does: allocate (a dict's key uniqueness and every shape
-   check stay with the builder) or hold a key set. MIZT's self-contained
-   geometry is validated here: its total is the item's extent. */
+
+
+
+
+
+
 
 #include <string.h>
 
 #include "internal.h"
 
-// Small reads -------------------------------------------------------------------
+
 
 static int ix_has(const mizu_ix *cur, size_t n) {
   return (size_t) (cur->end - cur->p) >= n;
@@ -25,12 +25,12 @@ static int ix_has(const mizu_ix *cur, size_t n) {
     return MIZU_ERR;                                          \
   } while (0)
 
-/* One item completed at the innermost level: the innermost frame's count
-   drops, and a frame that empties pops — which itself completes one item
-   of the parent frame, so the completion cascades. With no frame open,
-   the root value has completed. A container begin completes nothing until
-   its own frame pops, so the frame stack is exactly the reader's nesting
-   depth (what the depth cap bounds). */
+
+
+
+
+
+
 static void ix_complete(mizu_ix *cur) {
   while (cur->depth != 0) {
     if (--cur->stack[cur->depth - 1].remaining != 0) return;
@@ -39,9 +39,9 @@ static void ix_complete(mizu_ix *cur) {
   cur->done = 1;
 }
 
-/* A bare string (an strv element, or a dict key when key is set): i32
-   length, -1 = NA where the position allows it, then UTF-8 bytes. A
-   complete item at the innermost level. */
+
+
+
 static mizu_status ix_string(mizu_ix *cur, mizu_ix_item *it, int key) {
   if (!ix_has(cur, 4))
     IX_FAIL(cur, "truncated interop stream");
@@ -69,11 +69,11 @@ static mizu_status ix_string(mizu_ix *cur, mizu_ix_item *it, int key) {
   return MIZU_OK;
 }
 
-/* The cap counts nesting levels — the container frames (LIST / DICT /
-   ATTR / TASK), which is what every writer's value walk counts. An strv
-   frame only sequences its bare-string elements: nothing opens under it,
-   so it is a leaf for the cap and rides the one slot past it (the stack
-   carries MIZU_IX_DEPTH_MAX + 1). */
+
+
+
+
+
 MIZU_STATIC_ASSERT(sizeof ((mizu_ix *) 0)->stack /
                      sizeof ((mizu_ix *) 0)->stack[0] == MIZU_IX_DEPTH_MAX + 1,
                    "the cursor stack holds the depth cap plus one string leaf");
@@ -88,9 +88,9 @@ static mizu_status ix_push(mizu_ix *cur, uint32_t kind, uint64_t n) {
   return MIZU_OK;
 }
 
-/* The task kind registry's arity column (DESIGN.md): kinds 0 and 1
-   (qualified name, source) and 2 (runner) all carry three fields. Kind
-   values are append-only. */
+
+
+
 static const uint64_t ix_task_arity[] = {
   [MIZU_IX_TASK_NAME] = 3,
   [MIZU_IX_TASK_SOURCE] = 3,
@@ -101,7 +101,7 @@ MIZU_STATIC_ASSERT(sizeof ix_task_arity / sizeof ix_task_arity[0] ==
                      MIZU_IX_TASK_KIND_N,
                    "the task arity table covers every registered kind");
 
-// The cursor ---------------------------------------------------------------------
+
 
 mizu_status mizu_ix_open(mizu_ix *cur, const void *buf, size_t len) {
   memset(cur, 0, sizeof *cur);
@@ -121,8 +121,8 @@ mizu_status mizu_ix_next(mizu_ix *cur, mizu_ix_item *it) {
   if (cur->err) return MIZU_ERR;
   memset(it, 0, sizeof *it);
 
-  /* bare-string positions: an strv element, or a dict key (a dict's
-     remaining counts keys and values, so keys sit at even counts) */
+
+
   if (cur->depth != 0) {
     const uint32_t fk = cur->stack[cur->depth - 1].kind;
     const uint64_t rem = cur->stack[cur->depth - 1].remaining;
@@ -136,9 +136,9 @@ mizu_status mizu_ix_next(mizu_ix *cur, mizu_ix_item *it) {
     IX_FAIL(cur, "malformed interop stream: bytes past the one value");
   const uint32_t tag = cur->p[0];
 
-  /* the attr-frame position rules: the value is any tag but attr (R has
-     one attribute set per object), the attributes exactly one dict. The
-     frame's remaining is 2 until the value completes, then 1. */
+
+
+
   if (cur->depth != 0 && cur->stack[cur->depth - 1].kind == MIZU_IX_ATTR) {
     const uint64_t rem = cur->stack[cur->depth - 1].remaining;
     if (rem == 2 && tag == MIZU_IX_TAG_ATTR)
@@ -284,8 +284,8 @@ mizu_status mizu_ix_next(mizu_ix *cur, mizu_ix_item *it) {
     uint64_t count;
     memcpy(&count, cur->p, 8);
     cur->p += 8;
-    /* the pre-allocation bound: every element costs at least one byte
-       (a tag, or an i32 length), so count <= remaining */
+
+
     if (count > (uint64_t) (cur->end - cur->p))
       IX_FAIL(cur, "truncated interop stream");
     it->kind = tag == MIZU_IX_TAG_STRV ? MIZU_IX_STRV :
@@ -361,8 +361,8 @@ mizu_status mizu_ix_next(mizu_ix *cur, mizu_ix_item *it) {
     break;
   }
   case MIZU_IX_TAG_REF: {
-    /* u8 length (1..255) + identifier bytes; the content rules stay with
-       the resolver — the cursor checks the length and bounds only */
+
+
     if (!ix_has(cur, 1))
       IX_FAIL(cur, "truncated interop stream");
     const uint32_t nlen = cur->p[0];
@@ -401,10 +401,10 @@ mizu_status mizu_ix_skip(mizu_ix *cur, const unsigned char **start,
   const unsigned char *s = cur->p;
   const uint32_t base = cur->depth;
   mizu_ix_item it;
-  /* one value completes when the depth returns to base: a scalar
-     completes in place; a container's frame pops through ix_complete,
-     which may cascade below base when the value was a parent's last
-     item */
+
+
+
+
   do {
     if (mizu_ix_next(cur, &it) != MIZU_OK) return MIZU_ERR;
   } while (cur->depth > base);
@@ -413,7 +413,7 @@ mizu_status mizu_ix_skip(mizu_ix *cur, const unsigned char **start,
   return MIZU_OK;
 }
 
-// The task-stream decode shim -------------------------------------------------------
+
 
 mizu_status mizu_ixt_open(mizu_ix *cur, const void *buf, size_t len,
                           mizu_ix_item *item, int max_kind) {

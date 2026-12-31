@@ -1,4 +1,4 @@
-# Vignettes are pre-compiled: they spawn child processes and run benchmarks.
+# Articles are pre-compiled: they spawn child processes and run benchmarks.
 #   Rscript dev/vignettes/precompile.R [name ...]   # no args renders all
 
 stopifnot(file.exists("DESCRIPTION"))

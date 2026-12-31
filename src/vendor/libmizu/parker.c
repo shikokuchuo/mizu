@@ -1,5 +1,5 @@
-/* Monotonic clock and current-pid reads for the spin/wait machinery.
-   The park/unpark primitives live in wait_{linux,macos,win32}.c. */
+
+
 
 #include "internal.h"
 
@@ -18,9 +18,9 @@
 
 double mizu_now(void) {
 #ifdef _WIN32
-  /* QueryPerformanceCounter, not GetTickCount64: µs-scale batch timing
-     is blind at ~15.6 ms tick granularity. QPF is constant after boot;
-     the atomic makes a racing double-init defined (identical values). */
+
+
+
   static _Atomic int64_t freq;
   int64_t f = atomic_load_explicit(&freq, memory_order_relaxed);
   if (f == 0) {
@@ -33,10 +33,10 @@ double mizu_now(void) {
   QueryPerformanceCounter(&count);
   return (double) count.QuadPart / (double) f;
 #elif defined(__APPLE__)
-  /* Call the commpage export directly: CLOCK_MONOTONIC wraps
-     mach_absolute_time in several libsystem frames, and in profiles the
-     wrapper is the cost. The timebase is constant after boot; the atomic
-     makes a racing double-init defined (identical values). */
+
+
+
+
   static _Atomic double tick_ns;
   double t = atomic_load_explicit(&tick_ns, memory_order_relaxed);
   if (t == 0) {
@@ -69,12 +69,12 @@ long mizu_self_pid(void) {
 #ifdef _WIN32
   return (long) GetCurrentProcessId();
 #else
-  /* getpid is a real syscall (glibc dropped its cache in 2.25) and the
-     fork guards call it per verb — several us per pool round trip on
-     Linux. Cache it; a pthread_atfork child handler zeroes the cache so
-     a forked child re-reads. fork() through the libc wrapper runs the
-     handlers (R's fork does); a raw-clone child is out of scope, as it
-     is for every atfork guard in the process. */
+
+
+
+
+
+
   static pthread_once_t pid_once = PTHREAD_ONCE_INIT;
   long pid = atomic_load_explicit(&mizu_pid_cache, memory_order_relaxed);
   if (pid == 0) {

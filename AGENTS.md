@@ -19,7 +19,7 @@ Read the matching design note before changing its subsystem, and update it in th
 | `R/map.R`, `src/map.c`, `src/rng.c` | `dev/design/map.md` |
 | `R/call.R`, `src/interop.c`, Python peers and workers | `dev/design/interop.md` |
 | Fixture-driven, Arrow, cross-language and promise tests | `dev/design/testing.md` |
-| Vendor tools, hooks, rchk, sanitizers, benchmarks, vignettes | `dev/design/tooling.md` |
+| Vendor tools, hooks, rchk, sanitizers, benchmarks, articles | `dev/design/tooling.md` |
 
 Core-side design authority is `../libmizu/DESIGN.md`; its public contracts are `../libmizu/include/mizu.h` and `../libmizu/include/mizu_ext.h`.
 After editing these notes, run `python3 tools/check_agents_md.py`.

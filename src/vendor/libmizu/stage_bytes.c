@@ -1,4 +1,4 @@
-/* stage_bytes.c — the INLINE / ARENA / SHM_RAW byte-stream reservation. */
+
 
 #include <string.h>
 

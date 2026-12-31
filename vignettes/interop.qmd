@@ -3,10 +3,6 @@ title: "Python interop"
 format:
   html:
     toc: true
-vignette: >
-  %\VignetteIndexEntry{Python interop}
-  %\VignetteEngine{quarto::html}
-  %\VignetteEncoding{UTF-8}
 ---
 
 The process at the other end of a channel does not have to be R.
@@ -17,7 +13,7 @@ Pass the peer program as a source string instead of a quoted expression, and set
 The launcher checks for the interpreter and pymizu before the channel is created, then spawns `python3 -m pymizu.child`.
 
 In this example, a Python process doubles the Old Faithful eruption durations.
-(The Python examples in this vignette run when a `python3` with pymizu and NumPy installed is on the `PATH`.)
+(The Python examples in this article run when a `python3` with pymizu and NumPy installed is on the `PATH`.)
 
 ``` r
 library(mizu)

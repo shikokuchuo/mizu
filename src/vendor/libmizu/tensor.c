@@ -1,6 +1,6 @@
-/* Dense CPU tensors: the MIZT layout, its validators, and the SHM_VEC
-   stager. DLPack supplies the numeric vocabulary only; no DLPack object
-   crosses the binding seam. */
+
+
+
 
 #include <stdint.h>
 #include <string.h>

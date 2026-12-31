@@ -1,12 +1,12 @@
-/* stage_raw.c — the raw-tier staging reservation: the RAWVEC / arena
-   RAWSPILL / region RAWSPILL / flat-SHM_VEC decision tree, single-sourced
-   for the bindings. n > UINT32_MAX skips the arena: hdr->len is 32-bit. */
+
+
+
 
 #include <string.h>
 
 #include "mizu_ext.h"
 
-/* spill_get_zc owns the reserved-band clear on the staged path. */
+
 static void raw_mizh_write(void *base, int wire_type, int64_t n_elems) {
   const uint32_t magic = MIZU_MAGIC_VEC;
   const int32_t t32 = wire_type;
@@ -36,14 +36,14 @@ static uint8_t *raw_reserve_shm_vec(mizu_handle *h, uint64_t n, int wire_type,
 void *mizu_stage_raw_spill(mizu_handle *h, uint64_t n, int wire_type,
                           mizu_slot_hdr *hdr, uint8_t *payload,
                           uint32_t inline_max) {
-  /* non-atomic types have no element size: the flat SHM_VEC reserve would
-     divide by zero computing the element count */
+
+
   const size_t elt = mizu_type_elt_size(wire_type);
   if (elt == 0) return NULL;
   const uint64_t zc_gate = (uint64_t) inline_max > MIZU_ZC_FLOOR ?
     (uint64_t) inline_max : (uint64_t) MIZU_ZC_FLOOR;
-  /* zc_ok implies !churn, so the arena-first condition below needs no
-     separate churn term */
+
+
   const int zc_ok = n >= zc_gate && !mizu_handle_churn(h);
 
   if (mizu_handle_kind(h) == MIZU_HTYPE_POOL) {

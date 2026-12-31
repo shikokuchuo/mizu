@@ -3,10 +3,6 @@ title: "Benchmarks"
 format:
   html:
     toc: true
-vignette: >
-  %\VignetteIndexEntry{Benchmarks}
-  %\VignetteEngine{quarto::html}
-  %\VignetteEncoding{UTF-8}
 ---
 
 Two comparisons with mirai, timed with [bench](https://bench.r-lib.org), using four mizu workers and four mirai daemons.
