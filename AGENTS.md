@@ -53,7 +53,7 @@ Files are air-formatted; accept the IDE's >80-column rewraps in touched test fil
 - `src/view.h`, `src/view.c` and `src/serialize.c` are vendored by mori. Preserve paired `mori-vendor: strip` anchors and their keys, move them with their code, and add a pair for each new embedder-only surface.
 - Edit `README.Rmd`, not `README.md`; edit `dev/vignettes/_{name}.qmd`, not generated `vignettes/`. Sync `_pkgdown.yml` article and reference groups when adding content.
 - Add an executable check for every new wire-format, ordering, lifetime or memory-safety invariant.
-- Benchmarks are report-only except `python3 ../libmizu/tools/bench.py ab --base <ref>`. Quote its table in performance PRs; never rerun to convert an inconclusive/regressed result into a pass, or hand-edit records and generated tables.
+- Benchmarks are report-only except `python3 ../libmizu/tools/bench.py ab --base <ref>`. Run `ab` against the merge base before every push that changes `src/` or `R/`, whatever the change is for, and quote its table in the PR. Never judge a change too small to measure: only the user waives the run or a regressed/inconclusive verdict. Never rerun to convert such a verdict into a pass, or hand-edit records and generated tables.
 - Transport states from `mizu_send()`, `mizu_recv()`, `mizu_collect()` and `mizu_map()` are interned sentinels (`mizu_full`, `mizu_timeout`, `mizu_closed`, `mizu_peer_gone`); constructors and `mizu_submit()` raise `mizu_error_*` conditions, while misuse is a plain error. Async rejections use errors with matching class names. Use `mizu_is_sentinel()`, an identity test, rather than a class test that accepts look-alike payloads.
 - Keep package C rchk-clean. Helpers return fresh SEXPs UNPROTECTED as return values, never through `SEXP *` out-params; callers immediately `PROTECT()` with no intervening allocation. `UNPROTECT()` takes a compile-time constant, and conditional protection is matched in the same branch. Signal conditions through NORET helpers ending in `Rf_error`, never bare `Rf_eval()` of `stop()`.
 
@@ -73,6 +73,6 @@ Files are air-formatted; accept the IDE's >80-column rewraps in touched test fil
 
 - Export and roxygen2-document user-facing functions only; wrap roxygen comments to 80 columns and re-document after editing them.
 - Keep comments limited to non-obvious rationale or contracts; enforce invariants in code or tests instead.
-- NEWS entries describe the public operation, trigger and observable result, not internal mechanisms or performance numbers.
+- NEWS entries are succinct. State the public operation, trigger and observable result, not internal mechanisms or performance numbers.
 - Save requested plans to `.posit/assistant/plans/YYYY-MM-DD-HHMM-<slug>.md`.
-- Push only when the user explicitly requests it.
+- Push only when the user explicitly requests it, and only after the `ab` run above when the push changes `src/` or `R/`.
