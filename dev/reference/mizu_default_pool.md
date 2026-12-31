@@ -91,7 +91,7 @@ f(1L)
 mizu_with_pool(NULL, mizu_default_pool())
 #> NULL
 mizu_default_pool()
-#> <mizu_pool /mizu_1a4e_935b7d4c: controller, 1/1 workers live, 0 pending>
+#> <mizu_pool /mizu_1a18_1f8ea0de: controller, 1/1 workers live, 0 pending>
 
 mizu_set_default_pool(old)
 mizu_pool_stop(p)

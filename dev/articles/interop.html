@@ -207,11 +207,53 @@
 <span><span class="fu"><a href="../reference/mizu_close.html">mizu_close</a></span><span class="op">(</span><span class="va">ch</span><span class="op">)</span></span></code></pre></div>
 <p>Sending a stream consumes it, since a RecordBatchReader is fully materialized at send.</p>
 <p>The values survive exactly, but the Arrow schema does not. A dictionary returns as a factor, and unsigned integers widen. The <a href="https://shikokuchuo.net/pymizu/user-guide/interop.html#the-dtype-matrix" class="external-link">dtype matrix</a> on the pymizu site has the exact per-dtype correspondence.</p>
-</section><section class="level2"><h2 id="mixed-language-pools">Mixed-language pools<a class="anchor" aria-label="anchor" href="#mixed-language-pools"></a>
+</section><section class="level2"><h2 id="tensors">Tensors<a class="anchor" aria-label="anchor" href="#tensors"></a>
+</h2>
+<p>A torch tensor crosses in both directions with its data type, shape and values intact. Send a CPU <code>torch_tensor</code> from R and Python receives a <code>torch.Tensor</code>. A tensor from Python arrives as a <code>mizu_tensor</code>, and <code><a href="../reference/mizu_as_torch.html">mizu_as_torch()</a></code> converts it without copying:</p>
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">ch</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/mizu_channel.html">mizu_channel</a></span><span class="op">(</span></span>
+<span>  <span class="st">r"(</span></span>
+<span><span class="st">import torch</span></span>
+<span><span class="st">x = ch.recv(30)</span></span>
+<span><span class="st">ch.send(torch.softmax(x, dim=1))</span></span>
+<span><span class="st">ch.recv(30)</span></span>
+<span><span class="st">)"</span>,</span>
+<span>  launcher <span class="op">=</span> <span class="fu"><a href="../reference/mizu_py_launcher.html">mizu_py_launcher</a></span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="op">)</span></span>
+<span></span>
+<span><span class="fu"><a href="../reference/mizu_send.html">mizu_send</a></span><span class="op">(</span><span class="va">ch</span>, <span class="fu">torch</span><span class="fu">::</span><span class="fu"><a href="https://torch.mlverse.org/docs/reference/torch_randn.html" class="external-link">torch_randn</a></span><span class="op">(</span><span class="fl">500</span>, <span class="fl">200</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">y</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/mizu_send.html">mizu_recv</a></span><span class="op">(</span><span class="va">ch</span>, timeout <span class="op">=</span> <span class="fl">60</span><span class="op">)</span></span>
+<span><span class="va">y</span></span>
+<span><span class="co">#&gt; &lt;mizu_tensor: float32 [500, 200]&gt;</span></span>
+<span><span class="fu"><a href="../reference/mizu_as_torch.html">mizu_as_torch</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span><span class="op">$</span><span class="fu">sum</span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="co">#&gt; torch_tensor</span></span>
+<span><span class="co">#&gt; 499.9999694824219</span></span>
+<span><span class="co">#&gt; [ CPUFloatType{} ]</span></span>
+<span><span class="fu"><a href="../reference/mizu_send.html">mizu_send</a></span><span class="op">(</span><span class="va">ch</span>, <span class="cn">NULL</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/mizu_close.html">mizu_close</a></span><span class="op">(</span><span class="va">ch</span><span class="op">)</span></span></code></pre></div>
+<p>Tensors also cross as elements of a list, and as the arguments and results of <code><a href="../reference/mizu_call.html">mizu_submit_call()</a></code> tasks. R needs the torch package only to create or convert a tensor. Without it, a process can still receive a <code>mizu_tensor</code> and send it on.</p>
+<p>Sent on its own, a tensor of 32 KB or more is written to shared memory once and read in place. Sending a received <code>mizu_tensor</code> of that size on moves no data, and neither does sending the tensor that <code><a href="../reference/mizu_as_torch.html">mizu_as_torch()</a></code> made from it. The exception is a list element or a task argument that Python last sent as another type than it was first sent as, such as a <code>torch.Tensor</code> sent on as a NumPy array: it is copied, to keep that type. Any other <code>torch_tensor</code> is copied.</p>
+<p>A <code>torch_tensor</code> that is copied arrives C-contiguous, whatever its strides were in R. A received tensor that is sent on unchanged keeps the layout it arrived with. From Python, a transposed, permuted or expanded tensor keeps its strides, and a slice that skips elements arrives C-contiguous.</p>
+<p>R sends the values of a tensor without its autograd graph, so a tensor that requires grad in R arrives with <code>requires_grad</code> false.</p>
+<p>Python imports torch when the first tensor from an R torch session arrives, which can take a few seconds. Each worker of a pool pays this once, inside the first task that brings it a tensor. To keep it out of the real work, first submit one task per worker that only imports torch:</p>
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">warm</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">2</span>, <span class="kw">function</span><span class="op">(</span><span class="va">i</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="fu"><a href="../reference/mizu_call.html">mizu_submit_call</a></span><span class="op">(</span><span class="va">p</span>, <span class="fu"><a href="../reference/mizu_call.html">mizu_call</a></span><span class="op">(</span>.source <span class="op">=</span> <span class="st">"import torch"</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="op">}</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/mizu_collect_all.html">mizu_collect_all</a></span><span class="op">(</span><span class="va">warm</span><span class="op">)</span></span></code></pre></div>
+<p>A tensor in shared memory is writable in both languages, and it is one tensor, not a copy for each process. An in-place operation in Python, such as <code>x.mul_(2)</code>, changes what R sees, and the reverse. mizu does not order those writes. Let one process write at a time, and send a message to hand the tensor over; use <code>$clone()</code> in R or <code>.clone()</code> in Python for a private copy.</p>
+<p>Some tensors do not cross, or not as a tensor R torch can use:</p>
+<ul>
+<li>a tensor on a GPU, or in Python one that requires grad, is an error at send: move it to the CPU, or detach it, first</li>
+<li>a tensor of a data type outside the floating-point (<code>float16</code>, <code>float32</code>, <code>float64</code>, <code>bfloat16</code>), integer (8 to 64 bits, signed or unsigned), <code>bool</code>, <code>complex64</code> and <code>complex128</code> types is an error at send</li>
+<li>
+<code>uint16</code>, <code>uint32</code> and <code>uint64</code> tensors reach R and can be sent on, but R torch has no such types, so <code><a href="../reference/mizu_as_torch.html">mizu_as_torch()</a></code> declines them</li>
+<li>a NumPy array is not a tensor here: it arrives as an R vector or array</li>
+</ul></section><section class="level2"><h2 id="mixed-language-pools">Mixed-language pools<a class="anchor" aria-label="anchor" href="#mixed-language-pools"></a>
 </h2>
 <p>Channels move values. Pools move computation, and a pool’s workers can be Python processes too. <code><a href="../reference/mizu_py_launcher.html">mizu_py_launcher()</a></code> spawns the workers.</p>
 <p><code><a href="../reference/mizu_call.html">mizu_call()</a></code> builds a language-neutral task: a qualified <code>"mod.fn"</code> name or a <code>.source =</code> string, plus constant arguments. <code><a href="../reference/mizu_call.html">mizu_submit_call()</a></code> submits it. Unnamed arguments become Python’s positional arguments, and named ones become its keyword arguments:</p>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">p</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/mizu_pool.html">mizu_pool</a></span><span class="op">(</span><span class="fl">2L</span>, launcher <span class="op">=</span> <span class="fu"><a href="../reference/mizu_py_launcher.html">mizu_py_launcher</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">t</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/mizu_call.html">mizu_submit_call</a></span><span class="op">(</span></span>
@@ -235,7 +277,7 @@
 </h2>
 <p>To map a Python function over an R vector, pass a <code><a href="../reference/mizu_call.html">mizu_call()</a></code> spec as <code><a href="../reference/mizu_map.html">mizu_map()</a></code>’s <code>.f</code>. Each element of <code>.x</code> becomes the spec’s first positional argument, or binds as <code>x</code> for a <code>.source =</code> spec.</p>
 <p><code>.template</code>, <code>.collect = "view"</code>, and <code>.seed</code> work as they do on a same-language map:</p>
-<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">m</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/mizu_map.html">mizu_map</a></span><span class="op">(</span></span>
 <span>  <span class="va">p</span>,</span>
 <span>  <span class="va">faithful</span><span class="op">$</span><span class="va">waiting</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="fl">6</span><span class="op">]</span>,</span>

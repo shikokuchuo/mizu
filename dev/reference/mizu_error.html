@@ -118,7 +118,9 @@ interchange subset (a named atomic vector, an environment, a
 closure, an S4 object, an ordered factor, a data frame subclass,
 and the like). Fields <code>path</code> (where in the value the walk
 declined), <code>reason</code>, and <code>remedy</code> (a one-line rewrite where one
-exists, else <code>character(0)</code>).</p></li>
+exists, else <code>character(0)</code>). Any send or task, to an R process
+included, also raises it for a tensor or Arrow data that R would have
+to serialize, such as one held in an environment or a closure.</p></li>
 <li><p><code>mizu_error_remote</code> — never raised by mizu itself: the value a
 channel receive returns for a remote error stream, most commonly a
 peer process whose expression errored (the peer shims send one

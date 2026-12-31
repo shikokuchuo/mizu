@@ -14,10 +14,11 @@ in the result-slot vocabulary of
 gone. A
 [`mizu_call()`](https://shikokuchuo.net/mizu/dev/reference/mizu_call.md)
 task specification prints its qualified name, or the first line of its
-source string truncated, and its argument counts. Sentinels print as
-their class. The handle methods never error and never touch the rings,
-and a handle whose resources are released (a closed channel, a stopped
-pool) prints as closed, so auto-printing is always safe.
+source string truncated, and its argument counts. A received tensor
+prints its data type and shape. Sentinels print as their class. The
+handle methods never error and never touch the rings, and a handle whose
+resources are released (a closed channel, a stopped pool) prints as
+closed, so auto-printing is always safe.
 
 ## Usage
 
@@ -45,6 +46,9 @@ print(x, ...)
 
 # S3 method for class 'mizu_error_remote'
 print(x, ...)
+
+# S3 method for class 'mizu_tensor'
+print(x, ...)
 ```
 
 ## Arguments
@@ -66,7 +70,7 @@ print(x, ...)
 ``` r
 p <- mizu_pool()
 p
-#> <mizu_pool /mizu_1a4e_935b7d5f: controller, 1/1 workers live, 0 pending>
+#> <mizu_pool /mizu_1a18_1f8ea0f1: controller, 1/1 workers live, 0 pending>
 t <- mizu_submit(p, 1 + 1)
 t
 #> <mizu_task: ok>

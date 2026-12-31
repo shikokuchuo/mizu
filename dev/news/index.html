@@ -57,7 +57,9 @@
 <h2 class="pkg-version" data-toc-text="development version" id="mizu-development-version">mizu (development version)<a class="anchor" aria-label="anchor" href="#mizu-development-version"></a></h2>
 <div class="section level3">
 <h3 id="new-features-development-version">New features<a class="anchor" aria-label="anchor" href="#new-features-development-version"></a></h3>
-<ul><li>Added <code><a href="../reference/mizu_recv_async.html">mizu_recv_batch_async()</a></code>, the promise counterpart of <code><a href="../reference/mizu_send_batch.html">mizu_recv_batch()</a></code>, which resolves with up to <code>n</code> messages for high-throughput asynchronous receives.</li>
+<ul><li>
+<code><a href="../reference/mizu_send.html">mizu_send()</a></code>, <code><a href="../reference/mizu_submit.html">mizu_submit()</a></code> and pool results now carry CPU <code>torch_tensor</code> objects, alone or in a list, to and from R and Python. They arrive as <code>mizu_tensor</code> objects, which need no tensor package, and the new <code><a href="../reference/mizu_as_torch.html">mizu_as_torch()</a></code> converts one to a <code>torch_tensor</code> without copying. Only the values are sent, so a tensor that requires grad arrives without its autograd graph.</li>
+<li>Added <code><a href="../reference/mizu_recv_async.html">mizu_recv_batch_async()</a></code>, the promise counterpart of <code><a href="../reference/mizu_send_batch.html">mizu_recv_batch()</a></code>, which resolves with up to <code>n</code> messages for high-throughput asynchronous receives.</li>
 <li>
 <code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> now accepts atomic vectors as single Arrow arrays and exports matrices flat in column-major order.</li>
 <li>
@@ -75,6 +77,7 @@
 <li>
 <code><a href="../reference/mizu_send.html">mizu_send()</a></code> no longer requires nanoarrow for Arrow tables and record batch readers with supported column types.</li>
 <li>Faster <code><a href="../reference/mizu_collect_any.html">mizu_collect_any()</a></code> when any task has finished and <code><a href="../reference/mizu_collect_all.html">mizu_collect_all()</a></code> when every task has finished.</li>
+<li>Faster <code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> on large received data, which it no longer copies after the process that sent the data has exited.</li>
 <li>Faster <code><a href="../reference/mizu_as_arrow.html">mizu_as_arrow()</a></code> exports and sends of atomic vectors and data frames to Python.</li>
 <li>Arrow table sends and re-sends are faster. Tables with missing values or factor columns, nested tables, and by-value sends all benefit.</li>
 <li>Arrow conversion of numeric, temporal, logical and factor columns is faster on macOS.</li>
@@ -92,6 +95,8 @@
 <li>Large list trees now preserve the identity of shared environments, external pointers and weak references. Peers that use wire format version 1 fail at attach.</li>
 <li>Queued inline and streaming <code><a href="../reference/mizu_map.html">mizu_map()</a></code> calls now report worker death instead of timing out or waiting indefinitely. Promise-armed inline maps reject likewise.</li>
 <li>Streaming <code><a href="../reference/mizu_call.html">mizu_call()</a></code> maps preserve <code>integer64</code> elements without bit64 and no longer expand the complete input while slicing compact or shared-memory vectors.</li>
+<li>Sending an Arrow table, record batch, reader or nanoarrow object inside an environment or a closure now raises <code>mizu_error_not_portable</code>. It previously arrived as an object that errors on first use. A function defined in the same scope as a table holds it too, even when it does not use it.</li>
+<li>Lists that hold Arrow tables, record batches, readers or nanoarrow objects now arrive intact between R processes whatever else they hold. A table beside a value such as a large vector, <code>1:10</code> or an environment previously arrived as an object that errors on first use.</li>
 <li>A worker death no longer strands queued <code><a href="../reference/mizu_map.html">mizu_map()</a></code> work when another worker remains alive.</li>
 <li>A peer’s message edits during a read no longer corrupt <code><a href="../reference/mizu_send.html">mizu_recv()</a></code> or <code><a href="../reference/mizu_submit.html">mizu_collect()</a></code> results. Zero-copy views also reject more corrupt shared-memory layouts.</li>
 <li>

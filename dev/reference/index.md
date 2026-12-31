@@ -87,6 +87,8 @@
 
 - [`mizu_as_arrow()`](https://shikokuchuo.net/mizu/dev/reference/mizu_as_arrow.md)
   : Convert a Received Frame or Vector to an Arrow Stream
+- [`mizu_as_torch()`](https://shikokuchuo.net/mizu/dev/reference/mizu_as_torch.md)
+  : Convert a Received Tensor to torch
 - [`mizu_call()`](https://shikokuchuo.net/mizu/dev/reference/mizu_call.md)
   [`mizu_submit_call()`](https://shikokuchuo.net/mizu/dev/reference/mizu_call.md)
   : Call a Function in Another Language
@@ -127,4 +129,5 @@
   [`print(`*`<mizu_map_prepared>`*`)`](https://shikokuchuo.net/mizu/dev/reference/print.mizu_channel.md)
   [`print(`*`<mizu_sentinel>`*`)`](https://shikokuchuo.net/mizu/dev/reference/print.mizu_channel.md)
   [`print(`*`<mizu_error_remote>`*`)`](https://shikokuchuo.net/mizu/dev/reference/print.mizu_channel.md)
+  [`print(`*`<mizu_tensor>`*`)`](https://shikokuchuo.net/mizu/dev/reference/print.mizu_channel.md)
   : Print Methods for mizu Objects

@@ -36,6 +36,14 @@ warnings (a uint64 past 2^63 - 1 becoming `NA`, an int32 or int64
 minimum reading as `NA`) fire at send over a channel, but at a pool
 publish they fire on the worker and the submitter never sees them.
 
+Arrow data that R would have to serialize raises
+`mizu_error_not_portable` at send, because its pointers mean nothing in
+another process. This is a table, record batch, reader, or nanoarrow
+array or stream that an environment, a closure or an attribute holds. A
+function defined where a table is also a local variable holds that table
+even if it never uses it. Send the table as a list element, or convert
+it with [`as.data.frame()`](https://rdrr.io/r/base/as.data.frame.html).
+
 Columns still backed by their received shared-memory pages export
 zero-copy: the stream's buffers point directly into the shared region
 for attribute-free double, integer, `integer64`, raw, and character
@@ -44,11 +52,10 @@ column backed by a shared region (the frame's own columns, columns
 referencing another region, received views assembled into a data frame,
 and the output of a
 [`mizu_map()`](https://shikokuchuo.net/mizu/dev/reference/mizu_map.md)
-collected with `.collect = "view"`), with one reference held per region.
-A region whose producer has exited affects only its own columns, which
-fall back to copying. Everything else (factors, Date, POSIXct and
-difftime columns, logical vectors, and materialized or never-shared
-columns) is copied, per column through
+collected with `.collect = "view"`), with one reference held per region,
+and it holds after the process that sent the data has exited. Everything
+else (factors, Date, POSIXct and difftime columns, logical vectors, and
+materialized or never-shared columns) is copied, per column through
 [`nanoarrow::as_nanoarrow_array()`](https://arrow.apache.org/nanoarrow/latest/r/reference/as_nanoarrow_array.html).
 The copy gives the same Arrow type and values as the zero-copy export of
 the same data: a character column is always a `large_string`, and in a

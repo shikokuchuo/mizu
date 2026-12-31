@@ -4,6 +4,15 @@
 
 ### New features
 
+- [`mizu_send()`](https://shikokuchuo.net/mizu/dev/reference/mizu_send.md),
+  [`mizu_submit()`](https://shikokuchuo.net/mizu/dev/reference/mizu_submit.md)
+  and pool results now carry CPU `torch_tensor` objects, alone or in a
+  list, to and from R and Python. They arrive as `mizu_tensor` objects,
+  which need no tensor package, and the new
+  [`mizu_as_torch()`](https://shikokuchuo.net/mizu/dev/reference/mizu_as_torch.md)
+  converts one to a `torch_tensor` without copying. Only the values are
+  sent, so a tensor that requires grad arrives without its autograd
+  graph.
 - Added
   [`mizu_recv_batch_async()`](https://shikokuchuo.net/mizu/dev/reference/mizu_recv_async.md),
   the promise counterpart of
@@ -44,6 +53,10 @@
   when every task has finished.
 - Faster
   [`mizu_as_arrow()`](https://shikokuchuo.net/mizu/dev/reference/mizu_as_arrow.md)
+  on large received data, which it no longer copies after the process
+  that sent the data has exited.
+- Faster
+  [`mizu_as_arrow()`](https://shikokuchuo.net/mizu/dev/reference/mizu_as_arrow.md)
   exports and sends of atomic vectors and data frames to Python.
 - Arrow table sends and re-sends are faster. Tables with missing values
   or factor columns, nested tables, and by-value sends all benefit.
@@ -78,6 +91,15 @@
   [`mizu_call()`](https://shikokuchuo.net/mizu/dev/reference/mizu_call.md)
   maps preserve `integer64` elements without bit64 and no longer expand
   the complete input while slicing compact or shared-memory vectors.
+- Sending an Arrow table, record batch, reader or nanoarrow object
+  inside an environment or a closure now raises
+  `mizu_error_not_portable`. It previously arrived as an object that
+  errors on first use. A function defined in the same scope as a table
+  holds it too, even when it does not use it.
+- Lists that hold Arrow tables, record batches, readers or nanoarrow
+  objects now arrive intact between R processes whatever else they hold.
+  A table beside a value such as a large vector, `1:10` or an
+  environment previously arrived as an object that errors on first use.
 - A worker death no longer strands queued
   [`mizu_map()`](https://shikokuchuo.net/mizu/dev/reference/mizu_map.md)
   work when another worker remains alive.
