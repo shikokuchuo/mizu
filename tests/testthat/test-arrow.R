@@ -363,6 +363,58 @@ test_that("an ordered dictionary array keeps its class", {
   expect_identical(mizu_recv(p$peer, 5), of)
 })
 
+test_that("an ordered dictionary array arrives ordered at every index width", {
+  skip_on_cran_arrow()
+  skip_if_not_installed("arrow")
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  of <- ordered(c("b", "a", NA, "b"), levels = c("a", "b"))
+  types <- list(
+    arrow::int8(),
+    arrow::uint8(),
+    arrow::int16(),
+    arrow::uint16(),
+    arrow::int32(),
+    arrow::uint32(),
+    arrow::int64(),
+    arrow::uint64()
+  )
+  for (type in types) {
+    a <- arrow::Array$create(of)$cast(
+      arrow::dictionary(type, arrow::utf8(), ordered = TRUE)
+    )
+    mizu_send(p$host, nanoarrow::as_nanoarrow_array(a))
+    expect_identical(mizu_recv(p$peer, 5), of, info = type$ToString())
+  }
+})
+
+test_that("dictionary indices under null slots are never read", {
+  skip_on_cran_arrow()
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  sch <- nanoarrow::na_dictionary(nanoarrow::na_string(), nanoarrow::na_int32())
+  for (n in c(4L, 20000L)) {
+    a <- nanoarrow::nanoarrow_array_modify(
+      nanoarrow::nanoarrow_array_init(sch),
+      list(
+        length = n,
+        null_count = n %/% 2L,
+        buffers = list(
+          as.raw(rep(0x55, ceiling(n / 8))),
+          rep_len(c(1L, 99L, 0L, -7L), n)
+        ),
+        dictionary = nanoarrow::as_nanoarrow_array(c("a", "b"))
+      ),
+      validate = FALSE
+    )
+    mizu_send(p$host, arrow_one_col_stream(sch, a))
+    expect_identical(
+      mizu_recv(p$peer, 5)$v,
+      factor(rep_len(c("b", NA, "a", NA), n), levels = c("a", "b"))
+    )
+  }
+})
+
 test_that("a zero-row table arrives empty", {
   skip_on_cran_arrow()
   skip_if_not_installed("arrow")

@@ -181,6 +181,24 @@ test_that("a held view pins its region in the ledger until release", {
   channel_end(p)
 })
 
+test_that("more held views than the ledger tracks all stay valid", {
+  n <- 300L
+  p <- channel_pair()
+  value <- function(i) i + as.double(seq_len(5000))
+  got <- lapply(seq_len(n), function(i) {
+    mizu_send(p[["host"]], value(i))
+    mizu_recv(p[["peer"]], 5)
+  })
+  expect_all_true(vapply(got, is_view, TRUE))
+  expect_lt(chan_ledger(p[["host"]]), n)
+  ids <- vapply(got, function(v) .Call(mizu:::mizu_zc_view_name, v), "")
+  expect_identical(anyDuplicated(ids), 0L)
+  channel_end(p)
+  expect_identical(vapply(got, `[`, 0, 5000L), seq_len(n) + 5000)
+  expect_identical(got[[1L]], value(1L))
+  expect_identical(got[[n]], value(n))
+})
+
 test_that("views are copy-on-write: mutation never disturbs the region", {
   p <- channel_pair(arena_size = 0)
   x <- runif(100000)

@@ -270,6 +270,19 @@ test_that("parent conditions are flattened recursively within the budget", {
   pool_end(p)
 })
 
+test_that("a parent field that is not a condition crosses as a plain field", {
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  t <- mizu_submit(
+    p[["ctrl"]],
+    stop(errorCondition("w", parent = "text", class = "mizu_test_outer_error"))
+  )
+  pool_step(p)
+  err <- tryCatch(mizu_collect(t, timeout = 5), error = identity)
+  expect_s3_class(err, "mizu_test_outer_error")
+  expect_identical(err[["parent"]], "text")
+})
+
 test_that("parent conditions outrank large outer calls", {
   p <- pool_pair()
   parent <- simpleError("boom", call = NULL)

@@ -198,6 +198,39 @@ test_that("the batch handler form receives the terminal condition", {
   expect_s3_class(got$xs[[2L]], "mizu_error")
 })
 
+test_that("a batch handler receives a declined message's condition in order", {
+  skip_if_no_promises()
+  hush_error_print()
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  for (x in c("a", "b", "c")) {
+    mizu_send(p[["host"]], list(x))
+  }
+  rw <- .Call(
+    mizu:::mizu_region_open,
+    .Call(mizu:::mizu_channel_stat, p[["host"]])[["name"]],
+    TRUE
+  )
+  .Call(
+    mizu:::mizu_poke,
+    rw,
+    512L + 256L + test_constants[["MIZU_SLOT_HDR_SIZE"]],
+    charToRaw("P")
+  )
+  got <- new.env(parent = emptyenv())
+  got$xs <- list()
+  mizu_recv_handler(
+    p[["peer"]],
+    function(x) got$xs[[length(got$xs) + 1L]] <- x,
+    batch = TRUE
+  )
+  expect_true(pump_until(function() length(got$xs) == 3L))
+  expect_identical(got$xs[[1L]], list(list("a")))
+  expect_s3_class(got$xs[[2L]], "mizu_error_python_payload")
+  expect_identical(got$xs[[3L]], list(list("c")))
+  mizu_recv_handler(p[["peer"]], NULL)
+})
+
 test_that("handler and promise on one channel are mutually exclusive", {
   skip_if_no_promises()
   p <- channel_pair()
@@ -975,6 +1008,34 @@ test_that("a lost task's waiter rejects boxed; batch siblings resolve", {
   expect_identical(o2$value, "kept")
 })
 
+test_that("an undecodable result rejects its waiter alone", {
+  skip_if_no_promises()
+  hush_error_print()
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  ts <- lapply(1:3, function(i) mizu_submit(p[["ctrl"]], list(i), i = i))
+  os <- lapply(ts, function(t) observe(mizu_collect_async(t)))
+  for (i in 1:3) {
+    pool_step(p)
+  }
+  rw <- .Call(
+    mizu:::mizu_region_open,
+    mizu_pool_info(p[["ctrl"]])[["name"]],
+    TRUE
+  )
+  .Call(
+    mizu:::mizu_poke,
+    rw,
+    pool_rs_off(p, 1L) + test_constants[["MIZU_RS_HDR_SIZE"]],
+    charToRaw("P")
+  )
+  expect_true(pump_until(function() all(vapply(os, settled, TRUE))))
+  expect_identical(os[[1L]]$value, list(1L))
+  expect_null(os[[2L]]$value)
+  expect_match(conditionMessage(os[[2L]]$error), "cannot interpret")
+  expect_identical(os[[3L]]$value, list(3L))
+})
+
 test_that("a timed-out collection releases its tasks for re-enrollment", {
   skip_if_no_promises()
   p <- pool_pair()
@@ -1706,6 +1767,23 @@ test_that("a spawned echo peer drives a promise and its death rejects one", {
   kill_hard(pid)
   expect_true(pump_until(function() settled(o2)))
   expect_s3_class(o2$error, "mizu_peer_gone")
+})
+
+test_that("a killed peer reaches the handler as the peer-gone condition", {
+  skip_if_no_promises()
+  skip_if_no_child_mizu()
+  ch <- mizu_channel(echo_expr)
+  on.exit(.Call(mizu:::mizu_channel_destroy, ch), add = TRUE)
+  got <- new.env(parent = emptyenv())
+  got$xs <- list()
+  mizu_recv_handler(ch, function(x) got$xs[[length(got$xs) + 1L]] <- x)
+  mizu_send(ch, 7L)
+  expect_true(pump_until(function() length(got$xs) == 1L))
+  expect_identical(got$xs[[1L]], 7L)
+  kill_hard(.Call(mizu:::mizu_channel_stat, ch)[["peer_pid"]])
+  expect_true(pump_until(function() length(got$xs) == 2L))
+  expect_s3_class(got$xs[[2L]], "mizu_peer_gone")
+  expect_s3_class(got$xs[[2L]], "mizu_error")
 })
 
 test_that("a declined Python payload rejects the waiter, reaches the handler", {

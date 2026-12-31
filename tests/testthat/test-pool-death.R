@@ -443,6 +443,41 @@ test_that("an attach reaps a killed submitter's slot before claiming", {
   expect_true(mizu_pool_stop(p, timeout = 10))
 })
 
+test_that("an attach cancels a killed submitter's queued tasks", {
+  skip_if_no_child_mizu()
+  p <- pool_pair()
+  on.exit(pool_end(p))
+  suffix <- .Call(mizu:::mizu_pool_suffix, p[["ctrl"]])
+  f <- tfile()
+  mizu:::mizu_spawn(sprintf(
+    '
+    q <- mizu::mizu_pool_attach("%s")
+    ts <- lapply(1:3, function(i) mizu::mizu_submit(q, "orphan"))
+    writeLines(as.character(Sys.getpid()), %s)
+    Sys.sleep(60)
+  ',
+    suffix,
+    deparse(f)
+  ))
+  expect_true(wait_for_file(f, timeout = 30))
+  expect_true(wait_until(length(readLines(f)) == 1L))
+  pid <- as.integer(readLines(f))
+  on.exit(kill_hard(pid), add = TRUE, after = FALSE)
+  expect_identical(mizu_pool_info(p[["ctrl"]])[["tasks"]][["pending"]], 3L)
+  kill_hard(pid)
+  expect_true(wait_until(!pid_alive(pid), timeout = 15))
+  s <- mizu_pool_attach(suffix)
+  tasks <- mizu_pool_info(p[["ctrl"]])[["tasks"]]
+  expect_identical(tasks[["pending"]], 0L)
+  expect_identical(tasks[["cancel"]], 3L)
+  t <- mizu_submit(s, "mine")
+  for (i in 1:4) {
+    pool_step(p)
+  }
+  expect_identical(mizu_collect(t, timeout = 5), "mine")
+  expect_identical(sum(unlist(mizu_pool_info(p[["ctrl"]])[["tasks"]])), 0L)
+})
+
 test_that("a collect waiting on owner death ends cancelled", {
   skip_if_no_child_mizu()
   f <- tfile()
