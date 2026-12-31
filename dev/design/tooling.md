@@ -72,7 +72,7 @@ python3 ../libmizu/tools/bench.py lint
 - Tag a row `core` only after an A/A pass (`ab --base HEAD` on a clean tree, 20 pairs, default `--tau`) on the primary host and comparability with the previous release.
   Rows measuring APIs absent from that release stay non-core through their first release, remain in records and can be selected against a suitable base. They always sit in probation-only groups.
 - Shared group state means `ab` raises a harness error if any row in a selected row's group is `na` in one arm or only some invocations.
-- A performance PR quotes the `ab` stdout table, including every earlier replicated result. The release `ab` table goes in the PR committing the release record. NEWS carries no numbers; the PR is its evidence.
+- Every PR that changes `src/` or `R/` quotes the `ab` stdout table, run before the push whatever the change is for, including every earlier replicated result. The release `ab` table goes in the PR committing the release record. NEWS carries no numbers; the PR is its evidence.
 - Use `list` to discover rows. `ab` results and records share `protocol`, `runner` and driver provenance. Record registry tags are provenance, not verdicts or current eligibility.
 - Never automatically rerun `ab` until inconclusive/regressed passes. Explicit independent replication retains/reports earlier results and does not inherit the single-run error budget. Fix harness errors before rerunning.
 - `ab` and `record` can outlast foreground limits: run in background, monitor stderr and let finish. Primary-host core takes about 6.5 minutes without second-stage groups and about 12 when every group needs it; such a group roughly doubles its share.
