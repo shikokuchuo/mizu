@@ -4,13 +4,15 @@ Scope: R/C boundary, vendoring, callbacks, `.Call`, constants, and child process
 
 ## Authorities and internal declarations
 
-- `mizu.h`: stable public API, vendored verbatim as `src/vendor/libmizu/mizu.h`.
+- `mizu.h`: stable public API, vendored as `src/vendor/libmizu/mizu.h`.
 - `mizu_ext.h`: binding-author API, pinned per libmizu minor release, without deprecation guarantees. Vendored as `src/vendor/libmizu/mizu_ext.h`.
 - `src/mizu.h`: only `mizu_r_handle`, `mizu_r_*` hooks, and veneer prototypes. `mizu_r_handle` combines core handle, protection chain, zero-copy view cache, and `notify` record pointer. Last protection-chain slot holds notify state environment: channel 3, pool 6.
 
 ## Vendored core
 
 `tools/vendor-libmizu.sh` generates `src/vendor/libmizu/` from the pinned ref by default, without substitutions. Never edit it directly. Change upstream and re-vendor.
+
+The vendored files carry no comments, to keep the source tarball small: `tools/strip_c_comments.py` replaces each comment with its newlines, so line numbers match the pinned commit. Read the commented source and the header contracts in `../libmizu`.
 
 All core headers and translation units are vendored except:
 

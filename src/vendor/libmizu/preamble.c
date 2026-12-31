@@ -1,4 +1,4 @@
-/* The magic + version preamble and its validator. */
+
 
 #include "internal.h"
 
@@ -39,7 +39,7 @@ const char *mizu_preamble_validate(const void *region, size_t region_size,
   if (p.arena_size % 128 != 0 || p.arena_size > MIZU_CHANNEL_ARENA_MAX)
     return "arena size is not a multiple of 128 or exceeds 1.1e12";
 
-  /* Extent checks use division/subtraction forms so no sum can wrap. */
+
   uint64_t ring_bytes = (uint64_t) p.cap * p.slot;
   uint64_t after_fixed = (uint64_t) region_size - MIZU_FIXED_LAYOUT_SIZE;
   if (ring_bytes > after_fixed / 2)

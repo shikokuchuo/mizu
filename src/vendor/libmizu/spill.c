@@ -1,6 +1,6 @@
-/* Producer-side region lifetime: the spill free list, the lent-region
-   ledger, the zc producer-loan release, the SHM_RAW consumer mapping
-   cache, and the per-slot retain table. */
+
+
+
 
 #include <stdlib.h>
 #if defined(__linux__)
@@ -8,12 +8,12 @@
 #endif
 #include "internal.h"
 
-// Region teardown ------------------------------------------------------------
 
-/* Producer-side destroy: release the name (POSIX: unlink + the macOS
-   registry balance) and the mapping. Windows folds both into
-   mizu_shm_close (the creator handle rides the struct; closing it is the
-   unlink). */
+
+
+
+
+
 static void mizu_region_destroy(mizu_shm *shm) {
   if (shm == NULL) return;
 #ifndef _WIN32
@@ -26,15 +26,15 @@ static void mizu_region_destroy(mizu_shm *shm) {
 void mizu_region_unlink(mizu_shm *shm) {
   mizu_shm_host_release(shm);
 #ifdef _WIN32
-  shm->handle = NULL;   /* released; mizu_shm_close must not re-close it */
+  shm->handle = NULL;
 #endif
 }
 
-// Handle queries (mizu_ext.h) ---------------------------------------------------
 
-/* mizu_handle_churn is deliberately a plain extern call: bindings gate it
-   behind their payload size check, so it runs only for payloads already
-   proven large (where the layout write dominates the call). */
+
+
+
+
 int mizu_handle_kind(const mizu_handle *h) {
   return h->htype;
 }
@@ -43,7 +43,7 @@ int mizu_handle_churn(const mizu_handle *h) {
   return h->fl.churn;
 }
 
-// Free list --------------------------------------------------------------------
+
 
 static size_t spill_round(size_t n) {
   size_t c = MIZU_SPILL_FL_FLOOR;
@@ -53,17 +53,17 @@ static size_t spill_round(size_t n) {
 
 static void spill_collapse(mizu_shm *shm) {
 #if defined(__linux__)
-  /* Collapse a proved-reusable region to huge pages (Linux >= 6.1): on
-     stock Linux shmem THP is off, so the create-time MADV_HUGEPAGE is
-     inert and a reused region would stay on 4 KiB pages forever. At
-     insert — not create — so only regions that completed a consumer-done
-     cycle pay; under zc churn lent regions never reach here. The
-     extent-aligned mapping passes the congruence gate; the length still
-     rounds down to whole extents (a partial tail EINVALs the call).
-     Benign on failure. Skipped once the mapping is known huge (the
-     create-time collapse already succeeded, or an earlier insert's did):
-     the folios persist for the mapping's life, so a re-collapse would be
-     a redundant scan per cycle. */
+
+
+
+
+
+
+
+
+
+
+
   if (shm->size >= MIZU_HUGE_EXTENT && !shm->collapsed &&
       madvise(shm->addr, shm->size & ~(MIZU_HUGE_EXTENT - 1),
               MADV_COLLAPSE) == 0)
@@ -90,7 +90,7 @@ void mizu_spill_fl_insert(mizu_spill_fl *fl, mizu_shm *shm) {
     mizu_region_destroy(shm);
     return;
   }
-  /* total-byte cap: evict largest (oldest among equals) until it fits */
+
   while (fl->n > 0 && fl->total + size > MIZU_SPILL_FL_BYTES) {
     int vic = -1;
     for (int i = 0; i < MIZU_SPILL_FL_MAX; i++) {
@@ -106,7 +106,7 @@ void mizu_spill_fl_insert(mizu_spill_fl *fl, mizu_shm *shm) {
     fl->n--;
     slot = vic;
   }
-  if (slot < 0) {                        /* every entry occupied */
+  if (slot < 0) {
     mizu_region_destroy(shm);
     return;
   }
@@ -118,15 +118,15 @@ void mizu_spill_fl_insert(mizu_spill_fl *fl, mizu_shm *shm) {
   spill_collapse(shm);
 }
 
-/* Smallest entry with size >= n, removed from the list — an over-cap
-   request instead takes the one large slot (the insert gate keeps
-   over-cap regions off the list, so the scan cannot serve one). A miss
-   runs a full ledger sweep (zero-count lent regions rejoin here) and
-   retries once — the free-list-miss full sweep of the release protocol. */
+
+
+
+
+
 static mizu_shm *spill_fl_pop(mizu_spill_fl *fl, size_t n) {
   for (int attempt = 0; attempt < 2; attempt++) {
     if (n > MIZU_SPILL_FL_BYTES) {
-      /* a smaller stage never steals the slot from a same-class relay */
+
       if (fl->large != NULL && fl->large->size >= n) {
         mizu_shm *shm = fl->large;
         fl->large = NULL;
@@ -151,33 +151,33 @@ static mizu_shm *spill_fl_pop(mizu_spill_fl *fl, size_t n) {
     mizu_ledger_sweep(fl, MIZU_LEDGER_MAX);
   }
 #ifdef __linux__
-  /* A miss with lent bytes past the budget: the sweep just proved
-     consumer-side views outlive their traffic, past the volume a fresh
-     create per payload tolerates (below the budget the create beats the
-     copy floor — it pre-faults every page, SIGBUS-proofing tmpfs, and
-     the copy tiers pay more passes over the bytes; past it their
-     deterministic reuse caps tmpfs growth). The signal is Linux-only
-     because only there is a fresh region dear: macOS and Windows
-     creates are lazy — the layout write faults the pages it touches
-     anyway — so SHM_VEC (one layout write, no receive copy) beats the
-     fallback even under churn. */
+
+
+
+
+
+
+
+
+
+
   if (fl->lent_bytes > MIZU_ZC_LENT_BUDGET) fl->churn = 1;
 #endif
   return NULL;
 }
 
-/* Pop-or-create a spill region: the pow2 size class when a free list is
-   in play so nearby payload sizes hit it later, exact bytes for one-shot
-   regions. */
+
+
+
 mizu_shm *mizu_spill_region_get(mizu_spill_fl *fl, size_t n) {
   mizu_shm *shm = NULL;
   if (fl != NULL) {
     MIZU_ASSERT(fl->staging == NULL);
     if (fl->staging != NULL) {
-      /* one checkout per stage (the retain services key on it): a second
-         get within a stage is a binding bug, and the standing region
-         rejoins the free list rather than leaking unnamed (its pin, one
-         per stage, stands for the checkout that replaces it) */
+
+
+
+
       mizu_spill_fl_insert(fl, fl->staging);
       fl->staging = NULL;
     }
@@ -199,7 +199,7 @@ mizu_shm *mizu_spill_region_get(mizu_spill_fl *fl, size_t n) {
   return shm;
 }
 
-// Staging services (mizu_ext.h) -------------------------------------------------
+
 
 mizu_status mizu_stage_spill_get(mizu_handle *h, size_t n, mizu_shm **out) {
   *out = NULL;
@@ -227,10 +227,10 @@ mizu_status mizu_stage_spill_get_zc(mizu_handle *h, size_t n, mizu_shm **out) {
   return MIZU_OK;
 }
 
-/* A mismatched or repeated retain changes nothing, so the checkout rolls
-   back instead of corrupting a table slot or loan. Binding code that ran
-   between the checkout and the retain can cause one by re-entering a
-   staging verb on the handle. */
+
+
+
+
 static mizu_status stage_retain_live(mizu_handle *h, const mizu_shm *region) {
   if (region != NULL && region == h->fl.staging &&
       (h->fl.staging_kind == MIZU_KEEP_FREE ||
@@ -249,8 +249,8 @@ mizu_status mizu_stage_retain(mizu_handle *h, mizu_shm *region) {
 
 mizu_status mizu_stage_retain_zc(mizu_handle *h, mizu_shm *region) {
   if (stage_retain_live(h, region) != MIZU_OK) return MIZU_ERR;
-  /* The producer loan: the refcount field's only initialization and its
-     own reference — a recycled region carries a stale count and flags. */
+
+
   atomic_store_explicit(mizu_zc_rc(region->addr), 1, memory_order_relaxed);
   atomic_store_explicit(mizu_zc_flags_(region->addr), 0, memory_order_relaxed);
   h->fl.staging_kind = MIZU_KEEP_ZC;
@@ -263,14 +263,14 @@ void mizu_stage_pin(mizu_handle *h, void *pin) {
     h->fl.staging_kind = MIZU_KEEP_PIN;
 }
 
-// Retain table -----------------------------------------------------------------
+
 
 static void spill_pin_drop(mizu_handle *h, void *pin) {
   if (pin != NULL && h->binding.drop != NULL)
     h->binding.drop(h->binding.ctx, pin);
 }
 
-/* Clear the staging checkout (the region/pin are the caller's by then). */
+
 static void spill_staging_clear(mizu_spill_fl *fl) {
   fl->staging = NULL;
   fl->staging_pin = NULL;
@@ -339,7 +339,7 @@ void mizu_keeper_discard(mizu_handle *h) {
   spill_surrender(fl, shm, kind, MIZU_LED_CHANNEL, 0);
 }
 
-/* No free-list surrender and no refcount sub — the handle is dying. */
+
 void mizu_keepers_teardown(mizu_handle *h, mizu_keeper *tab, uint32_t n) {
   if (tab == NULL) return;
   for (uint32_t i = 0; i < n; i++) {
@@ -355,9 +355,9 @@ void mizu_keepers_teardown(mizu_handle *h, mizu_keeper *tab, uint32_t n) {
 }
 
 void mizu_spill_fl_teardown(mizu_handle *h, mizu_spill_fl *fl) {
-  /* mizu_stage_rollback normally retires the checkout first; a live one
-     here drops its pin through the binding's hook like any keeper entry
-     (the contract mizu_keepers_teardown keeps for the tables) */
+
+
+
   spill_pin_drop(h, fl->staging_pin);
   fl->staging_pin = NULL;
   fl->staging_kind = MIZU_KEEP_FREE;
@@ -377,9 +377,9 @@ void mizu_spill_fl_teardown(mizu_handle *h, mizu_spill_fl *fl) {
     fl->led_regions[i] = NULL;
   }
   fl->led_n = 0;
-  fl->lent_bytes = 0;   /* cosmetic at handle death: keeps the invariant
-                           "lent_bytes counts exactly the outstanding
-                           regions" greppable */
+  fl->lent_bytes = 0;
+
+
   for (uint32_t i = 0; i < fl->dropped_n; i++) {
     mizu_region_destroy(fl->dropped[i]);
   }
@@ -389,7 +389,7 @@ void mizu_spill_fl_teardown(mizu_handle *h, mizu_spill_fl *fl) {
   fl->dropped_cap = 0;
 }
 
-// Consumer mapping cache ---------------------------------------------------------
+
 
 mizu_shm *mizu_oc_lookup(mizu_open_cache *oc, const unsigned char *name,
                        uint32_t len) {
@@ -403,7 +403,7 @@ mizu_shm *mizu_oc_lookup(mizu_open_cache *oc, const unsigned char *name,
   return NULL;
 }
 
-/* The LRU store: takes ownership of shm; an evicted entry is closed. */
+
 void mizu_oc_store(mizu_open_cache *oc, mizu_shm *shm) {
   int slot = 0;
   for (int i = 0; i < MIZU_OPEN_CACHE_MAX; i++) {
@@ -413,7 +413,7 @@ void mizu_oc_store(mizu_open_cache *oc, mizu_shm *shm) {
     }
     if (oc->stamp[i] < oc->stamp[slot]) slot = i;
   }
-  if (oc->name_len[slot] != 0)           /* evicted LRU */
+  if (oc->name_len[slot] != 0)
     mizu_shm_close(oc->maps[slot], 0);
   oc->maps[slot] = shm;
   memcpy(oc->names[slot], shm->name, shm->name_len);
@@ -424,7 +424,7 @@ void mizu_oc_store(mizu_open_cache *oc, mizu_shm *shm) {
 
 void mizu_oc_teardown(mizu_open_cache *oc) {
   for (int i = 0; i < MIZU_OPEN_CACHE_MAX; i++) {
-    if (oc->maps[i] != NULL) {           /* consumer mappings: no unlink */
+    if (oc->maps[i] != NULL) {
       mizu_shm_close(oc->maps[i], 0);
       oc->maps[i] = NULL;
     }
@@ -444,16 +444,16 @@ mizu_shm *mizu_read_region(mizu_read_ctx *ctx, const uint8_t *name,
     char nbuf[MIZU_NAME_MAX];
     memcpy(nbuf, name, len);
     nbuf[len] = '\0';
-    /* the name rides a peer-writable slot: the exact grammar gate keeps
-       a "/../" traversal out of the open */
+
+
     if (!mizu_name_valid(nbuf)) {
       ctx->gone = 1;
       return NULL;
     }
     shm = mizu_shm_open_ro_heap(nbuf);
     if (shm == NULL) {
-      /* the region died with its creator (Win32 mappings cannot outlive
-         theirs): report through ctx->gone; read_fn propagates */
+
+
       ctx->gone = 1;
       return NULL;
     }
@@ -462,7 +462,7 @@ mizu_shm *mizu_read_region(mizu_read_ctx *ctx, const uint8_t *name,
   return shm;
 }
 
-// ZC producer-loan release and the lent-region ledger -----------------------------
+
 
 #ifdef MIZU_DEBUG
 static int spill_lent_check(const mizu_spill_fl *fl) {
@@ -473,12 +473,12 @@ static int spill_lent_check(const mizu_spill_fl *fl) {
 }
 #endif
 
-/* A ledger-overflow drop: the region's lent views may still be re-sent by
-   reference (a REF in flight resolves by name), so the name must outlive
-   any possible resolve. The mapping closes here; the unlink is deferred
-   to handle teardown — the same point a tracked ledger region's name
-   dies. Live views keep their own mappings; only recycling is forfeited.
-   An alloc failure forfeits the REF window, never the region. */
+
+
+
+
+
+
 static void mizu_overflow_drop(mizu_spill_fl *fl, mizu_shm *shm) {
   if (fl->dropped_n == fl->dropped_cap) {
     uint32_t cap = fl->dropped_cap == 0 ? 8 : 2 * fl->dropped_cap;
@@ -491,20 +491,20 @@ static void mizu_overflow_drop(mizu_spill_fl *fl, mizu_shm *shm) {
     fl->dropped = next;
     fl->dropped_cap = cap;
   }
-  /* stays counted: the dropped file's pages persist until teardown, so
-     its bytes remain outstanding (the alloc-failure destroy above frees
-     them — never counted). A runaway producer then degrades
-     permanently, the same terminal state as the name retention. */
+
+
+
+
   fl->lent_bytes += shm->size;
-  mizu_shm_close_stack(shm, 0);   /* keep name + pid; drop only the mapping */
+  mizu_shm_close_stack(shm, 0);
   fl->dropped[fl->dropped_n++] = shm;
   MIZU_ASSERT(spill_lent_check(fl));
 }
 
-/* A count already at 0 means a consumer over-released (a stale or buggy
-   binding): its holder set is unknowable, so the region leaks + unlinks
-   as a REFHELD one does — never back to the free list under a view that
-   may still map it. */
+
+
+
+
 void mizu_zc_release(mizu_spill_fl *fl, mizu_shm *shm, int32_t key,
                      int64_t pid) {
   uint32_t prev =
@@ -531,14 +531,14 @@ void mizu_zc_release(mizu_spill_fl *fl, mizu_shm *shm, int32_t key,
   MIZU_ASSERT(spill_lent_check(fl));
 }
 
-/* Runs before the reclaim's insert/destroy: those can free the region
-   (the free-list caps), so the uncount reads ->size here. */
+
+
 static void mizu_ledger_drop(mizu_spill_fl *fl, uint32_t i) {
   fl->lent_bytes -= fl->led_regions[i]->size;
-  /* every reclaim path runs through here (the zero-count sweep hit, the
-     death force of either flavor): once the lent volume is back under
-     the budget, zero-copy reuse is viable again. Clear-only — never set
-     here (the trigger is the miss, and the signal stays Linux-only). */
+
+
+
+
   if (fl->lent_bytes <= MIZU_ZC_LENT_BUDGET) fl->churn = 0;
   fl->led_n--;
   fl->led_regions[i] = fl->led_regions[fl->led_n];
@@ -554,11 +554,11 @@ void mizu_ledger_sweep(mizu_spill_fl *fl, uint32_t quota) {
     fl->sweep_next = 0;
     return;
   }
-  /* Rotate the window across calls: long-held regions at the ledger
-     front must not starve the entries behind them on the quota-bounded
-     busy path (a full sweep self-corrects, but only on a free-list
-     miss). Swap-removal moves the tail into a dropped slot, so a drop
-     re-examines the same index; a kept entry advances with wrap. */
+
+
+
+
+
   uint32_t window = quota < n ? quota : n;
   uint32_t i = fl->sweep_next % n;
   for (uint32_t visited = 0; visited < window && fl->led_n > 0; visited++) {
@@ -576,15 +576,15 @@ void mizu_ledger_sweep(mizu_spill_fl *fl, uint32_t quota) {
   fl->sweep_next = fl->led_n == 0 ? 0 : i % fl->led_n;
 }
 
-/* The death backstop, after the liveness verdict: a dead consumer's
-   finalizers never ran, so its counts leaked. Unflagged entries rejoin
-   the free list (the stage-time store of 1 re-initializes) — sound only
-   while the dead peer is the sole possible view-holder, which is why the
-   match is the occupant (pid), not the slot: a slot's next occupant, or
-   a cleanly departed earlier one whose process still holds its views,
-   has entries under its own pid and keeps them. REFHELD entries have a
-   wider holder set: leak the count and kill the name (live views keep
-   their own mappings), never force-reclaim. */
+
+
+
+
+
+
+
+
+
 void mizu_ledger_force(mizu_spill_fl *fl, int32_t kind, int32_t slot,
                        int64_t pid) {
   int32_t key = kind < 0 ? MIZU_LED_CHANNEL : MIZU_LED_KEY(kind, slot);

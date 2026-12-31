@@ -1,12 +1,12 @@
-/* morsel.c — the map morsel-claim protocol: the language-agnostic half of
-   a binding's parallel map. */
+
+
 
 #include <stdlib.h>
 #include <string.h>
 
 #include "mizu_ext.h"
 
-// State words -------------------------------------------------------------------
+
 
 static MIZU_ATOMIC(uint32_t) *morsel_cancel_word(void *base,
                                                 const mizu_morsel_hdr *h) {
@@ -34,7 +34,7 @@ static MIZU_ATOMIC(uint32_t) *morsel_claim_word(void *base,
      (uint64_t) r * sizeof(uint32_t));
 }
 
-// Header layout and validation -----------------------------------------------------
+
 
 uint64_t mizu_morsel_layout(mizu_morsel_hdr *h, uint64_t n,
                            uint64_t morsel_size, uint64_t desc_len,
@@ -43,8 +43,8 @@ uint64_t mizu_morsel_layout(mizu_morsel_hdr *h, uint64_t n,
                            uint32_t claim_n) {
   if (n < 1 || n > MIZU_MORSEL_N_MAX) return 0;
   if (morsel_size < 1 || morsel_size > n) return 0;
-  /* every geometry input is bounded so no section offset can wrap; the
-     region cap below is 2^46, so the descriptor caps there too */
+
+
   if (desc_len < 1 || desc_len > MIZU_MORSEL_REGION_MAX) return 0;
   if (claim_n < 1 || claim_n > MIZU_MORSEL_CLAIM_MAX) return 0;
   memset(h, 0, sizeof *h);
@@ -66,15 +66,15 @@ uint64_t mizu_morsel_layout(mizu_morsel_hdr *h, uint64_t n,
     h->x_len = x_len;
     off = MIZU_ALIGN64(off + x_len);
   }
-  /* the morsel state sits between the descriptor / x sections and the
-     output area; a fresh region is zero-filled, so cancel, generation,
-     cursor and every CLAIM word ((0 << 2) | IDLE) start armed for
-     generation 0 */
+
+
+
+
   h->state_off = off;
   off = MIZU_ALIGN64(off + MIZU_MORSEL_CLAIM_OFF + (uint64_t) claim_n * sizeof(uint32_t));
-  /* the out-area guard subtracts off from the 2^46 cap: reject past it
-     first — a huge x section puts off over the cap while every input
-     stays in range, and the subtraction would underflow */
+
+
+
   if (off > MIZU_MORSEL_REGION_MAX) return 0;
   if (out_type != 0) {
     size_t elt = mizu_type_elt_size((int) out_type);
@@ -103,8 +103,8 @@ const char *mizu_morsel_hdr_check(const void *base, size_t size,
   if (h.version != MIZU_ABI_VERSION)
     return "ABI version mismatch: worker and submitter were built against "
            "different mizu wire formats";
-  /* a format word: a bit this reader does not know is a newer writer's,
-     rejected rather than ignored, so a later flag can gate on it */
+
+
   if (h.flags != 0)
     return "unknown map header flags: the peer uses a newer format";
   if (h.n == 0 || h.n > MIZU_MORSEL_N_MAX)
@@ -113,15 +113,15 @@ const char *mizu_morsel_hdr_check(const void *base, size_t size,
   if (h.desc_off != sizeof(mizu_morsel_hdr) || h.desc_len == 0 ||
       h.desc_len > size - h.desc_off)
     return "descriptor lies outside the region";
-  /* morsel_size <= n as the layout requires, ahead of the identity: a
-     morsel_size near 2^64 wraps the sum and validates n_morsels == 0 */
+
+
   if (h.morsel_size == 0 || h.morsel_size > h.n ||
       h.n_morsels != (h.n + h.morsel_size - 1) / h.morsel_size)
     return "morsel geometry is inconsistent";
   if (h.x_kind == MIZU_MORSEL_X_RAW) {
     size_t elt = mizu_type_elt_size((int) h.x_type);
-    /* x_off > size before the subtraction: an ALIGN64'd end can round past
-       the mapping size */
+
+
     if (elt == 0 || h.x_off != end || h.x_off > size ||
         h.x_len != h.n * elt || h.x_len > size - h.x_off)
       return "x section lies outside the region";
@@ -150,7 +150,7 @@ const char *mizu_morsel_hdr_check(const void *base, size_t size,
   return NULL;
 }
 
-// The batch transition --------------------------------------------------------------
+
 
 void mizu_morsel_sizer_init(mizu_morsel_sizer *sz) {
   sz->run_r = -1;
@@ -167,15 +167,15 @@ int mizu_morsel_next(void *base, const mizu_morsel_hdr *h,
                     const mizu_pool_sig *sig, uint64_t pin_k, double now,
                     uint64_t *m_out, uint64_t *k_out, int *help_out) {
   gen &= MIZU_MORSEL_GEN_MASK;
-  if (r >= h->claim_n) return 0;   /* a torn runner stream's ordinal: no lane */
+  if (r >= h->claim_n) return 0;
 
-  /* first transition: CAS (gen << 2)|IDLE -> RUNNING — the one atomic that
-     both claims the lane and fences the generation. It fails alike against
-     ABANDONED (lost to the trim) and against a word re-armed with a newer
-     generation; RUNNING at our generation means this very task already
-     claimed it (each ordinal rides exactly one payload per generation), so
-     later transitions — and a run resumed through an aliased ctx — fall
-     straight through. */
+
+
+
+
+
+
+
   MIZU_ATOMIC(uint32_t) *cw = morsel_claim_word(base, h, r);
   uint32_t running = MIZU_MORSEL_WORD(gen, MIZU_MORSEL_RUNNING);
   uint32_t w = atomic_load_explicit(cw, memory_order_acquire);
@@ -187,7 +187,7 @@ int mizu_morsel_next(void *base, const mizu_morsel_hdr *h,
   if (w != running) return 0;
 
   if (sz->run_r != (int32_t) r || sz->run_gen != gen) {
-    /* run boundary through this ctx: relearn over a fresh ramp */
+
     sz->run_r = (int32_t) r;
     sz->run_gen = gen;
     sz->k = 1;
@@ -202,9 +202,9 @@ int mizu_morsel_next(void *base, const mizu_morsel_hdr *h,
 
   int help = 0;
   if (sig != NULL) {
-    /* a runner is the one place a worker sits for a whole map without
-       touching its step loop, where these words are consumed: stop unwinds
-       it there within ~a batch instead of at cursor exhaustion */
+
+
+
     if (atomic_load_explicit(sig->shutdown, memory_order_relaxed) != 0 ||
         atomic_load_explicit(sig->owner_dead, memory_order_relaxed) != 0)
       return 0;
@@ -217,16 +217,16 @@ int mizu_morsel_next(void *base, const mizu_morsel_hdr *h,
   } else {
     if (sz->k_last > 0) {
       if (sz->skip) {
-        sz->skip = 0;   /* interval contained a helped foreign task */
+        sz->skip = 0;
       } else {
         double per = (now - sz->t_last) / (double) sz->k_last;
-        sz->cost = per > 1e-9 ? per : 1e-9;   /* clock-floor trivial f */
+        sz->cost = per > 1e-9 ? per : 1e-9;
       }
       if (sz->cost > 0) {
         double want = MIZU_MORSEL_T_TARGET / sz->cost;
         uint64_t wk = want >= 1 ? (uint64_t) want : 1;
-        /* grow at most 2x per step toward the target; shrink immediately on
-           overshoot; clamp to the batch cap */
+
+
         sz->k = wk >= sz->k * 2 ? sz->k * 2 : wk;
         if (sz->k > MIZU_MORSEL_BATCH_CAP) sz->k = MIZU_MORSEL_BATCH_CAP;
       }
@@ -234,12 +234,12 @@ int mizu_morsel_next(void *base, const mizu_morsel_hdr *h,
     k = sz->k;
   }
 
-  /* relaxed issue: atomicity (unique claim) is all the shared state
-     provides; ordering rides the task claim/publish chain. */
+
+
   uint64_t m = atomic_fetch_add_explicit(morsel_cursor_word(base, h), k,
                                          memory_order_relaxed);
   if (m >= h->n_morsels) return 0;
-  if (k > h->n_morsels - m) k = h->n_morsels - m;   /* final grant */
+  if (k > h->n_morsels - m) k = h->n_morsels - m;
   sz->k_last = k;
   sz->t_last = now;
   if (help) sz->skip = 1;
@@ -250,7 +250,7 @@ int mizu_morsel_next(void *base, const mizu_morsel_hdr *h,
   return 1;
 }
 
-// Reset / trim / cancel --------------------------------------------------------------
+
 
 uint32_t mizu_morsel_reset(void *base, const mizu_morsel_hdr *h) {
   uint32_t gen = (atomic_fetch_add_explicit(morsel_gen_word(base, h), 1u,
@@ -270,11 +270,11 @@ uint32_t mizu_morsel_reset(void *base, const mizu_morsel_hdr *h) {
 int mizu_morsel_abandon(void *base, const mizu_morsel_hdr *h, uint32_t r,
                        uint32_t gen) {
   gen &= MIZU_MORSEL_GEN_MASK;
-  if (r >= h->claim_n) return MIZU_MORSEL_IDLE;   /* no such lane */
+  if (r >= h->claim_n) return MIZU_MORSEL_IDLE;
   MIZU_ATOMIC(uint32_t) *cw = morsel_claim_word(base, h, r);
-  /* a no-op ("idle" refusal) unless the cursor is exhausted or the cancel
-     word is set; a won IDLE -> ABANDONED CAS at the current generation
-     proves that runner never started and never will do work */
+
+
+
   int armed =
     atomic_load_explicit(morsel_cursor_word(base, h), memory_order_acquire) >=
       h->n_morsels ||
@@ -313,12 +313,12 @@ uint64_t mizu_morsel_cursor(const void *base, const mizu_morsel_hdr *h) {
 
 uint32_t mizu_morsel_claim(const void *base, const mizu_morsel_hdr *h,
                           uint32_t r) {
-  if (r >= h->claim_n) return MIZU_MORSEL_ABANDONED;   /* no such lane */
+  if (r >= h->claim_n) return MIZU_MORSEL_ABANDONED;
   return atomic_load_explicit(morsel_claim_word((void *) base, h, r),
                               memory_order_acquire);
 }
 
-// Ranges ----------------------------------------------------------------------------
+
 
 void mizu_morsel_span_of(const mizu_morsel_hdr *h, uint64_t m, uint64_t k,
                         uint64_t *lo, uint64_t *hi) {
@@ -340,16 +340,16 @@ size_t mizu_morsel_lost(mizu_morsel_span *spans, size_t n, uint64_t bound,
   size_t g = 0;
   uint64_t pos = 0;
   for (size_t i = 0; i < n; i++) {
-    /* one gap per step: before span i (clamped to the issued bound), then
-       the tail before it */
+
+
     uint64_t next = spans[i].lo > bound ? bound : spans[i].lo;
     if (next > pos) {
       out[g].lo = pos;
       out[g].hi = next;
       g++;
     }
-    /* a span past the issued bound is a history no claim could have
-       produced: clamp it, so the scan's cursor never leaves [0, bound] */
+
+
     uint64_t hi = spans[i].hi > bound ? bound : spans[i].hi;
     if (hi > pos) pos = hi;
   }

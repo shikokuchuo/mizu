@@ -1,24 +1,24 @@
-/* Writable attach and populated create — what the plain region layer
-   (shm.c) deliberately does not provide. The plain consumer open maps
-   read-only, right for write-once shared objects and SHM_RAW payloads;
-   channel/pool control regions are mutable shared state (both sides
-   write ring indices, parker epochs, the control block), so peers attach
-   through here. */
+
+
+
+
+
+
 
 #include <stdlib.h>
 #include <stdio.h>
 #include "internal.h"
 
-/* Pre-fault touch stride: one store per 4 KiB never skips a page
-   (16 KiB pages on arm64 macOS take four stores). */
+
+
 #define MIZU_TOUCH_STRIDE 4096
 
-/* View-open prefault gate (Linux): a bulk view (a pool task argument, a
-   frame's columns) is read in full, and demand faulting there is a soft
-   fault per page — 2,048 per 8 MB — where one MADV_POPULATE_READ installs
-   the PTEs. Below the gate the mapping stays lazy: a partial read (a
-   list-tree view's extracted elements) never pays for untouched pages,
-   and the demand-fault total is bounded at 256 pages. */
+
+
+
+
+
+
 #define MIZU_VIEW_PREFAULT_MIN ((size_t) 1 << 20)
 
 #ifdef _WIN32
@@ -49,12 +49,12 @@ int mizu_shm_open_rw_stack(mizu_shm *shm, const char *name, int populate) {
     return -1;
   }
 
-  /* RegionSize is the view's page-rounded span (a section's created
-     size is not recoverable through a documented API); the excess is a
-     bounded run of zero-filled mapped pages, and consumers validate the
-     region's inner geometry against creator-stamped sizes. No
-     mapping-time flag on Windows: read-touch to populate. Reads only —
-     the region is live, creator-initialized state. */
+
+
+
+
+
+
   if (populate)
     for (size_t off = 0; off < mbi.RegionSize; off += MIZU_TOUCH_STRIDE)
       (void) ((const volatile unsigned char *) addr)[off];
@@ -65,7 +65,7 @@ int mizu_shm_open_rw_stack(mizu_shm *shm, const char *name, int populate) {
   return 0;
 }
 
-#else /* POSIX */
+#else
 
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -77,33 +77,33 @@ int mizu_shm_open_rw_stack(mizu_shm *shm, const char *name, int populate) {
 #endif
 
 int mizu_shm_open_rw_stack(mizu_shm *shm, const char *name, int populate) {
-  /* Pre-fault when asked, unlike the plain read-only consumer open: the
-     whole ring is hot on the peer, so one populate beats faulting on the
-     hot path. Lazy attaches (map contexts) opt out. */
+
+
+
   if (mizu_shm_map_named(shm, name, O_RDWR, PROT_READ | PROT_WRITE,
-                         /* NOLINTNEXTLINE(bugprone-branch-clone) */
+
                          MAP_SHARED | (populate ? MAP_POPULATE : 0)) != 0)
     return -1;
   void *addr = shm->addr;
   const size_t size = shm->size;
 
 #ifndef __linux__
-  /* No MAP_POPULATE here: read-touch is the pre-fault. Reads only — the
-     creator's populated create already materialized the pages; each touch
-     just fills this process's page table off the hot path. */
+
+
+
   if (populate)
     for (size_t off = 0; off < size; off += MIZU_TOUCH_STRIDE)
       (void) ((const volatile unsigned char *) addr)[off];
 #endif
 
 #if defined(__linux__)
-  /* Collapse to huge folios (kernel >= 6.1): with the extent-aligned
-     mapping this succeeds under the stock shmem_enabled=[never] — no
-     PMD-mapping there, the win is the huge folio in the page cache (this
-     attach's PTEs install extent-at-a-time, and every later mapper
-     faults against it). Populated attaches only: a lazy attach must keep
-     demand paging. Round down to whole extents: a partial tail extent
-     EINVALs the call. Failure is benign. */
+
+
+
+
+
+
+
   if (populate && size >= MIZU_HUGE_EXTENT)
     (void) madvise(addr, size & ~(MIZU_HUGE_EXTENT - 1), MADV_COLLAPSE);
 #endif
@@ -111,8 +111,8 @@ int mizu_shm_open_rw_stack(mizu_shm *shm, const char *name, int populate) {
 }
 
 #ifdef __linux__
-/* Linux-only: macOS has no mapping-time populate flag (the fallback below
-   uses the plain open). */
+
+
 mizu_shm *mizu_shm_open_ro_heap(const char *name) {
   mizu_shm *shm = mizu_shm_alloc();
   if (shm == NULL) return NULL;
@@ -127,9 +127,9 @@ mizu_shm *mizu_shm_open_ro_heap(const char *name) {
 #endif
   return shm;
 }
-#endif /* __linux__ */
+#endif
 
-#endif /* _WIN32 */
+#endif
 
 #ifdef MIZU_TEST_HOOKS
 int (*mizu_view_protect_test_hook)(void *, size_t) = NULL;
@@ -181,10 +181,10 @@ mizu_shm *mizu_shm_open_rw_heap(const char *name, int populate) {
   return shm;
 }
 
-/* Linux's plain create already maps MAP_POPULATE; macOS and Windows have
-   no mmap-time flag, so touch one byte per page — the creator pays the
-   zero-fill once, and every later first access on either side is a soft
-   fault on a resident page. */
+
+
+
+
 mizu_errcat mizu_shm_create_populate(mizu_shm *shm, size_t size) {
   mizu_errcat rc = mizu_shm_create_stack(shm, size);
 #ifndef __linux__
@@ -194,12 +194,12 @@ mizu_errcat mizu_shm_create_populate(mizu_shm *shm, size_t size) {
   }
 #endif
 #if defined(__linux__)
-  /* The plain create's MADV_HUGEPAGE is inert under the stock
-     shmem_enabled=[never]; a synchronous collapse works regardless (the
-     mapping is extent-aligned), and the populated pages already exist.
-     Round down to whole extents: control-region sizes are not extent
-     multiples, and a partial tail extent EINVALs the call. Failure is
-     benign. */
+
+
+
+
+
+
   if (rc == MIZU_ERRCAT_NONE && size >= MIZU_HUGE_EXTENT &&
       madvise(shm->addr, size & ~(MIZU_HUGE_EXTENT - 1), MADV_COLLAPSE) == 0)
     shm->collapsed = 1;
@@ -207,7 +207,7 @@ mizu_errcat mizu_shm_create_populate(mizu_shm *shm, size_t size) {
   return rc;
 }
 
-// Public writable / view opens and the zc protocol words (mizu.h) --------------
+
 
 mizu_status mizu_shm_open_rw(mizu_shm **out, const char *name, int populate) {
   *out = mizu_shm_open_rw_heap(name, populate);
@@ -218,8 +218,8 @@ mizu_status mizu_shm_open_rw(mizu_shm **out, const char *name, int populate) {
 
 mizu_status mizu_shm_open_view_flags(mizu_shm **out, const char *name,
                                    uint32_t flags) {
-  /* the name is wire-carried: the exact grammar gate keeps a "/../"
-     traversal out of the open (whose counted add writes offset 24) */
+
+
   if (!mizu_name_valid(name)) {
     mizu_err_record_tls(MIZU_ERRCAT_OTHER, "malformed region name");
     return MIZU_ERR;
@@ -230,12 +230,12 @@ mizu_status mizu_shm_open_view_flags(mizu_shm **out, const char *name,
     return MIZU_ERR;
   }
   size_t size = shm->size;
-  /* the counted add writes offset 24: a region too small for the header
-     band is refused in both forms, and the default form also refuses a
-     region that is not a layout region at all — a control region (the
-     pool header, a channel preamble) named by a torn or hostile REF
-     would otherwise take the add on its own word at that offset. NOCOUNT
-     callers validate the layout before their own add. */
+
+
+
+
+
+
   if (size < MIZU_HEADER_SIZE) {
     mizu_shm_close(shm, 0);
     mizu_err_record_tls(MIZU_ERRCAT_OTHER, "region '%s' too small for a view",
@@ -254,9 +254,9 @@ mizu_status mizu_shm_open_view_flags(mizu_shm **out, const char *name,
   }
   shm->view_rw = magic == MIZU_MAGIC_TENSOR;
   const size_t pagesz = mizu_view_page_size();
-  /* MapViewOfFile offsets must be 64 KiB allocation-granularity aligned,
-     so a second view starting at page 1 fails: one RW view, then protect
-     the tail. MIZT consumers instead get the existing RW mapping. */
+
+
+
   if (!shm->view_rw && size > pagesz &&
       mizu_view_protect_tail((unsigned char *) shm->addr + pagesz,
                              size - pagesz, 0) != 0) {
@@ -266,10 +266,10 @@ mizu_status mizu_shm_open_view_flags(mizu_shm **out, const char *name,
     return MIZU_ERR;
   }
 #if defined(__linux__)
-  /* Prefault the view tail past the gate (MIZU_VIEW_PREFAULT_MIN):
-     bulk readers skip the per-page fault loop. Any failure (EINVAL on a
-     pre-5.14 kernel) leaves the mapping lazy — an optimization, never a
-     failure mode. Page 0 sits out: the counted add faults it RW anyway. */
+
+
+
+
   if (size >= MIZU_VIEW_PREFAULT_MIN && size > (size_t) pagesz)
     (void) madvise((unsigned char *) shm->addr + pagesz, size - pagesz,
                    MADV_POPULATE_READ);

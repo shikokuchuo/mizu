@@ -3,7 +3,8 @@
 # binding-author header (mizu_ext.h — the package's own TUs compile against
 # it, never internal.h), the internal header (the vendored core TUs still
 # include it), and all core TUs, flattened. No substitutions — the
-# package's namespace is mizu's own, so the core vendors natively.
+# package's namespace is mizu's own, so the core vendors natively. Comments
+# are stripped to keep the source tarball small; they stay upstream.
 #
 # Usage: tools/vendor-libmizu.sh [ref]
 #   ref         tag, branch, or full commit SHA to vendor (default: the pin)
@@ -107,6 +108,10 @@ if grep -rnE 'sora|SORA|mori_|MORI_|MORH|MORS[^E]|MORL|rei_|REI_|\brei\b|0x52454
   exit 1
 fi
 
+# Each comment leaves its newlines behind, so line numbers in diagnostics
+# still match the pinned upstream commit.
+python3 "$ROOT/tools/strip_c_comments.py" "$DEST"/*.c "$DEST"/*.h
+
 if command -v sha256sum >/dev/null 2>&1; then
   sha256=(sha256sum --text)
 else
@@ -131,6 +136,7 @@ fi
   echo "commit: $commit"
   echo "commit-date: $commit_date"
   echo "base: ../../.."
+  echo "form: comments stripped, line numbers as upstream"
   if [ -n "$dirty_record" ]; then echo "$dirty_record"; fi
   echo "license: MIT (same author) — see upstream LICENSE"
   echo

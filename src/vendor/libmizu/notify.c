@@ -13,13 +13,13 @@
 
 struct mizu_notify_ep_s {
   int fd;
-  struct sockaddr_un addr;   /* the bound address (the unlink decision) */
+  struct sockaddr_un addr;
   socklen_t addrlen;
 };
 
 struct mizu_notify_tx_s {
   int fd;
-  struct sockaddr_un addr;   /* the peer endpoint's address */
+  struct sockaddr_un addr;
   socklen_t addrlen;
 };
 
@@ -41,9 +41,9 @@ static int notify_addr(const char *livedir, const char *region,
 }
 
 static int notify_socket(void) {
-  /* the flags at creation where the socket type bits exist (Linux): a
-     concurrent thread's fork + exec between socket() and the fcntls would
-     otherwise inherit the descriptor; macOS has no SOCK_CLOEXEC */
+
+
+
 #if defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK)
   int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
   if (fd < 0) return -1;
@@ -70,9 +70,9 @@ mizu_notify_ep *mizu_notify_ep_open(const char *livedir, const char *region,
     *err = "cannot create notify endpoint socket";
     return NULL;
   }
-  /* unlink-before-bind: a dead holder's socket-path residue never blocks
-     a fresh endpoint; suffix uniqueness makes a live same-path holder
-     impossible */
+
+
+
   (void) unlink(sa.sun_path);
   if (bind(fd, (struct sockaddr *) &sa, len) != 0) {
     *err = "cannot bind notify endpoint";
@@ -137,9 +137,9 @@ mizu_notify_tx *mizu_notify_tx_open(const char *livedir, const char *region,
 
 void mizu_notify_tx_send(mizu_notify_tx *tx) {
   static const char sig[1] = { 'n' };
-  /* fire-and-forget: a stale or absent endpoint (ENOENT) and a full
-     receive buffer (EAGAIN — a signal is already queued) are absorbed;
-     the liveness lock is the death verdict */
+
+
+
 #ifdef MSG_NOSIGNAL
   (void) sendto(tx->fd, sig, sizeof(sig), MSG_NOSIGNAL,
                 (struct sockaddr *) &tx->addr, tx->addrlen);
@@ -154,7 +154,7 @@ void mizu_notify_tx_close(mizu_notify_tx *tx) {
   free(tx);
 }
 
-#else /* _WIN32 */
+#else
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -162,7 +162,7 @@ void mizu_notify_tx_close(mizu_notify_tx *tx) {
 struct mizu_notify_ep_s { HANDLE ev; };
 struct mizu_notify_tx_s { HANDLE ev; };
 
-/* "Local\mizu_<suffix>.ntfy.<tag>" — the parker event's name discipline. */
+
 static int notify_name(const char *region, const char *tag, char *buf,
                        size_t cap) {
   int n = snprintf(buf, cap, "%s.ntfy.%s", region, tag);
@@ -197,20 +197,20 @@ intptr_t mizu_notify_ep_handle(const mizu_notify_ep *ep) {
 }
 
 void mizu_notify_ep_drain(mizu_notify_ep *ep) {
-  /* consume a pending stale signal: the zero-timeout wait absorbs it
-     (auto-reset — at most one is pending) */
+
+
   (void) WaitForSingleObject(ep->ev, 0);
 }
 
 void mizu_notify_ep_close(mizu_notify_ep *ep, int unlink_path) {
-  (void) unlink_path;   /* kernel object: no unlink step */
+  (void) unlink_path;
   CloseHandle(ep->ev);
   free(ep);
 }
 
 void mizu_notify_ep_unlink(const char *livedir, const char *region,
                            const char *tag) {
-  (void) livedir; (void) region; (void) tag;   /* kernel object: no unlink */
+  (void) livedir; (void) region; (void) tag;
 }
 
 mizu_notify_tx *mizu_notify_tx_open(const char *livedir, const char *region,
@@ -238,19 +238,19 @@ void mizu_notify_tx_close(mizu_notify_tx *tx) {
   free(tx);
 }
 
-#endif /* _WIN32 */
+#endif
 
-/* The arm word's transition, shared by the channel and pool arms. Off:
-   clear the announce bit and the handle's arm-cycle flag. On: at the
-   disarmed -> armed transition — the only point where a queued datagram
-   is known stale — drop it (one spared empty drain, and a watch
-   installed later never fires for it). Never on a re-arm: under a
-   standing arm a clear word is a publish's (or a close's) signal in
-   flight, and draining it loses the wake; the word's observed state
-   cannot tell "disarmed" from "a publish cleared it", only the flag can.
-   Then announce -> fence, the caller's re-check following: a re-arm
-   skips the RMW while the announce stands and re-stores it when a
-   publish cleared it. */
+
+
+
+
+
+
+
+
+
+
+
 void mizu_notify_arm_word(mizu_notify_ep *ep, _Atomic int *armed,
                          _Atomic uint32_t *word, int on) {
   if (!on) {
