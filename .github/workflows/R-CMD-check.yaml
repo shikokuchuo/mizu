@@ -95,7 +95,10 @@ jobs:
           extra-packages: any::torch, local::.
           needs: check
       - name: Install libtorch
-        run: Rscript -e 'torch::install_torch()' -e 'stopifnot(torch::torch_is_installed())'
+        # torch_is_installed() errors in the session that installed libtorch
+        run: |
+          Rscript -e 'torch::install_torch()'
+          Rscript -e 'stopifnot(torch::torch_is_installed())'
       - name: Run the tensor tests
         run: |
           Rscript -e 'testthat::test_file("tests/testthat/test-tensor.R", package = "mizu", load_package = "installed", stop_on_failure = TRUE)'
