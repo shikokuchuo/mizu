@@ -98,7 +98,7 @@
 
     <p>The process at the other end of a channel does not have to be R. <a href="https://github.com/shikokuchuo/pymizu" class="external-link">pymizu</a> is the Python counterpart of mizu, built on the same shared-memory core. A channel connects the two languages as directly as two R sessions.</p>
 <p>Pass the peer program as a source string instead of a quoted expression, and set the launcher to <code><a href="../reference/mizu_py_launcher.html">mizu_py_launcher()</a></code>. The launcher checks for the interpreter and pymizu before the channel is created, then spawns <code>python3 -m pymizu.child</code>.</p>
-<p>In this example, a Python process doubles the Old Faithful eruption durations. (The Python examples in this vignette run when a <code>python3</code> with pymizu and NumPy installed is on the <code>PATH</code>.)</p>
+<p>In this example, a Python process doubles the Old Faithful eruption durations. (The Python examples in this article run when a <code>python3</code> with pymizu and NumPy installed is on the <code>PATH</code>.)</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://shikokuchuo.net/mizu/">mizu</a></span><span class="op">)</span></span>
 <span></span>

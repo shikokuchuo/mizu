@@ -39,6 +39,9 @@
 
 ### Improvements
 
+- The vignettes are now articles on the [package
+  website](https://shikokuchuo.net/mizu/) and are no longer installed
+  with the package.
 - Faster pool operations with self-contained payloads.
 - Faster one-shot streaming
   [`mizu_call()`](https://shikokuchuo.net/mizu/dev/reference/mizu_call.md)

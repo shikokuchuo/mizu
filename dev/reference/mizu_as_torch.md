@@ -82,14 +82,16 @@ for data frames and vectors.
 ## Examples
 
 ``` r
-if (FALSE) { # requireNamespace("torch", quietly = TRUE) && torch::torch_is_installed()
 p <- mizu_pool(1)
 x <- torch::torch_randn(200, 100)
 
 y <- mizu_collect(mizu_submit(p, x, x = x))
 y
+#> <mizu_tensor: float32 [200, 100]>
 mizu_as_torch(y)$sum()
+#> torch_tensor
+#> 1.1646013259887695
+#> [ CPUFloatType{} ]
 
 mizu_pool_stop(p)
-}
 ```

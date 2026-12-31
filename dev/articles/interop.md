@@ -12,7 +12,7 @@ The launcher checks for the interpreter and pymizu before the channel is
 created, then spawns `python3 -m pymizu.child`.
 
 In this example, a Python process doubles the Old Faithful eruption
-durations. (The Python examples in this vignette run when a `python3`
+durations. (The Python examples in this article run when a `python3`
 with pymizu and NumPy installed is on the `PATH`.)
 
 ``` r
