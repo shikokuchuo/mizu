@@ -321,6 +321,37 @@ test_that("a foreign list tensor needs the peer's list layout bits", {
   expect_tensor(again[[1L]], bytes, 20000)
 })
 
+test_that("a list tensor goes by reference only to a peer that reads layouts", {
+  layout <- foreign_pair(caps("MIZT", "MIZL"), arena_size = 0)
+  on.exit(channel_end(layout))
+  mizt <- foreign_pair(caps("MIZT"), arena_size = 0)
+  on.exit(channel_end(mizt), add = TRUE)
+  pool <- pool_pair()
+  on.exit(pool_end(pool), add = TRUE)
+  run <- function(x, ...) {
+    spec <- mizu_call("base::identity", x)
+    ident <- py_ident(caps(..., "TASKREF"))
+    t <- .Call(mizu:::mizu_pool_submit_spec, pool$ctrl, spec, Inf, ident)
+    pool_step(pool)
+    mizu_collect(t, 5)
+  }
+  bytes <- tensor_f32(20000)
+  leaf <- tensor_relay(layout, list(tensor_make(bytes), 1))[[1L]]
+  root <- tensor_relay(layout, tensor_make(bytes))
+  expect_match(tensor_id(leaf), "[1]", fixed = TRUE)
+
+  for (x in list(tensor_relay(mizt, leaf), run(leaf, "MIZT"))) {
+    expect_tensor(x, bytes, 20000)
+    expect_false(identical(tensor_id(x), tensor_id(leaf)))
+  }
+  for (x in list(tensor_relay(layout, leaf), run(leaf, "MIZT", "MIZL"))) {
+    expect_identical(tensor_id(x), tensor_id(leaf))
+  }
+  for (x in list(tensor_relay(mizt, root), run(root, "MIZT"))) {
+    expect_identical(tensor_id(x), tensor_id(root))
+  }
+})
+
 test_that("a small foreign list tensor crosses in the stream", {
   p <- foreign_pair(caps("MIZT", "MIZL", "MIZL_REF"), arena_size = 0)
   on.exit(channel_end(p))

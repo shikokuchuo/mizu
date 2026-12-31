@@ -777,6 +777,9 @@ int mizu_tensor_check(SEXP x);
 mizu_view_owned *mizu_tensor_owned(SEXP x);
 SEXP mizu_tensor_keeper(SEXP x);
 SEXP mizu_tensor_name(SEXP x);
+/* Whether a descriptor is an element of a list region, whose identifier has a
+   path that only a reader of the list layout can follow. */
+int mizu_tensor_is_leaf(SEXP x);
 /* A descriptor's home, 0 for anything else, and a REF slot's override of it:
    0 keeps the layout's. -1 for no such home, or a home on anything else. */
 uint8_t mizu_tensor_home_get(SEXP x);

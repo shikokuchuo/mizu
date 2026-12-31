@@ -88,6 +88,11 @@ SEXP mizu_tensor_name(SEXP x) {
     mizu_view_keeper_name(R_ExternalPtrProtected(x), t->index) : R_NilValue;
 }
 
+int mizu_tensor_is_leaf(SEXP x) {
+  const mizu_tensor *t = tensor_get(x);
+  return t != NULL && t->index != MIZU_VIEW_INDEX_NONE;
+}
+
 uint8_t mizu_tensor_home_get(SEXP x) {
   const mizu_tensor *t = tensor_get(x);
   return t != NULL ? t->geom.home : MIZU_TENSOR_HOME_NONE;

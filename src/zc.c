@@ -1208,7 +1208,9 @@ void mizu_zc_ref_mark(SEXP x) {
    allocation. The foreign filter stays ahead of the REFHELD mark. */
 SEXP mizu_zc_ref_id(SEXP x, uint32_t max_len, int foreign, uint32_t caps) {
   if (mizu_tensor_owned(x) != NULL) {
-    if (!(caps & MIZU_CAP_MIZT)) return R_NilValue;
+    const uint32_t need = mizu_tensor_is_leaf(x) ?
+      MIZU_CAP_MIZT | MIZU_CAP_MIZL : MIZU_CAP_MIZT;
+    if ((caps & need) != need) return R_NilValue;
     SEXP name = mizu_tensor_name(x);
     return name != R_NilValue &&
       (size_t) LENGTH(STRING_ELT(name, 0)) <= (size_t) max_len ?
