@@ -237,6 +237,26 @@ parked_pool <- function(n_workers, ...) {
   p
 }
 
+# A pool owned by another process, with one worker: its join token and the
+# pids to kill, owner first.
+orphanable_pool <- function() {
+  f <- tfile()
+  mizu:::mizu_spawn(sprintf(
+    '
+    library(mizu)
+    p <- mizu_pool(n_workers = 1L, max_submitters = 2L)
+    writeLines(c(mizu_pool_info(p)$token, as.character(Sys.getpid()),
+                 as.character(mizu_pool_dump(p)$workers$pid[1L])), %s)
+    Sys.sleep(60)
+  ',
+    deparse(f)
+  ))
+  testthat::expect_true(wait_for_file(f, timeout = 30))
+  testthat::expect_true(wait_until(length(readLines(f)) == 3L))
+  lines <- readLines(f)
+  list(token = lines[[1L]], pids = as.integer(lines[-1L]))
+}
+
 pool_stats_parked <- function(p, n) {
   pool_wait_parked(p, n)
   mizu_pool_stats(p)

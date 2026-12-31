@@ -30,6 +30,8 @@
 
 ## Fixes
 
+* `mizu_collect_async()`, `mizu_collect_all_async()`, `mizu_collect_any_async()` and map promises on a pool joined with `mizu_pool_attach()` now reject with `mizu_error_cancelled` when the process that created the pool dies and no worker is left. They previously stayed pending until the next call that used the pool.
+* A pool worker started by a custom launcher now responds more reliably to an interrupt that arrives just after it finishes a task.
 * Task errors now retain their causes, map indices, and function context where possible.
 * Large list trees now preserve the identity of shared environments, external pointers and weak references. Peers that use wire format version 1 fail at attach.
 * Queued inline and streaming `mizu_map()` calls now report worker death instead of timing out or waiting indefinitely. Promise-armed inline maps reject likewise.

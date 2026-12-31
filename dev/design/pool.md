@@ -32,6 +32,13 @@ Everything spends the result slot's inline budget and is framed INLINE so the pu
 A task whose expression is a value type (eval is the identity there) binds no arguments and skips the per-task fresh environment on the worker.
 The channel's per-verb retain reap is gated on outstanding retains / arena bytes / lent regions — keeperless traffic skips the cross-core head load.
 
+## Interrupts
+
+The core's worker loop runs the check hook after each task, after an empty spin and after each park; `mizu_r_check` longjmps out of it to `worker_main()`, and the worker exits.
+An interrupt that lands between the park announce and the kernel wait is seen only at the next wake.
+That window is wide enough to hit in practice with a signal sent right after a task, and no short R test separates it from the loop without the pre-park check, so the guard is the worker-loop interrupt case in libmizu's pool unit tests.
+Workers from `mizu_launcher()` ignore SIGINT: `system2(wait = FALSE)` starts a background job, which inherits it ignored, and R keeps that. Only a custom launcher that restores the default sees an interrupt.
+
 ## Teardown
 
 Handle teardown: the task finalizer calls `mizu_pool_task_release` (the explicit `mizu_cancel()` verb stays cancel-only — a completed-uncollected slot is freed by the finalizer, not by cancel);

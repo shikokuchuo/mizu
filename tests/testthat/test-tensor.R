@@ -224,6 +224,17 @@ test_that("a reference carries its sender's home", {
   tensor_sent_as(x, 1L, expect_corrupt_recv)
 })
 
+test_that("a tensor in a nested pairlist crosses", {
+  p <- channel_pair()
+  on.exit(channel_end(p))
+  bytes <- tensor_f32(5)
+  for (pad in list(1, runif(1e5))) {
+    y <- tensor_relay(p, list(pairlist(tensor_make(bytes)), pad))
+    expect_tensor(y[[1L]][[1L]], bytes, 5)
+    expect_equal(y[[2L]], pad)
+  }
+})
+
 test_that("a tensor outside a list is an error, not a null pointer", {
   p <- channel_pair(slot_size = 256L)
   on.exit(channel_end(p))

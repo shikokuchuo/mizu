@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PIN="1a2a9be7ee7146882c96ab146aba4c10b05d4fc7"  # libmizu: Add MIZT tensor interop (#56)
+PIN="ec568e384980796e0a72a17b8444c32387bcd36a"  # libmizu: Settle event-driven tasks after owner death (#58)
 REF="${1:-$PIN}"
 REPO="${LIBMIZU_REPO:-https://github.com/shikokuchuo/libmizu}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

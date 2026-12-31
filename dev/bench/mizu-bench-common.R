@@ -445,6 +445,81 @@ bench_pipelined <- function(n = 10000L, k = 10L) {
   report_group(group_pipelined(n, k))
 }
 
+settle <- function(env, n) {
+  while (env[["n"]] < n) {
+    later::run_now(1)
+  }
+}
+
+# Probation: neither row is core until it has passed its A/A run.
+group_async <- function(n = 4000L, k = 10L) {
+  tick <- function(env) {
+    force(env)
+    function(x) env[["n"]] <- env[["n"]] + 1L
+  }
+  bench_group(
+    "async",
+    list(
+      bench_row(
+        "async.pool",
+        "event-driven",
+        "mizu collect_async",
+        "us/task",
+        n,
+        pool_row(1L, function(p) {
+          got <- new.env()
+          one <- function() {
+            got[["n"]] <- 0L
+            promises::then(mizu_collect_async(mizu_submit(p, 1L)), tick(got))
+            settle(got, 1L)
+          }
+          warmup(one)
+          function() {
+            for (i in seq_len(n)) {
+              one()
+            }
+          }
+        }),
+        "one worker, submit 1L and run the loop until its promise resolves",
+        "pool",
+        settled = TRUE
+      ),
+      bench_row(
+        "async.pool_many",
+        "event-driven",
+        "mizu collect_async, many outstanding",
+        "tasks/s",
+        k * 1000L,
+        pool_row(
+          1L,
+          function(p) {
+            got <- new.env()
+            burst <- function(m) {
+              got[["n"]] <- 0L
+              done <- tick(got)
+              for (t in lapply(seq_len(m), function(i) mizu_submit(p, 1L))) {
+                promises::then(mizu_collect_async(t), done)
+              }
+              settle(got, m)
+            }
+            warmup(function() burst(10L))
+            function() {
+              for (j in seq_len(k)) {
+                burst(1000L)
+              }
+            }
+          },
+          list(result_slots = 2048L)
+        ),
+        "one worker, 1000 tasks of 1L with one pending promise each",
+        "pool",
+        rate = TRUE,
+        settled = TRUE
+      )
+    )
+  )
+}
+
 payload_ids <- c("payload.8KB", "payload.800KB", "payload.8MB")
 
 # 8 KB rides in-slot on sized slots (RAWVEC, no spill); 800 KB and 8 MB
@@ -994,6 +1069,7 @@ bench_registry <- function() {
   list(
     group_sequential(),
     group_pipelined(),
+    group_async(),
     group_payload(),
     group_fanout(),
     group_streaming(),

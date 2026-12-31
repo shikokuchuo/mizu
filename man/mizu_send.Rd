@@ -60,6 +60,10 @@ stream written and read without R's serializer. Anything else is
 R-serialized. Mori-shared objects reduce to their identifiers through the
 mori hooks.
 
+A pairlist sent on its own arrives as a pairlist. One nested in a list can
+arrive as a plain list, depending on the size of the whole value. Use
+\code{\link[=as.pairlist]{as.pairlist()}} on the received element if the type matters.
+
 A NumPy or Arrow \code{int64} array from a Python peer arrives as an \code{integer64}
 vector in bit64's layout, constructed without bit64. With bit64 loaded the
 result is fully functional, and without it the bits round-trip but print as
