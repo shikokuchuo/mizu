@@ -78,6 +78,16 @@
 
 ### Fixes
 
+- [`mizu_collect_async()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_all_async.md),
+  [`mizu_collect_all_async()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_all_async.md),
+  [`mizu_collect_any_async()`](https://shikokuchuo.net/mizu/dev/reference/mizu_collect_all_async.md)
+  and map promises on a pool joined with
+  [`mizu_pool_attach()`](https://shikokuchuo.net/mizu/dev/reference/mizu_pool_attach.md)
+  now reject with `mizu_error_cancelled` when the process that created
+  the pool dies and no worker is left. They previously stayed pending
+  until the next call that used the pool.
+- A pool worker started by a custom launcher now responds more reliably
+  to an interrupt that arrives just after it finishes a task.
 - Task errors now retain their causes, map indices, and function context
   where possible.
 - Large list trees now preserve the identity of shared environments,
