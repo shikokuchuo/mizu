@@ -11,6 +11,8 @@ knitr::opts_chunk$set(
   collapse = TRUE,
   comment = "#>"
 )
+has_torch <- requireNamespace("torch", quietly = TRUE) &&
+  torch::torch_is_installed()
 ```
 
 The main function is `mizu_channel()`.
@@ -69,6 +71,37 @@ The peer also prints the error to its standard error, which appears on your cons
 The `launcher` argument controls how the peer is spawned.
 The default `mizu_launcher()` takes `stdout` and `stderr` arguments, so `launcher = mizu_launcher(stderr = "peer.log")` writes the error to a file instead.
 The same launcher spawns the R workers of `mizu_pool()`.
+
+## Torch tensors
+
+A CPU `torch_tensor` crosses a channel as itself, alone or as an element of a list.
+It arrives as a backend-neutral `mizu_tensor`, so the receiving process does not need torch.
+`mizu_as_torch()` converts that descriptor to a `torch_tensor` over the same memory, without copying:
+
+```{r torch}
+#| eval: !expr has_torch
+ch <- mizu_channel(quote(mizu_send(ch, mizu_recv(ch))))
+
+x <- torch::torch_ones(200, 100)
+mizu_send(ch, x)
+y <- mizu_recv(ch, timeout = 30)
+y
+mizu_as_torch(y)$sum()$item()
+
+mizu_close(ch)
+```
+
+Sent on its own, a tensor of 32 KB or more is written into shared memory once and read in place; a smaller one crosses as one copy.
+Sending a received `mizu_tensor` on unchanged moves no data.
+Neither does sending the unchanged `torch_tensor` returned by `mizu_as_torch()`.
+Any other torch tensor is copied into a new region or message.
+
+A large received tensor is writable shared memory, not a private copy.
+Let one process write at a time and pass a message to hand it over, or use `$clone()` for a private copy.
+Only the values cross, not the autograd graph.
+
+Tensors also cross as task arguments and results.
+The [Python interop](interop.html#tensors) article covers cross-language exchange, supported dtypes, strides, and the tensors that do not cross.
 
 ## Promises and handlers
 

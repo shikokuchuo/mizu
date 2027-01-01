@@ -21,11 +21,11 @@ Channels and work-stealing task pools run over POSIX shared memory (Linux, macOS
 mizu is built on [libmizu](https://github.com/shikokuchuo/libmizu), a C library for lock-free shared-memory IPC.
 [pymizu](https://github.com/shikokuchuo/pymizu) binds the same core for Python, so R and Python can talk to each other.
 
-- Zero-copy vectors and data frames — received as ALTREP views over the shared pages
-- Zero-copy Arrow interchange — `arrow` tables and record batches travel as one frame and convert back without copying
-- Event-driven async — messages stream into a `later` event loop without polling, and channels, tasks, and maps plug into `promises` pipelines, ready for Shiny
-- Reproducible parallel random numbers (`.seed`) — identical results for any worker count or steal order
-- Nested parallel maps — a task can map over its own pool, deadlock-free
+- Zero-copy vectors, data frames, and Arrow data
+- Native CPU torch tensors without serialization
+- Event-driven async with `later` and `promises`, ready for Shiny
+- Reproducible parallel random numbers with `.seed`
+- Nested, deadlock-free parallel maps
 
 > **Lifecycle: experimental.** The API is not yet stable and we may make changes in response to feedback.
 
@@ -98,6 +98,13 @@ mizu_collect(m)
 
 mizu_pool_stop(p)
 ```
+
+## Torch tensors
+
+Send CPU torch tensors through channels and task pools without serialization.
+Large tensors arrive over shared memory, and `mizu_as_torch()` gives you a `torch_tensor` over the same memory, without copying.
+
+Learn more in [Channels](https://shikokuchuo.net/mizu/articles/channels.html#torch-tensors) and [Python interop](https://shikokuchuo.net/mizu/articles/interop.html#tensors).
 
 ## Python interop
 
