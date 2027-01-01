@@ -90,7 +90,7 @@ y
 #> <mizu_tensor: float32 [200, 100]>
 mizu_as_torch(y)$sum()
 #> torch_tensor
-#> 1.1646013259887695
+#> 325.5322265625
 #> [ CPUFloatType{} ]
 
 mizu_pool_stop(p)

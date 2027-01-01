@@ -94,11 +94,12 @@
 <p>Channels and work-stealing task pools run over POSIX shared memory (Linux, macOS) or Win32 file mappings (Windows): lock-free single-producer single-consumer rings with batched publication, spin-then-park waiting that stays out of the kernel on the hot path, and OS notification when a peer dies.</p>
 <p>mizu is built on <a href="https://github.com/shikokuchuo/libmizu" class="external-link">libmizu</a>, a C library for lock-free shared-memory IPC. <a href="https://github.com/shikokuchuo/pymizu" class="external-link">pymizu</a> binds the same core for Python, so R and Python can talk to each other.</p>
 <ul>
-<li>Zero-copy vectors and data frames — received as ALTREP views over the shared pages</li>
-<li>Zero-copy Arrow interchange — <code>arrow</code> tables and record batches travel as one frame and convert back without copying</li>
-<li>Event-driven async — messages stream into a <code>later</code> event loop without polling, and channels, tasks, and maps plug into <code>promises</code> pipelines, ready for Shiny</li>
-<li>Reproducible parallel random numbers (<code>.seed</code>) — identical results for any worker count or steal order</li>
-<li>Nested parallel maps — a task can map over its own pool, deadlock-free</li>
+<li>Zero-copy vectors, data frames, and Arrow data</li>
+<li>Native CPU torch tensors without serialization</li>
+<li>Event-driven async with <code>later</code> and <code>promises</code>, ready for Shiny</li>
+<li>Reproducible parallel random numbers with <code>.seed</code>
+</li>
+<li>Nested, deadlock-free parallel maps</li>
 </ul>
 <blockquote>
 <p><strong>Lifecycle: experimental.</strong> The API is not yet stable and we may make changes in response to feedback.</p>
@@ -196,6 +197,12 @@
 <span><span class="co">#&gt; 2635310 4818361 6239529 7388808</span></span>
 <span></span>
 <span><span class="fu"><a href="reference/mizu_pool_stop.html">mizu_pool_stop</a></span><span class="op">(</span><span class="va">p</span><span class="op">)</span></span></code></pre></div>
+</div>
+<div class="section level2">
+<h2 id="torch-tensors">Torch tensors<a class="anchor" aria-label="anchor" href="#torch-tensors"></a>
+</h2>
+<p>Send CPU torch tensors through channels and task pools without serialization. Large tensors arrive over shared memory, and <code><a href="reference/mizu_as_torch.html">mizu_as_torch()</a></code> gives you a <code>torch_tensor</code> over the same memory, without copying.</p>
+<p>Learn more in <a href="https://shikokuchuo.net/mizu/articles/channels.html#torch-tensors">Channels</a> and <a href="https://shikokuchuo.net/mizu/articles/interop.html#tensors">Python interop</a>.</p>
 </div>
 <div class="section level2">
 <h2 id="python-interop">Python interop<a class="anchor" aria-label="anchor" href="#python-interop"></a>
